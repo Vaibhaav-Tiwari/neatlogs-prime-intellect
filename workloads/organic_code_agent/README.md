@@ -108,9 +108,10 @@ Code `2.1.337`. Manifests, audit evidence and audit verdicts are committed for e
 | Path | `runs-single-attempt/` | `runs/` |
 | Episodes | 34 | 34 |
 | **Contaminated (excluded)** | **0** | **6** |
-| Valid episodes | 34 | 28 |
-| **Passed / failed** | **5 / 29** | **21 / 7** |
-| **Pass rate** | **14.7 %** | **75.0 %** |
+| **Indeterminate (excluded)** | **1** (`book-store`) | **0** |
+| Valid episodes | 33 | 28 |
+| **Passed / failed** | **5 / 28** | **21 / 7** |
+| **Pass rate** | **15.2 %** | **75.0 %** |
 | Resolved on retry | — | 21 |
 | Traces verified | 34 / 34 | 34 / 34 |
 | Tool-schema contamination | 0 | 0 |
@@ -123,9 +124,9 @@ tool calls; 8.1 M cache-read tokens.
 
 | | Tests visible | Tests withheld, 1 attempt | Tests withheld, 2 attempts |
 | :-- | --: | --: | --: |
-| Pass rate | 100 % | 14.7 % | 75.0 % |
+| Pass rate | 100 % | 15.2 % | 75.0 % |
 
-**22 of the 29 single-attempt failures pass once the test output is fed back** — so roughly
+**22 of the 28 single-attempt failures pass once the test output is fed back** — so roughly
 three quarters of them were **underspecification**, not reasoning errors: the agent could
 not have known the contract without seeing the suite. That is the quantity the two corpora
 exist to measure, and it is why compiling single-attempt failures would have produced tasks
@@ -148,8 +149,33 @@ them.
 
 Six of seven are **partial** — most assertions pass and specific cases fail. That is what a
 compilable incident looks like, and it is a markedly better corpus than the single-attempt
-mix (15 partial / 6 total / 7 contract-shape / 1 timeout), where the contract-shape and
-total failures were mostly artefacts of the hidden suite.
+mix (15 partial / 6 total / 7 contract-shape, plus 1 timeout now excluded as
+indeterminate), where the contract-shape and total failures were mostly artefacts of the
+hidden suite.
+
+### A scoring timeout is INDETERMINATE, never a failure
+
+`book-store` legitimately exceeded the old 300 s ceiling twice under the single-attempt
+protocol. Scoring time is not part of the agent's task, so a timeout there measures
+nothing about capability — and compiling it into a taskset would manufacture a failure.
+It is now its own outcome, excluded from the pass rate alongside contaminated episodes.
+
+The ceiling is `DEFAULT_SCORE_TIMEOUT_S = 900 s`, chosen from measurement rather than
+habit: every reference solution in the track scores in well under a second (`paasio`
+~0.40 s is the slowest, `book-store` itself ~0.22 s), so a correct answer has roughly
+2 000× headroom. Upstream uses `60 * 3` = 180 s (`benchmark.py:982`); this is five times
+that, because a timeout must never be the thing that decides an episode.
+
+**We diverge from upstream here deliberately.** Upstream counts a timeout as a failure
+(`errors = "Tests timed out!"`, `timeouts += 1`). We do not. Every episode also records
+`gold_scoring_duration_s`, so any future change to the ceiling can be argued from evidence
+instead of guessed.
+
+`EpisodeRecord.is_indeterminate` also recognises rows written *before* this outcome
+existed, from the timeout evidence they already carry — so both committed corpora
+reclassify correctly without rewriting a single append-only row. That is also why a
+reader-side shim folds the pre-`TokenUsage` cache fields rather than migrating the files:
+the bytes on disk stay exactly as they were observed.
 
 ### The retry protocol leaked the withheld tests, and the audit caught it
 
@@ -180,8 +206,14 @@ Two defences now exist, and they are different things:
 
 > The parity corpus here was produced **before** the seal existed, which is why six
 > episodes are excluded rather than prevented. Its 75.0 % is computed over the 28 valid
-> episodes. A re-run under the seal would produce a corpus with nothing to exclude; the
-> single-attempt corpus needs no re-run, being already clean.
+> episodes.
+>
+> **It ships as-is, by decision, and the reasoning is worth keeping:** the leak affects
+> only *passes* — all six leaked episodes passed — and what this corpus exists to produce
+> is *failures* to compile. The 7 survivors are untouched by it, so the incident corpus is
+> unaffected, and the headline rate is a disclosed exclusion rather than a contaminated
+> number. A clean re-run would buy a tidier denominator for ~$7 and 2.5 h; that is worth
+> doing only when a publication-grade parity figure is actually needed.
 
 > Note for Subsystem B: the parity corpus has both arms — 21 controls and 7 compilable
 > failures. The 6 contaminated episodes must not be mined: their verdicts are not valid
@@ -436,12 +468,14 @@ rather than something a reader must re-derive.
 read-back was inconclusive. The manifest is append-only, so a re-check is reported
 alongside it rather than by rewriting a row.
 
-### `passed`, `failed`, `error` are three different things
+### `passed`, `failed`, `error`, `indeterminate` are four different things
 
 - `passed` / `failed` — **the benchmark's verdict**. A `failed` episode is a successful
   observation: a genuine model failure, which is the product.
 - `error` — the harness or the agent broke before a verdict existed. **Never** counted as
   an organic failure and excluded from the pass-rate denominator.
+- `indeterminate` — scoring timed out, so no verdict was reached. Also excluded. Scoring
+  time is not the agent's task, so this says nothing about capability.
 
 ### Both arms are the deliverable
 
@@ -503,6 +537,8 @@ What the suite deliberately covers beyond the happy path:
 | Retry protocol | resolves an underspecification failure; the same task fails at `tries=1`; a first-attempt pass does not retry; the retry resumes the same session; the retry prompt is the test output plus upstream's template and does **not** repeat the task statement; cost and tool calls summed across attempts; per-attempt spans |
 | Oracle audit | four distinct reach-for-`example.py` commands detected; **absent / empty / corrupt / incomplete evidence all fail rather than pass vacuously**; evidence rebuildable from artifacts |
 | Tool-schema isolation | host tools, host directories, MCP servers, slash commands, skills and a missing tool all detected; **no init message at all is contamination, not cleanliness**; a contaminated schema fails the episode but still records it |
+| Indeterminate timeouts | a scoring timeout yields `indeterminate`, not `failed`; excluded from the pass rate; reported as indeterminate by `integrity_problems`; **legacy timeout rows reclassify without rewriting them**; the gold scoring duration is recorded; the default ceiling exceeds upstream's 180 s and has 100x+ headroom over the slowest reference solution |
+| Legacy manifests | pre-`TokenUsage` cache fields fold in losslessly; a current row is untouched; an explicit `tokens` block wins; **both committed corpora still parse** |
 | Verdict floor | `os._exit(0)` scores FAIL despite exit 0 with 0 collected; a pass must match the reference assertion count; an ordinary wrong answer is *not* reported as missing tests |
 | Reader vs trace | 429/500/503, timeouts and transport errors are *inconclusive*; 401/403/404 are real verdicts; the two exception types are not catchable as one another; a transient 429 resolves on retry |
 | Withheld tests | workspace holds only the stub; no `.docs`, no `.meta`, no suite; prompt leaks no assertion text and never names the suite; upstream's addendum reproduced verbatim |

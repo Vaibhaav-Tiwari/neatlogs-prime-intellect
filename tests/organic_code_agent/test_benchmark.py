@@ -312,7 +312,9 @@ class TestTestsAreBenchmarkOwned:
         assert not result.passed
         assert "timed out" in result.summary
         # The "empty exactly when passed" invariant must hold on the timeout path too.
-        assert result.verdict_problems == ["the test suite timed out after 2s"]
+        assert len(result.verdict_problems) == 1
+        assert "timed out after 2s" in result.verdict_problems[0]
+        assert "INDETERMINATE, not a failure" in result.verdict_problems[0]
 
     def test_the_timeout_path_keeps_the_expected_count(self, adder_task, tmp_path: Path) -> None:
         solution = {"tiny_adder.py": "import time\ntime.sleep(30)\n"}
@@ -368,6 +370,26 @@ class TestTestsAreBenchmarkOwned:
             bench.materialize_score_dir(
                 mismatched, tmp_path / "score", use_reference_solution=True
             )
+
+
+class TestScoringTimeout:
+    """A timeout must never be the thing that decides an episode."""
+
+    def test_the_default_has_headroom_over_every_reference_solution(
+        self, adder_task, multi_task, tmp_path: Path
+    ) -> None:
+        """The ceiling is evidence-based: correct answers score in well under a second."""
+        slowest = 0.0
+        for i, task in enumerate((adder_task, multi_task)):
+            gold = bench.gold_check(task, tmp_path / str(i), python_executable=PY)
+            assert gold.passed
+            slowest = max(slowest, gold.duration_s)
+        assert slowest < 5.0
+        assert bench.DEFAULT_SCORE_TIMEOUT_S >= 100 * slowest
+
+    def test_the_default_exceeds_upstreams_180s(self) -> None:
+        """Upstream uses 60*3; a timeout here must be harder to hit, not easier."""
+        assert bench.DEFAULT_SCORE_TIMEOUT_S > 180.0
 
 
 class TestCheckoutSealing:

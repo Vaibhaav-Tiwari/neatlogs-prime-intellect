@@ -334,6 +334,73 @@ class TestRetryProtocol:
         assert record.outcome == "passed"
 
 
+class TestIndeterminateTimeout:
+    """`book-store` legitimately exceeded 300s twice; that is not an agent failure."""
+
+    def _slow(self, runner) -> None:
+
+        inner = runner.agent.run
+
+        def run(**kwargs) -> AgentRun:
+            result = inner(**kwargs)
+            (Path(kwargs["workspace"]) / "tiny_adder.py").write_text(
+                "import time" + chr(10) + "time.sleep(30)" + chr(10),
+                encoding="utf-8",
+            )
+            return result
+
+        runner.agent.run = run  # type: ignore[method-assign]
+
+    def test_a_scoring_timeout_is_indeterminate_not_failed(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=1, score_timeout_s=2.0)
+        self._slow(runner)
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.outcome == "indeterminate"
+        assert record.is_indeterminate
+        assert not record.is_organic_failure
+        assert not record.is_valid_observation
+
+    def test_it_is_excluded_from_the_pass_rate(self, setup) -> None:
+        runner, _, config, tasks = setup(tries=1, score_timeout_s=2.0)
+        self._slow(runner)
+        runner.run_episode(tasks["tiny-adder"])
+        stats = summarize(EpisodeManifest(config.manifest_path).read())
+        assert stats["episodes"] == 1
+        assert stats["indeterminate"] == 1
+        assert stats["failed"] == 0
+        assert stats["pass_rate"] is None
+        assert stats["indeterminate_tasks"] == ["tiny-adder"]
+
+    def test_integrity_problems_calls_it_indeterminate(self, setup) -> None:
+        runner, _, config, tasks = setup(tries=1, score_timeout_s=2.0)
+        self._slow(runner)
+        runner.run_episode(tasks["tiny-adder"])
+        problems = EpisodeManifest(config.manifest_path).integrity_problems()
+        assert any("INDETERMINATE rather than failures" in p for p in problems)
+
+    def test_legacy_timeout_rows_reclassify_without_rewriting_them(self) -> None:
+        """The two committed corpora predate the outcome, so it is derived from evidence."""
+        from workloads.organic_code_agent.episode import EpisodeRecord
+
+        legacy = EpisodeRecord.model_validate(
+            {
+                **_MINIMAL_RECORD,
+                "outcome": "failed",
+                "test_summary": "timed out after 300s",
+            }
+        )
+        assert legacy.is_indeterminate
+        assert not legacy.is_organic_failure
+        assert not legacy.is_valid_observation
+
+    def test_the_gold_scoring_duration_is_recorded(self, setup) -> None:
+        """So a future timeout change is evidence-based rather than a guess."""
+        runner, _, _, tasks = setup(tries=1)
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.gold_scoring_duration_s is not None
+        assert 0 < record.gold_scoring_duration_s < 5.0
+
+
 class TestOracleAccessGate:
     """A contaminated episode is not a valid observation, whatever its verdict."""
 
@@ -587,6 +654,22 @@ class TestHarnessErrors:
         assert record.outcome == "error"
         assert "log dropped" in (record.harness_error or "")
 
+
+_MINIMAL_RECORD = {
+    "episode_id": "legacy-1",
+    "task_id": "aider-polyglot/python/book-store",
+    "task_slug": "book-store",
+    "benchmark_id": "aider-polyglot",
+    "benchmark_commit": "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f",
+    "subset_rule": "rule",
+    "agent_id": "claude-code",
+    "agent_version": "2.1.337",
+    "model": "claude-haiku-4-5-20251001",
+    "started_at": "2026-12-10T00:00:00+00:00",
+    "wall_clock_s": 1.0,
+    "agent_duration_s": 1.0,
+    "scoring_duration_s": 1.0,
+}
 
 GOOD_CONTEXT = {
     "span_count": 11,

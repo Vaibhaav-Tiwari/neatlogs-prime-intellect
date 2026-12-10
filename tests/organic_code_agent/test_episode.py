@@ -351,6 +351,60 @@ class TestOracleAccessAudit:
         assert oracle_access_findings(tmp_path) == []
 
 
+class TestLegacyManifestRows:
+    """Committed corpora stay readable without rewriting append-only rows."""
+
+    def _legacy_row(self, **extra) -> dict:
+        """Shaped exactly like a row in `runs-single-attempt/`: a `tokens` block with
+        prompt/completion only, plus the cache counts as top-level keys."""
+        row = make_record("book-store").model_dump(mode="json")
+        row["tokens"] = {"prompt_tokens": 65, "completion_tokens": 5520, "total_tokens": 5585}
+        row.update({"cache_read_tokens": 80226, "cache_creation_tokens": 8997})
+        row.update(extra)
+        return row
+
+    def test_legacy_cache_fields_are_folded_into_tokenusage(self) -> None:
+        record = EpisodeRecord.model_validate(self._legacy_row())
+        assert record.tokens.cache_read_input_tokens == 80226
+        assert record.tokens.cache_creation_input_tokens == 8997
+
+    def test_folding_is_lossless_and_drops_nothing(self) -> None:
+        row = self._legacy_row()
+        record = EpisodeRecord.model_validate(row)
+        assert record.task_slug == row["task_slug"]
+        assert record.outcome == row["outcome"]
+        assert record.tokens.prompt_tokens == 65
+        assert record.tokens.completion_tokens == 5520
+        assert record.total_tokens == 5585
+
+    def test_a_current_row_is_untouched_by_the_shim(self) -> None:
+        current = make_record("a", cache_read=5).model_dump(mode="json")
+        record = EpisodeRecord.model_validate(current)
+        assert record.tokens.cache_read_input_tokens == 5
+
+    def test_an_explicit_tokens_block_wins_over_the_legacy_keys(self) -> None:
+        row = self._legacy_row()
+        row["tokens"] = {
+            "prompt_tokens": 1,
+            "completion_tokens": 2,
+            "cache_read_input_tokens": 999,
+        }
+        record = EpisodeRecord.model_validate(row)
+        assert record.tokens.cache_read_input_tokens == 999
+        assert record.tokens.cache_creation_input_tokens == 8997
+
+    def test_both_committed_corpora_still_parse(self) -> None:
+        """The deliverable must be readable by the code that ships with it."""
+        from pathlib import Path as P
+
+        for name in ("runs", "runs-single-attempt"):
+            path = P("workloads/organic_code_agent") / name / "episodes.jsonl"
+            if not path.is_file():
+                continue
+            records = EpisodeManifest(path).read()
+            assert len(records) == 34, name
+
+
 class TestAuditIsNotVacuous:
     """A verification tool that passes with nothing to verify manufactures confidence."""
 

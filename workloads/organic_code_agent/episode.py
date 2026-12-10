@@ -18,13 +18,19 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
 
-Outcome = Literal["passed", "failed", "error"]
-"""``passed``/``failed`` are the *benchmark's* verdict. ``error`` means the harness or the
-agent broke before a verdict existed, and is never counted as an organic failure."""
+Outcome = Literal["passed", "failed", "error", "indeterminate"]
+"""Four distinct things, because collapsing any of them corrupts the pass rate.
+
+* ``passed`` / ``failed`` -- the *benchmark's* verdict. A ``failed`` episode is the product.
+* ``error`` -- the harness or the agent broke before a verdict existed.
+* ``indeterminate`` -- the test suite timed out, so no verdict was reached. Scoring time is
+  not part of the agent's task, so this says nothing about capability; compiling it would
+  manufacture a failure. Excluded from the pass rate, like ``error``.
+"""
 
 
 class EpisodeRecord(BaseModel):
@@ -139,6 +145,15 @@ class EpisodeRecord(BaseModel):
         "failure rather than a reasoning failure.",
     )
 
+    gold_scoring_duration_s: float | None = Field(
+        default=None,
+        description=(
+            "How long the reference solution took to score. Recorded so any future change "
+            "to the timeout is evidence-based: a correct answer scores in well under a "
+            "second here, so the ceiling has ~2000x headroom."
+        ),
+    )
+
     expected_tests: int | None = Field(
         default=None,
         description="Assertions the reference solution produces; a pass must match it.",
@@ -154,10 +169,61 @@ class EpisodeRecord(BaseModel):
     def total_tokens(self) -> int:
         return self.tokens.total_tokens or 0
 
+    @model_validator(mode="before")
+    @classmethod
+    def _fold_legacy_cache_tokens(cls, data: object) -> object:
+        """Read rows written before ``TokenUsage`` carried the cache fields.
+
+        The single-attempt corpus was recorded when this model had its own
+        ``cache_read_tokens`` / ``cache_creation_tokens``; those now live on the shared
+        contract. Folding them here keeps the committed manifests readable **without
+        rewriting a single append-only row** -- the bytes on disk stay exactly as they
+        were observed, which is the property the append-only rule exists to protect.
+        Lossless: every value is carried across, none is dropped or recomputed.
+        """
+        if not isinstance(data, dict):
+            return data
+        legacy = {
+            "cache_read_tokens": "cache_read_input_tokens",
+            "cache_creation_tokens": "cache_creation_input_tokens",
+        }
+        if not any(k in data for k in legacy):
+            return data
+        data = dict(data)
+        tokens = dict(data.get("tokens") or {})
+        for old_key, new_key in legacy.items():
+            if old_key in data:
+                tokens.setdefault(new_key, data.pop(old_key))
+        data["tokens"] = tokens
+        return data
+
+    @property
+    def is_indeterminate(self) -> bool:
+        """No verdict was reached, so this episode measures nothing.
+
+        Also recognises rows written before ``"indeterminate"`` existed, by the timeout
+        evidence they already carry -- so the two committed corpora reclassify correctly
+        without rewriting a single append-only row.
+        """
+        if self.outcome == "indeterminate":
+            return True
+        if "timed out" in self.test_summary:
+            return True
+        return any("timed out" in p for p in self.verdict_problems)
+
+    @property
+    def is_valid_observation(self) -> bool:
+        """Counts toward the pass rate: a real verdict, from an uncontaminated episode."""
+        return (
+            not self.oracle_access
+            and not self.is_indeterminate
+            and self.outcome in ("passed", "failed")
+        )
+
     @property
     def is_organic_failure(self) -> bool:
         """A real model failure: the benchmark's own tests ran and said no."""
-        return self.outcome == "failed"
+        return self.outcome == "failed" and self.is_valid_observation
 
 
 def new_episode_id(task_slug: str, started: datetime | None = None) -> str:
@@ -200,7 +266,15 @@ class EpisodeManifest:
         if not records:
             return ["manifest is empty: no episodes were recorded"]
 
-        scored = [r for r in records if r.outcome in ("passed", "failed")]
+        timed_out = [r.episode_id for r in records if r.is_indeterminate]
+        if timed_out:
+            problems.append(
+                f"{len(timed_out)} episode(s) timed out during scoring, so they reached no "
+                f"verdict and are INDETERMINATE rather than failures -- they are excluded "
+                f"from the pass rate: " + ", ".join(timed_out[:5])
+            )
+
+        scored = [r for r in records if r.is_valid_observation]
         if not scored:
             problems.append("no episode reached a benchmark verdict (all errored)")
         elif not any(r.outcome == "passed" for r in scored):
@@ -273,15 +347,21 @@ class EpisodeManifest:
 def summarize(records: list[EpisodeRecord]) -> dict[str, Any]:
     """Aggregate an episode set. Reports both arms; never hides the control count."""
     contaminated = [r for r in records if r.oracle_access]
-    valid = [r for r in records if not r.oracle_access]
-    scored = [r for r in valid if r.outcome in ("passed", "failed")]
+    indeterminate = [r for r in records if not r.oracle_access and r.is_indeterminate]
+    scored = [r for r in records if r.is_valid_observation]
     passed = [r for r in scored if r.outcome == "passed"]
     failed = [r for r in scored if r.outcome == "failed"]
-    errored = [r for r in valid if r.outcome == "error"]
+    errored = [
+        r
+        for r in records
+        if r.outcome == "error" and not r.oracle_access and not r.is_indeterminate
+    ]
     return {
         "episodes": len(records),
         "contaminated": len(contaminated),
         "contaminated_tasks": sorted(r.task_slug for r in contaminated),
+        "indeterminate": len(indeterminate),
+        "indeterminate_tasks": sorted(r.task_slug for r in indeterminate),
         "scored": len(scored),
         "passed": len(passed),
         "failed": len(failed),

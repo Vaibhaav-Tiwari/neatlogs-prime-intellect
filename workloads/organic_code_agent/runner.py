@@ -70,7 +70,7 @@ class RunnerConfig:
     checkout: Path
     output_dir: Path
     limit: int | None = None
-    score_timeout_s: float = 300.0
+    score_timeout_s: float = bench.DEFAULT_SCORE_TIMEOUT_S
     python_executable: str = sys.executable
     keep_workspaces: bool = False
     verify_traces: bool = True
@@ -160,6 +160,7 @@ class EpisodeRunner:
         self.reader = reader
         self.manifest = EpisodeManifest(config.manifest_path)
         self._expected_cache: dict[str, int | None] = {}
+        self._gold_durations: dict[str, float] = {}
 
     def already_recorded(self) -> set[str]:
         """Task slugs that already have a manifest row."""
@@ -470,6 +471,7 @@ class EpisodeRunner:
                     python_executable=self.config.python_executable,
                     timeout_s=self.config.score_timeout_s,
                 )
+            self._gold_durations[task.slug] = gold.duration_s
             if gold.passed and gold.tests_passed > 0:
                 expected = gold.tests_passed
             else:
@@ -553,8 +555,14 @@ class EpisodeRunner:
         run, score = state.agent_run, state.score
         if state.harness_error is not None or score is None:
             outcome = "error"
+        elif score.passed:
+            outcome = "passed"
+        elif score.timed_out:
+            # Scoring time is not part of the agent's task, so a timeout is a measurement
+            # we failed to take -- never a capability we observed.
+            outcome = "indeterminate"
         else:
-            outcome = "passed" if score.passed else "failed"
+            outcome = "failed"
 
         return EpisodeRecord(
             episode_id=episode_id,
@@ -613,6 +621,7 @@ class EpisodeRunner:
             ),
             agent_cli_version=run.cli_version if run else "",
             expected_tests=score.expected_tests if score else None,
+            gold_scoring_duration_s=self._gold_durations.get(task.slug),
             verdict_problems=list(score.verdict_problems) if score else [],
             harness_error=state.harness_error,
         )

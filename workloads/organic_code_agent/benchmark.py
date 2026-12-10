@@ -74,6 +74,23 @@ _COUNT_RE = re.compile(r"(\d+) (passed|failed|error|errors|skipped)")
 # and the full path would leak our temp-sandbox layout into the agent's context.
 _TIMING_RE = re.compile(r"\bin \d+\.\d+s\b")
 
+DEFAULT_SCORE_TIMEOUT_S = 900.0
+"""Ceiling on the benchmark's own test run, per attempt.
+
+Chosen from measurement, not habit. Every reference solution in the 34-task track scores
+in well under a second (slowest: ``paasio`` at ~0.40 s, ``book-store`` at ~0.22 s), so a
+correct answer has ~2000x headroom here. Upstream uses ``60 * 3`` = 180 s
+(``aider/benchmark/benchmark.py:982``); this is deliberately **five times** that, because
+a timeout must never be the thing that decides an episode.
+
+**We also diverge from upstream on what a timeout means.** Upstream counts it as a
+failure (``errors = "Tests timed out!"``, ``timeouts += 1``). Here it is
+:data:`~organic_code_agent.episode.Outcome` ``"indeterminate"`` and excluded from the pass
+rate: scoring time is not part of the agent's task, so a timeout is a measurement we
+failed to take, not a capability we observed. Compiling one into a taskset would
+manufacture a failure that says nothing about the agent.
+"""
+
 FEEDBACK_MAX_CHARS = 30_000
 """Cap on the test output fed back on a retry.
 
@@ -406,7 +423,7 @@ def run_benchmark_tests(
     task: BenchmarkTask,
     *,
     python_executable: str,
-    timeout_s: float = 300.0,
+    timeout_s: float = DEFAULT_SCORE_TIMEOUT_S,
     expected_tests: int | None = None,
 ) -> ScoreResult:
     """Run the benchmark's own tests in ``score_dir`` and report their verdict.
@@ -439,7 +456,10 @@ def run_benchmark_tests(
             passed=False,
             returncode=-1,
             expected_tests=expected_tests,
-            verdict_problems=[f"the test suite timed out after {timeout_s:.0f}s"],
+            verdict_problems=[
+                f"the test suite timed out after {timeout_s:.0f}s: INDETERMINATE, not a "
+                f"failure -- scoring time is not part of the agent's task"
+            ],
             # Upstream substitutes exactly this string for a timeout
             # (aider/benchmark/benchmark.py:884-886).
             feedback_output="Tests timed out!",
@@ -502,7 +522,7 @@ def gold_check(
     workdir: Path,
     *,
     python_executable: str,
-    timeout_s: float = 300.0,
+    timeout_s: float = DEFAULT_SCORE_TIMEOUT_S,
 ) -> ScoreResult:
     """Score the benchmark's own reference solution -- the harness's self-test.
 
