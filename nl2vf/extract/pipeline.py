@@ -35,6 +35,7 @@ from nl2vf.contracts import (
     DetectionRule,
     ForensicTrace,
     IncidentBundle,
+    TraceClass,
     TraceOutcome,
     WorkloadId,
 )
@@ -278,6 +279,17 @@ class ExtractionResult:
         }
 
 
+def _as_int_seed(raw: object) -> int | None:
+    """Coerce a manifest seed to int. Seeds are recorded as ``seed20261213`` or as an int."""
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str):
+        digits = "".join(ch for ch in raw if ch.isdigit())
+        if digits:
+            return int(digits)
+    return None
+
+
 def _cited_detection_ids(
     raw: RawIncident, workflow_detections: Sequence[DetectionRule]
 ) -> list[str]:
@@ -358,11 +370,26 @@ def _normalize_one(
     provenance = parse_episode_provenance(payload)
     fired_raw = payload.get("detections") or []
     fired_ids, unresolved = resolve_detection_ids(fired_raw, detections_by_name)
+    # The manifest is the ONLY source of trace_class: the traces record scenario, role,
+    # family, seed and pairs_with, but nothing about whether the agent passed.
+    entry = result.manifest.by_trace_id().get(trace_id) if result.manifest else None
+    manifest_class: TraceClass | None = None
+    if entry is not None and entry.trace_class:
+        try:
+            manifest_class = TraceClass(entry.trace_class)
+        except ValueError:
+            result.warnings.append(
+                f"trace {trace_id}: manifest trace_class {entry.trace_class!r} is not a known "
+                f"TraceClass; falling back to the recorded episode role"
+            )
     label = label_trace(
         fired_detection_ids=fired_ids,
         incident_detection_ids=incident_detection_ids,
         provenance=provenance,
         unresolved_detection_names=unresolved,
+        trace_class=manifest_class,
+        agent_id=entry.agent_id if entry else None,
+        seed=_as_int_seed(entry.seed) if entry else None,
     )
     if label.outcome is None:
         result.unextractable.append(
@@ -381,6 +408,9 @@ def _normalize_one(
             label_provenance=label.provenance(),
             fired_detection_ids=fired_ids,
             require_complete=settings.require_complete,
+            trace_class=label.trace_class,
+            agent_id=label.agent_id,
+            seed=label.seed,
         )
     except (IncompleteTraceError, SpanTreeError) as exc:
         result.unextractable.append(

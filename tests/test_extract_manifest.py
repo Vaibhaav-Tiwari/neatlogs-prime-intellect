@@ -460,3 +460,88 @@ def test_v1_extraction_is_unchanged_when_no_manifest_is_given(tmp_path: Path):
     assert result.orphan_trace_ids == []
     assert result.pair_clock_verdicts == []
     assert result.report()["manifest_selection"] is None
+
+
+# ---------------------------------------------------------------------------------------
+# trace_class flows from the manifest into the ForensicTrace
+# ---------------------------------------------------------------------------------------
+
+
+def test_manifest_trace_class_and_agent_reach_the_forensic_trace(tmp_path: Path):
+    """The manifest is the ONLY source of trace_class.
+
+    Verified against the live v2 namespace: a v2 trace's spans expose scenario, role, family,
+    seed and pairs_with, but nothing about whether the agent passed. So this path is what
+    stops all 29 ``chaos_survived`` episodes being labelled as incidents by the
+    ``role=chaos -> failing`` fallback.
+    """
+    from nl2vf.contracts import TraceClass, TraceOutcome
+
+    results, traces, _rows = v2_population()
+    chaos_id = "f" * 32
+    rows = [
+        episode(chaos_id, "refund_window_boundary_day_31", "chaos", "pair_a",
+                seed="seed20261213", trace_class="chaos_survived",
+                agent_id="claude-haiku-4-5-20251001"),
+        episode("c" * 32, "control_refund_window_boundary_day_29", "control", "pair_a",
+                seed="seed20261213", trace_class="control_pass",
+                agent_id="claude-haiku-4-5-20251001"),
+    ]
+    manifest = write_manifest(tmp_path, rows)
+    server = FakeMcpServer(
+        {
+            "list_detections": lambda _a: {"total": 0, "detections": []},
+            "triage_list": lambda _a: {"total": 0, "triage_cards": []},
+            "search_traces": make_search_handler(
+                [r for r in results if r["trace_id"] in {chaos_id, "c" * 32}],
+                workflow_name=OPS_SQL_AGENT_V2_WORKFLOW,
+            ),
+            "get_trace_context": make_trace_handler(traces),
+        }
+    )
+    settings = ExtractionSettings(
+        workload=WorkloadId.OPS_SQL_AGENT,
+        workflow_name_override=OPS_SQL_AGENT_V2_WORKFLOW,
+        manifest_path=manifest,
+        search_queries=("refund",),
+    )
+    client = NeatlogsMcpClient(
+        "k", url="https://x.test/mcp",
+        client=httpx.Client(transport=server.transport()),
+        min_interval_s=0.0, sleeper=lambda _s: None,
+    )
+    with client:
+        result = extract(client, settings)
+
+    trace = result.traces[chaos_id]
+    assert trace.trace_class is TraceClass.CHAOS_SURVIVED
+    assert trace.agent_id == "claude-haiku-4-5-20251001"
+    assert trace.seed == 20261213
+    assert trace.outcome is TraceOutcome.PASSING, (
+        "a chaos episode the agent survived is a PASSING trace, not an incident"
+    )
+    # And it is therefore not mined as a failing trace anywhere.
+    assert all(
+        chaos_id not in [t.trace_id for t in b.failing_traces] for b in result.bundles
+    )
+    assert result.manifest.as_record()["trace_class_counts"] == {
+        "chaos_survived": 1, "control_pass": 1
+    }
+    assert result.manifest.as_record()["agent_ids"] == ["claude-haiku-4-5-20251001"]
+
+
+def test_an_unknown_manifest_trace_class_degrades_to_the_role_fallback(tmp_path: Path):
+    """A class string the contract does not know must warn, not crash."""
+    rows = [episode("t1", "s", "chaos", "p", trace_class="nonsense", agent_id="a")]
+    selection = load_manifest(write_manifest(tmp_path, rows))
+    assert selection.entries[0].trace_class == "nonsense"
+    assert selection.as_record()["trace_class_counts"] == {"nonsense": 1}
+
+
+def test_entries_missing_a_trace_class_are_counted(tmp_path: Path):
+    rows = [
+        episode("t1", "s", "chaos", "p", trace_class="incident", agent_id="a"),
+        episode("t2", "s2", "control", "p"),
+    ]
+    record = load_manifest(write_manifest(tmp_path, rows)).as_record()
+    assert record["entries_without_trace_class"] == 1

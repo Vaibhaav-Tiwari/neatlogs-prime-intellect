@@ -40,6 +40,7 @@ from nl2vf.contracts import (
     SpanKind,
     SpanNode,
     TokenUsage,
+    TraceClass,
     TraceOutcome,
     WorkloadId,
 )
@@ -411,6 +412,9 @@ def normalize_trace(
     label_provenance: Mapping[str, Any] | None = None,
     fired_detection_ids: Sequence[str] = (),
     require_complete: bool = True,
+    trace_class: TraceClass | None = None,
+    agent_id: str | None = None,
+    seed: int | None = None,
 ) -> NormalizedTrace:
     """Normalize one merged ``get_trace_context`` payload into a :class:`ForensicTrace`.
 
@@ -554,6 +558,9 @@ def normalize_trace(
         workflow_name=str(payload.get("workflow") or payload.get("workflow_name") or "unknown"),
         workload=workload,
         outcome=outcome,
+        trace_class=trace_class,
+        agent_id=agent_id,
+        seed=seed,
         root_span=root,
         started_at=_parse_datetime(payload.get("created_at") or payload.get("start_ts")),
         ended_at=None,
