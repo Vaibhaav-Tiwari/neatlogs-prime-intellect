@@ -54,6 +54,13 @@ auto-instrumentation.
 """
 
 NEATLOGS_MCP_URL = "https://ingest.neatlogs.com/mcp"
+SESSION_RESET_STATUSES = frozenset({400, 404})
+"""Statuses that mean "re-establish the MCP session and retry", not "the trace is gone".
+
+A missing trace is reported in the payload (a 200 whose ``trace_id`` is null), never as an
+HTTP status, so a 4xx here is always about the session or the request envelope.
+"""
+
 MIN_EPISODE_SPANS = 3
 """An episode trace must have at least the workflow root, the agent span and one child."""
 
@@ -376,11 +383,11 @@ class NeatlogsReader:
         try:
             response = self._post(payload)
         except httpx.HTTPStatusError as exc:
-            # A session-level 404 means our `mcp-session-id` expired, not that anything is
-            # missing. Measured: a run whose episodes got longer outlived the session TTL
-            # and three complete traces (31 spans each) were reported as unretrievable.
-            # Re-initialize once and retry; the session is a transport detail.
-            if exc.response.status_code != 404:
+            # A session-shaped 4xx means our `mcp-session-id` is no longer accepted, not
+            # that anything is missing. Measured across a long run: first 404s, then 400s,
+            # each time flagging traces that read back complete (29-31 spans) on a fresh
+            # session. Re-initialize once and retry; the session is a transport detail.
+            if exc.response.status_code not in SESSION_RESET_STATUSES:
                 raise
             self.reinitialized += 1
             self._session_id = None

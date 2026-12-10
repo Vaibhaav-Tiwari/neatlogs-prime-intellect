@@ -388,7 +388,8 @@ class TestStaleSessionRecovery:
         reader._initialize()
         return reader
 
-    def test_a_session_404_is_retried_after_reinitialising(self) -> None:
+    @pytest.mark.parametrize("status", [400, 404])
+    def test_a_session_shaped_4xx_is_retried_after_reinitialising(self, status: int) -> None:
         state = {"calls": 0, "inits": 0}
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -404,7 +405,7 @@ class TestStaleSessionRecovery:
                 return httpx.Response(202, text="")
             state["calls"] += 1
             if state["calls"] == 1:  # stale session on the first tool call
-                return httpx.Response(404, text="no such session")
+                return httpx.Response(status, text="session no longer accepted")
             return httpx.Response(
                 200,
                 text='data: {"result":{"content":[{"text":"{\\"trace_id\\":\\"t1\\"}"}]}}\n',
@@ -416,6 +417,11 @@ class TestStaleSessionRecovery:
         assert state["inits"] == 2  # re-established
         assert reader._session_id == "s2"
         reader.close()
+
+    def test_both_session_statuses_are_declared(self) -> None:
+        from workloads.organic_code_agent.tracing import SESSION_RESET_STATUSES
+
+        assert SESSION_RESET_STATUSES == {400, 404}
 
     def test_a_persistent_404_eventually_surfaces(self) -> None:
         def handler(request: httpx.Request) -> httpx.Response:
