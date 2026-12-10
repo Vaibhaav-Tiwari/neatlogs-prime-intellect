@@ -31,6 +31,10 @@ dev = [
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+# `ruff format` reformats Python code blocks inside Markdown, which silently rewrites the
+# captured command output in docs/PREFLIGHT.md -- an evidence record, not source. Keep the
+# formatter and linter out of docs/ entirely.
+exclude = ["docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "W"]
