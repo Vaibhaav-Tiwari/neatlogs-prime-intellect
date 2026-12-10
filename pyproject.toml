@@ -30,12 +30,20 @@ nl2vf = "nl2vf.cli:app"
 nl2vf-ops-sql-agent = "workloads.ops_sql_agent.cli:app"
 organic-code-agent = "workloads.organic_code_agent.cli:app"
 
+[project.optional-dependencies]
+# The `verifiers` glue (nl2vf/runtime/harness.py, nl2vf/runtime/backend.py) only.
+# Not needed for the compiler, contracts, firewall, or the offline test suite.
+verifiers = ["verifiers>=0.5.0,<0.6.0"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["nl2vf", "workloads"]
+# Top-level plugin shim: `verifiers` resolves a harness id to a top-level module,
+# so `nl2vf-harness` -> `nl2vf_harness` cannot live inside the package.
+include = ["nl2vf_harness.py"]
 
 [dependency-groups]
 dev = [

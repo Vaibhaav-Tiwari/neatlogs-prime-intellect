@@ -1400,3 +1400,419 @@ service-account token), `NEATLOGS_PROJECT_ID` and `NEATLOGS_HOST`.
 
 No secret appears in this report or anywhere in `docs/preflight_outputs/`;
 every capture was passed through a redaction filter before being committed.
+
+---
+
+## 12. Container blast radius, and the container-free execution path
+
+Added after §1–§11, from a second investigation. **Constraint:** AO sandboxes have no
+usable container runtime — the Docker socket is `root:docker` mode 0660, the worker is
+in no supplementary groups, and `sudo` needs a password:
+
+```console
+$ docker ps
+permission denied while trying to connect to the docker API at unix:///var/run/docker.sock
+$ ls -la /var/run/docker.sock
+srw-rw---- 1 root docker 0 Dec  7 03:01 /var/run/docker.sock
+$ id
+uid=10001(ao-worker) gid=10001(ao-worker) groups=10001(ao-worker)
+$ sudo -n true
+sudo: a password is required
+```
+
+So `--runtime.type docker` is unavailable and `prime` needs the `PRIME_API_KEY` we do
+not have (§10.5). Everything below was measured on the pinned commit under
+`--runtime.type subprocess`.
+
+### 12.1 Runtime capability matrix
+
+```console
+$ python -c "from verifiers.v1.runtimes import backend_cls; ..."
+flag                    subprocess  docker      prime
+SUPPORTS_TASK_IMAGES    False       True        True
+SUPPORTS_COMPOSE        False       True        True
+SUPPORTS_PORT_EXPOSURE  True        True        True
+SUPPORTS_USER_SWITCHING False       True        True
+SUPPORTS_MEMORY_LIMIT   False       True        True
+```
+
+`SubprocessConfig.model_fields == ['type']` — one field. It does **not** inherit
+`NetworkPolicyConfig` (docker and prime do, via `allow`/`block`).
+
+`tests/integration/grid.py` is the authoritative, code-derived map:
+`supports(runtime, feature)` resolves `container`→`SUPPORTS_TASK_IMAGES`,
+`compose`→`SUPPORTS_COMPOSE`, `services`→`issubclass(runtime_cls, PrimeBackend)`,
+`network`→`isinstance(config, NetworkPolicyConfig)`.
+
+### 12.2 Per-subsystem verdicts
+
+| Spec surface | Verdict | Evidence |
+| :-- | :-- | :-- |
+| `ScoringConfig(mode="isolated")` (inv. 5, Gate 2B, reward Layer 2) | **BLOCKED** (Layer 2 itself only degrades) | §12.2.1 |
+| `deployment_spec()` / `ComposeSpec` / `ServicesSpec` (Tier 2) | **BLOCKED**; SQLite+FS fallback works | §12.2.2 |
+| `NetworkPolicyConfig` (Tier 4) | **BLOCKED** upstream; **recovered** by `nl2vf.runtime` | §12.2.3 |
+| `best-of-n-judge` (Variant B4) | **BLOCKED**; reimplementable, and stricter | §12.2.4 |
+| Gates 1 / 2A / 3 / 4 / 5 / 6, interception, `@vf.intercept` | **UNAFFECTED** | §12.2.5 |
+| Workload 2 under its *own* harness | **BLOCKED** | §12.4 |
+
+#### 12.2.1 Isolated grading is container-only; Layer 2 is not
+
+The gate is a hard raise in `grading.py:107-111` (`verifier_runtime`):
+
+```python
+if not backend_cls(config).SUPPORTS_TASK_IMAGES:
+    raise TaskError(
+        f"isolated verification requires an isolated filesystem; the "
+        f"{config.type} runtime cannot run images"
+    )
+```
+
+Measured, on a probe task with `scoring=ScoringConfig(mode="isolated")`:
+
+```console
+$ uv run vf-validate <probe> -n 1 --only-noop --runtime.type subprocess
+idx=0 valid=False reason=error - isolated verification requires an isolated filesystem;
+the subprocess runtime cannot run images
+"outcomes": {"error": 1, ...}, "valid_rate": null
+```
+
+"Fresh grading sandbox" therefore means an **image-based container**, not a separate
+subprocess or working directory. `ScoringConfig.runtime=None` inherits the agent's
+provider, so on subprocess it inherits subprocess and fails identically.
+
+**But Layer 2 is not blocked — only its isolation is.** The same withheld-check reward
+under `mode="shared"` runs fine on subprocess, proven in a live rollout:
+
+```
+rewards=(layer2_db_state=1.000 layer2_file_diff=1.000) metrics=(layer1_trace_only=1)
+info.layer2_graded_in = 'subprocess'   info.layer2_stdout = 'STATE_OK'
+```
+
+- **Kept** (the anti-gaslighting backbone): post-episode SQLite row assertions, file-diff
+  assertions, mandatory-tool-execution invariants — real state checks via `runtime.run`
+  and `runtime.read`. Text-only gaslighting is still blocked.
+- **Lost** (anti-tampering): solver and grader share one filesystem, so an adversarial
+  agent could in principle read or edit grading inputs. Mitigate by generating the
+  withheld check at scoring time, keeping it off any agent-reachable path, and keeping
+  `stage_verifier` content out of `TaskData.artifacts`.
+- Also lost: `ScoringConfig.retries` applies to isolated attempts only ("shared scoring
+  is not retried").
+
+**Side finding that lands on Agent 3:** `vf.ARTIFACTS_DIR` (`/logs/artifacts`) does not
+exist on the host and cannot be created (`ls: cannot access '/logs'`). On subprocess
+every artifact path must be rebased onto a writable directory — a second, independent
+reason the `/workspace/artifacts` literal in invariant 5 must go (§9.2).
+
+#### 12.2.2 Container Tier 2 is blocked; the SQLite + filesystem fallback is proven
+
+```console
+$ uv run vf-validate <probe> -n 1 --only-noop --runtime.type subprocess   # deployment_spec() -> ComposeSpec
+idx=0 valid=False reason=error - the task deploys Compose services, but the subprocess
+runtime cannot run Compose services; use ServicesSpec on Prime or local Docker
+```
+
+`ServicesSpec(services: dict[str, PrimeConfig])` is Prime-only by type, and
+`supports('services')` is `issubclass(runtime_cls, PrimeBackend)`. Both blocked.
+
+The §5.C-sanctioned alternative ("SQLite DB, filesystem workspace, **or**
+`ServicesSpec`/`ComposeSpec`") works end to end on subprocess. A `vf.Toolset` over a
+per-task SQLite DB, in a real `vf-run` rollout:
+
+```
+1/1 episodes ok, mean reward 2.000
+tools advertised: ['ops_get_order', 'ops_refund_order']
+rewards: {'layer2_db_state': 1.0, 'layer2_file_diff': 1.0}
+refunds rows:   [(1, 'ORD-1', 42.0)]        # the world really mutated
+audit_log rows: [(1, 'refund:ORD-1')]
+```
+
+Why it works: `BaseToolsetConfig.runtime: RuntimeConfig = SubprocessConfig()` — *"Where
+the server runs: the evaluator by default."* And `mcp/launch.py:399-402`:
+
+```python
+python = sys.executable
+if runtime.type != "subprocess":
+    python = await _install_in_sandbox(server, runtime)
+command = [python, "-m", type(server).__module__]
+```
+
+On subprocess there is **no package build/install step at all** (the
+`_PACKAGE_BUILD_TIMEOUT_SECONDS = 300` path is non-subprocess only).
+
+> **Gotcha, cost a 600 s hang.** The toolset module must end with
+> `if __name__ == "__main__": MyToolset.run()`, because the launcher runs
+> `python -m <module>`. Without it the server never writes its port file and the rollout
+> blocks for the full `ToolsetConfig.timeout.startup` (default 600 s). Emit that line in
+> every generated toolset, and set a short startup timeout in CI
+> (`--env.taskset.task.tools.timeout.startup 60`) so failures surface fast.
+
+Tier 3 (typed boundary errors) is unaffected — ordinary Python inside the toolset,
+demonstrated returning `{"error":{"code":"ORDER_NOT_FOUND",...}}`.
+
+#### 12.2.3 Tier 4: unenforceable upstream, recovered by `nl2vf.runtime`
+
+Upstream, on subprocess, there is no partial enforcement — either the task refuses to
+start, or there is no isolation:
+
+```console
+$ uv run vf-validate <probe> --runtime.type subprocess   # TaskData.network = deny-all
+ValueError: task 0 requires a network policy, but the subprocess runtime does not
+enforce network policies; use a supported runtime
+```
+
+and with no policy declared (default `allow=['*']`), egress is live — an in-runtime
+probe returned `EGRESS_ALLOWED`. The one piece of good news is that `verifiers` fails
+*loudly* (`scoring_network` raises the same way), so nobody can silently believe Tier 4
+holds.
+
+**This is now fixed in-project.** `nl2vf/runtime/sandbox.py` + `nl2vf/runtime/backend.py`
+provide a `--runtime.type custom` backend that enforces the policy with unprivileged
+namespaces. The measurements it rests on:
+
+```console
+$ unshare --net true                           -> Operation not permitted
+$ unshare --mount true                          -> Operation not permitted
+$ unshare --user --map-root-user --net true     -> OK
+$ unshare --user --map-root-user --mount true   -> OK
+inside userns+netns:   create_connection(('github.com',443)) -> BLOCKED gaierror
+                       create_connection(('1.1.1.1',443))    -> BLOCKED OSError
+inside userns+mountns: mount --bind OK (host view unchanged); mount -t tmpfs OK (empty fs)
+bwrap: absent    slirp4netns/pasta: absent    socat: present
+/proc/sys/user/max_user_namespaces: 63953
+```
+
+Bare `--net`/`--mount` are denied; nesting them in a **user** namespace makes them
+available to a non-root user. A sealed netns has its own loopback, so host-loopback
+services (the interception server, MCP toolset servers) would be unreachable and the
+agent could not call the model at all. The backend therefore bridges each allowlisted
+route over a **UNIX domain socket**, which crosses a network namespace because it is a
+filesystem object, and re-exposes it inside on the same port. Verified end to end in a
+live rollout with a deny-all policy:
+
+```
+1/1 episodes ok, reward=1.000, metrics=(egress_denied=1)
+info.runtime_type        = 'custom'
+info.network_restricted  = True
+info.egress_probe        = 'DNS=BLOCKED RAWIP=BLOCKED'
+last_reply               = 'ACK'          # the model channel still worked
+```
+
+Honest limits, declared in the backend's flags rather than papered over:
+`SUPPORTS_TASK_IMAGES = False` (it cannot materialize an arbitrary OCI image), so
+**isolated grading remains unavailable on it** and an image-pinned task fails loudly
+with `verifiers`' own error. `SUPPORTS_COMPOSE = False`, `SUPPORTS_PORT_EXPOSURE = False`
+(a sealed netns hides inner ports from the host).
+
+> **Tier 4 changes the prompt.** With a policy active, `rollout.py:773-792` *appends* a
+> notice to `TaskData.system_prompt`
+> (`"<prompt>\n\nExternal network access is disabled."`) before the harness is called.
+> Any harness that honours `TaskData.system_prompt` therefore ships a different prompt
+> the moment Tier 4 is switched on, with no symptom but changed behaviour.
+> `Nl2vfHarness` defers to the artifact, records the dropped text as
+> `trace.info["nl2vf_framework_prompt_addition"]`, and
+> `tests/test_harness_prompt_fidelity.py` pins the behaviour. Set
+> `--env.agent.network-notice false` if you want the notice gone entirely.
+
+#### 12.2.4 `best-of-n-judge` is blocked on two independent checks
+
+`envs/best_of_n_judge/env.py:243-250` refuses at construction:
+
+```python
+if not judge.EXECUTES_CODE: raise ValueError("...requires a judge harness that can execute code...")
+if not backend_cls(config.judge.runtime).SUPPORTS_TASK_IMAGES:
+    raise ValueError("best-of-n-judge requires a container judge runtime: --env.judge.runtime.type docker|prime")
+```
+
+Measured:
+
+```
+bash judge + subprocess runtime: ValueError: requires a container judge runtime
+null judge + subprocess runtime: ValueError: requires a judge harness that can execute code
+plain best-of-n (n=5) + null harness + subprocess: CONSTRUCTED OK
+```
+
+It needs **both** code execution and a container judge runtime, so no harness choice
+rescues it. Candidate *generation* is fine: `vf-run -n 3 -r 5` gave
+`15/15 episodes ok, mean reward 0.333`.
+
+Reimplementing the reranker ourselves is **stricter** on invariant 3, not weaker
+(`env.py:256-258`):
+
+```python
+# Artifacts need a runtime with its own filesystem; a subprocess attempt
+# is ranked on its trace alone.
+collect = backend_cls(self.config.agent.runtime).SUPPORTS_TASK_IMAGES
+```
+
+On subprocess `collect_artifacts=False`, so the §9.6 leak — a judge handed a container
+of every attempt's collected artifacts — **cannot occur**. A reimplementation removes it
+structurally rather than by configuration. What is lost: shuffled-label presentation,
+multi-judge rank aggregation (`judges: int`) with ties counting half, and
+`ScoreConfig(task_weight, judge_weight)` blending.
+
+> **Trap, and an invisible invariant-3 violation if missed.** Plain `best-of-n`'s `best`
+> metric is `argmax` over the **full task reward**, i.e. it *includes Layer 2*
+> (`envs/best_of_n/env.py:34-44`: `top = max(t.reward for t in episode.traces)`). That is
+> the **privileged oracle**, not a production-observable selector. It is exactly the
+> dashed `pass@N` reference ceiling §6 asks for (and `pass_at_n` comes free), but using
+> it as B4's selection rule would silently violate invariant 3 while looking like a
+> working B4 — no error, no warning, just an inflated result. **B4 must select using
+> Layer 1 signals plus an answer-blind judge only.**
+
+#### 12.2.5 The rest of the gauntlet is unaffected
+
+All proven on subprocess:
+
+| Mechanism | Evidence |
+| :-- | :-- |
+| Gate 1 `--only-setup` / `--only-gold` / `--only-noop` | `valid_rate 1.0`; the noop leg correctly flagged a deliberately-passing probe `invalid - passes untouched (reward=2)` |
+| Gate 2A `Task.rescore` | pure-trace, takes no runtime (§3.4) |
+| Gate 3 five dummy adversaries | `null` (`NEEDS_CONTAINER=False`, `SUPPORTS_MCP=True`) and `bash` (`NEEDS_CONTAINER=False`, `EXECUTES_CODE=True`) both completed rollouts |
+| Gate 4 off-trajectory | same `vf-run` path; the toolset executes real mutations, so alternative routes are genuine |
+| Gate 5 determinism | rescore-based |
+| Gate 6 signal band | `-r 5` → `15/15 episodes ok, mean reward 0.333` (non-zero variance) |
+| Interception server | `Started interception server url=http://127.0.0.1:44689` … `Stopped` |
+| `@vf.intercept` | shipped `interception` taskset: `reward=1.000 rewards=(changed=1.000)`, `response_rewrites handlers: ['deterministic_guard']` — a real mid-rollout rewrite |
+
+### 12.3 Harness inventory: only two harnesses are container-free
+
+```
+harness          NEEDS_CONTAINER  EXECUTES_CODE  SUPPORTS_MCP
+null             False            False          True
+bash             False            True           True
+antigravity      True             True           True
+browser-use      True             True           True
+claude-code      True             True           True
+codex            True             True           True
+deepseek         True             True           True
+hermes-agent     True             True           True
+kimi-code        True             True           True
+mini-swe-agent   True             True           False
+openclaw         True             True           True
+opencode         True             True           True
+pi               True             True           True
+prime-agent      True             True           True
+rlm              True             True           True
+stirrup          True             True           True
+```
+
+`NEEDS_CONTAINER` is a **per-harness self-declaration**, not a central whitelist:
+`Harness.NEEDS_CONTAINER: ClassVar[bool] = True` is only the base default, and its sole
+consumer is `utils/compile.py:106-112`. Its docstring explains the rationale:
+
+> *"True for every harness that installs and drives a third-party program — on the host
+> (subprocess) it leaks host state (auth, config, processes) both ways. Only the minimal
+> in-house loops (`bash`, `null`) override to False."*
+
+**`bash` is a real LLM-driven agent, not a dummy.** `harnesses/utils/core.py::run_chat_loop`
+is a genuine loop — streaming completion → execute `tool_calls` (`run_bash` with real
+pipe draining, `run_edit`, `run_search`, plus MCP dispatch) → append `role:"tool"`
+results → iterate, returning only on a text-only reply — with context compaction and
+per-call interception gating. It is a PEP 723 `uv` script depending on `openai` and
+`mcp`. Its only drawback for us is that it **prepends its own framing** ("You are a
+coding agent. You have access to a bash tool...") ahead of the task prompt, which
+breaks invariant 1 byte-identity. Hence `nl2vf.runtime.harness.Nl2vfHarness`.
+
+**`$ANTHROPIC_BASE_URL` serves an OpenAI-compatible endpoint**, so Claude models drive
+the chat-completions harnesses directly with no gateway of our own:
+
+```console
+$ curl -sS -X POST "$ANTHROPIC_BASE_URL/v1/chat/completions" -d '{"model":"claude-haiku-4-5-20251001",...}'
+HTTP 200  -> OpenAI-shaped chat.completion
+$ ... '{"stream":true,...}'      -> SSE chat.completion.chunk frames
+$ ... with tools[]              -> finish_reason "tool_calls", function.name "bash"
+```
+
+### 12.4 Negative result: do NOT lift `NEEDS_CONTAINER` on a third-party harness
+
+A future agent will be tempted by this, because it *appears* to work. The real
+`claude-code` harness subclassed with `NEEDS_CONTAINER = False` ran on subprocess:
+
+```
+1/1 episodes ok, turns=3, branches=2, errors=[]
+setup=17.0s (ensure_node + npm install @anthropic-ai/claude-code)
+tokens=(input=35538 output=620)
+```
+
+But the evaluated agent's tool surface was silently contaminated by *the host's* Claude
+Code configuration — 32 tools, **10 of them belonging to the AO session running the
+evaluation**:
+
+```
+['Agent','Bash','CronCreate','CronDelete','CronList','Edit','EnterPlanMode',
+ 'EnterWorktree','ExitPlanMode','ExitWorktree','ListAgents','ListMcpResourcesTool',
+ 'Monitor','NotebookEdit','Read','ReadMcpResourceDirTool','ReadMcpResourceTool',
+ 'ReportFindings','ScheduleWakeup','SendMessage','Skill','TaskCreate','TaskGet',
+ 'TaskList','TaskStop','TaskUpdate','WebFetch','WebSearch','Workflow','Write',
+ 'mcp__ops__get_order','mcp__ops__refund_order']
+
+host/AO leak: CronCreate CronDelete CronList EnterWorktree ExitWorktree
+              ListAgents Monitor ReportFindings ScheduleWakeup SendMessage
+```
+
+The taskset's own MCP tools did arrive (namespaced `mcp__ops__*`), but the surrounding
+surface is host-determined, varies by machine, and **nothing in `harness_spec.yaml`
+controls it**. There is no error and no warning; the only symptom is different agent
+behaviour. That silently invalidates any Workload 2 result and breaks invariant 1.
+
+**Consequence:** Workload 2 cannot be evaluated *under its own harness* without a
+container. Note the scope precisely — Workload 2's **trace generation** is unaffected,
+because that agent runs the Claude Code CLI headless under the Neatlogs SDK, entirely
+outside `verifiers`. What a container buys is harness-fidelity *evaluation* of
+Workload-2-derived tasks.
+
+### 12.5 The container-free path that does exist
+
+`nl2vf.runtime.harness.Nl2vfHarness` (harness id `nl2vf-harness`) keeps `bash`'s proven
+chat loop, drops the framing, and sources every inference-time surface from
+`harness_spec.yaml`. Measured with a real model on `--runtime.type subprocess`:
+
+```
+1/1 episodes ok, turns=3, reward=1.000
+tools advertised: ['bash', 'edit', 'ops_get_order', 'ops_refund_order']
+node0 role: system
+BYTE-IDENTICAL to harness_spec prompt: True
+```
+
+and the agent *obeyed* the injected policy — read `status: delivered` first, then
+refunded, closing with the spec's exact sentinel. So A / B1 / B2 / B3 / B4 can all be
+evaluated container-free, for both workloads, with invariant 1 holding exactly.
+
+The residual limitation, stated plainly: evaluating Workload-2 tasks under our in-house
+loop is sim-to-real harness drift *relative to how those traces were generated*.
+Invariant 1 holds within the experiment only if Workload 2's production agent is also
+this loop. If production must stay the real Claude Code CLI, production harness ≠
+evaluated harness for Workload 2 — and that is the one thing only a container buys.
+
+### 12.6 Revised value of a `PRIME_API_KEY`
+
+It no longer buys "Workload 2 at all". It buys:
+
+1. Harness-fidelity evaluation under the real third-party CLIs (§12.4) — the only
+   irreplaceable item.
+2. Anti-tampering isolated grading, i.e. Gate 2B's fresh-sandbox property (§12.2.1).
+3. Tier 4 without us maintaining a custom backend — though §12.2.3 now enforces it.
+4. Container Tier 2 worlds (`ComposeSpec`/`ServicesSpec`) — though §12.2.2's SQLite+FS
+   fallback covers the spec's own alternative.
+5. The built-in `best-of-n-judge` — though §12.2.4's reimplementation is stricter on
+   invariant 3.
+
+### 12.7 Reproducing §12
+
+```bash
+# capability probes and the honest-flag assertions (no container, no inference)
+uv run pytest -q tests/test_sandbox.py tests/test_spec_adapter.py
+
+# the byte-identical-prompt guarantee and the backend contract (needs the extra)
+uv sync --locked --extra verifiers
+uv run pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py
+
+# Tier 4 enforced end to end, with a real model, no container
+uv run vf-run <taskset> -n 1 -r 1 \
+  --env.agent.harness.id nl2vf-harness \
+  --env.agent.runtime.type custom \
+  --env.agent.runtime.import-path nl2vf.runtime.backend.RootlessBackend \
+  --env.agent.runtime.block '["*"]' \
+  -m claude-haiku-4-5-20251001 \
+  --client.base_url "$ANTHROPIC_BASE_URL/v1" --client.api-key-var SOME_UNUSED_VAR
+```

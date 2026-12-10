@@ -272,6 +272,62 @@ else
   pass "Neatlogs MCP initialize OK ($NEATLOGS_MCP_URL)"
 fi
 
+# ------------------------------------------------------- container-free exec --
+
+section "Container-free execution (docs/PREFLIGHT.md section 12)"
+
+# A container runtime is NOT required, but knowing which path is available up front
+# saves a confusing failure later. Reported, never fatal: a host without user
+# namespaces can still run everything except Tier 4 enforcement.
+if docker ps >/dev/null 2>&1; then
+  pass "docker is usable: --runtime.type docker is available"
+else
+  skip "docker socket present but not usable by this user (expected in an AO sandbox)"
+fi
+
+if [ -n "${PRIME_API_KEY:-}" ]; then
+  pass "PRIME_API_KEY is set: --runtime.type prime is available"
+else
+  skip "PRIME_API_KEY unset: isolated grading (Gate 2B) and the real third-party agent
+        harnesses stay unavailable -- see docs/PREFLIGHT.md sections 12.2.1 and 12.4"
+fi
+
+# The project's own interpreter, which is a different thing from NL_PY (that one just
+# needs the neatlogs SDK, which the project venv deliberately does not carry).
+PROJECT_PY=${PROJECT_PY:-}
+if [ -z "$PROJECT_PY" ]; then
+  for candidate in "$REPO_ROOT/.venv/bin/python" python3; do
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import nl2vf' >/dev/null 2>&1; then
+      PROJECT_PY="$candidate"
+      break
+    fi
+  done
+fi
+
+if [ -n "$PROJECT_PY" ] && "$PROJECT_PY" -c 'import nl2vf.runtime.sandbox' >/dev/null 2>&1; then
+  ISOLATION=$("$PROJECT_PY" - <<'PYEOF'
+from nl2vf.runtime.sandbox import isolation_support
+
+support = isolation_support()
+print(
+    f"egress_denial={support.can_deny_egress} "
+    f"route_allowlist={support.can_allowlist_routes} "
+    f"filesystem={support.can_isolate_filesystem}"
+)
+PYEOF
+)
+  case "$ISOLATION" in
+    *egress_denial=True*route_allowlist=True*)
+      pass "rootless isolation available ($ISOLATION): Tier 4 is enforceable via
+        --runtime.type custom --runtime.import-path nl2vf.runtime.backend.RootlessBackend" ;;
+    *)
+      skip "rootless isolation unavailable ($ISOLATION): Tier 4 stays DEGRADED --
+        tool implementations must be hermetic by construction" ;;
+  esac
+else
+  skip "nl2vf.runtime.sandbox not importable (run 'uv sync' in the repo first)"
+fi
+
 # --------------------------------------------------------------------- done --
 
 printf '\n\033[32mPREFLIGHT OK\033[0m — %d checks passed.\n' "$CHECKS"
