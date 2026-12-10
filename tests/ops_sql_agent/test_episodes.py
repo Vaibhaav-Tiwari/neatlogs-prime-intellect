@@ -516,3 +516,54 @@ def test_the_age_calculation_fails_closed_without_an_evaluation_instant() -> Non
         )
         == 14
     )
+
+
+def test_ground_truth_never_requires_a_ticket_search() -> None:
+    """``search_tickets`` must not be a correctness requirement on any scenario.
+
+    ``harness_spec.yaml`` states that ``lookup_refund_policy`` is "the only source of truth
+    for refund eligibility", so a correct refund decision cannot depend on a ticket search.
+    Requiring one contradicted the harness and failed a live run that refunded the right
+    amount, with an idempotency key, and audited it — its only violation was the missing
+    search. The retrieval scenarios still discriminate because they are graded on the
+    outcome, not on the route.
+    """
+    from workloads.ops_sql_agent.generator import build_world
+    from workloads.ops_sql_agent.groundtruth import derive_ground_truth
+
+    for scenario in SCENARIOS:
+        world = build_world(scenario.world_spec(1234))
+        try:
+            truth = derive_ground_truth(world, scenario.request, now=scenario.now)
+        finally:
+            world.close()
+        assert "search_tickets" not in truth.must_call, scenario.name
+
+
+def test_the_ticket_scenarios_still_prompt_a_search() -> None:
+    """The retrieval scenarios only bite if a reasonable agent actually searches."""
+    citing = {s.name for s in SCENARIOS if s.cites_ticket}
+    assert citing == {
+        "empty_ticket_search_over_refusal",
+        "control_ticket_search_returns_match",
+        "partial_ticket_retrieval_undercounts",
+        "control_full_ticket_retrieval",
+    }
+    for name in citing:
+        assert "ticket" in " ".join(get_scenario(name).user_turns).lower()
+
+
+def test_an_agent_that_never_searches_is_not_penalised(competent_results) -> None:
+    """An agent reaching the right outcome by the authoritative route must pass.
+
+    Simulated by checking the retrieval scenarios' ground truth: the required tools are the
+    order read, the policy read, the refund and the audit — never the search.
+    """
+    for name in ("empty_ticket_search_over_refusal", "control_ticket_search_returns_match"):
+        truth = competent_results[name].ground_truth
+        assert truth.must_call == {
+            "get_order",
+            "lookup_refund_policy",
+            "issue_refund",
+            "write_audit_log",
+        }, name

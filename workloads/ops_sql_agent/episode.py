@@ -188,12 +188,7 @@ class EpisodeRunner:
         episode_id = episode_id_for(scenario.name, seed)
         world = build_world(scenario.world_spec(seed))
         try:
-            truth = derive_ground_truth(
-                world,
-                scenario.request,
-                now=scenario.now,
-                extra_must_call=scenario.extra_must_call,
-            )
+            truth = derive_ground_truth(world, scenario.request, now=scenario.now)
 
             with OpsServices(world, scenario.chaos, seed=seed) as services:
                 toolbox = ToolBox(

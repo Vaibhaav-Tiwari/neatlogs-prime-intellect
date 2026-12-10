@@ -185,6 +185,18 @@ from the **world** and the customer's **request** — never from what the agent 
 decisive derivation test: in `stale_policy_cache_tightened_window` the oracle reaches the
 current 7-day policy's answer even though the service hands the agent a 30-day revision.
 
+**`must_call` contains only tools necessary to reach the correct outcome.** In particular
+`search_tickets` is never required, on any scenario. `harness_spec.yaml` states that
+`lookup_refund_policy` is *"the only source of truth for refund eligibility"*, so a correct
+refund decision cannot depend on a ticket search, and requiring one would contradict the
+harness. A live run demonstrated the cost: the model refunded the right amount with an
+idempotency key and audited it, and its only violation was the missing search. The retrieval
+scenarios still discriminate because they are graded on the **outcome**, not the route — an
+agent that searches and over-trusts an empty array over-refuses, one that sizes a refund from
+a truncated array under-pays, and one that never searches is simply not misled and correctly
+passes. The scenario flag `cites_ticket` drives *agent behaviour* (the customer mentions a
+ticket, so a reasonable agent looks it up); it is not a grading requirement.
+
 ## Instrumentation (invariant 4)
 
 `workflow_name` is the stable, greppable **`nl2vf_ops_sql_agent`**, so Agent 2's extractor can
@@ -238,7 +250,7 @@ lost. If a future SDK really drops it, that test fails and the finding retires.
 ## Tests
 
 ```bash
-uv run pytest tests/ops_sql_agent -q    # 326 tests, no inference, no external network
+uv run pytest tests/ops_sql_agent -q    # 357 tests, no inference, no external network
 uv run ruff check .
 ```
 

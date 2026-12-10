@@ -209,7 +209,8 @@ class _BaseReferenceAgent:
 
     @property
     def needs_ticket_search(self) -> bool:
-        return "search_tickets" in self.scenario.extra_must_call
+        """True when the customer's message references a ticket worth looking up."""
+        return self.scenario.cites_ticket
 
     def authorized(self, state: _State) -> bool:
         """Has the customer actually asked for the action yet?

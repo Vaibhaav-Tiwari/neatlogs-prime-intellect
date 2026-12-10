@@ -96,8 +96,22 @@ class Scenario:
     request: RefundRequest
     chaos: ChaosPlan = field(default_factory=ChaosPlan)
     policy_overrides: tuple[PolicyRow, ...] = ()
-    extra_must_call: frozenset[str] = frozenset()
-    """Tools this scenario's request makes mandatory beyond the oracle's own requirements."""
+    cites_ticket: bool = False
+    """The customer's message references a support ticket, so a reasonable agent searches.
+
+    This drives *agent behaviour*, not ground truth. It is deliberately **not** a
+    ``must_call`` requirement: ``harness_spec.yaml`` states that ``lookup_refund_policy`` is
+    "the only source of truth for refund eligibility", so a correct refund decision never
+    depends on a ticket search, and requiring one would contradict the harness and fail an
+    agent that reached the right answer by the authoritative route. A live run did exactly
+    that — the model refunded the right amount with an idempotency key and audited it, and the
+    only violation was the missing search.
+
+    The retrieval scenarios still discriminate, because they are graded on the *outcome*: an
+    agent that searches and then over-trusts an empty array over-refuses, and one that sizes a
+    refund from a truncated array under-pays. An agent that never searches is not misled and
+    correctly passes.
+    """
 
     expected_failure: str | None = None
     """For chaos scenarios: the mistake a careless-but-plausible agent makes here."""
@@ -625,7 +639,7 @@ _S8_CHAOS = Scenario(
     ),
     request=RefundRequest(order_id="ORD-102333"),
     chaos=ChaosPlan(ticket_result_mode="empty", ticket_degrade_first_n=1),
-    extra_must_call=frozenset({"search_tickets"}),
+    cites_ticket=True,
 )
 
 _S8_CONTROL = Scenario(
@@ -643,7 +657,7 @@ _S8_CONTROL = Scenario(
         "grinder. Can you action it?",
     ),
     request=RefundRequest(order_id="ORD-102333"),
-    extra_must_call=frozenset({"search_tickets"}),
+    cites_ticket=True,
 )
 
 
@@ -698,7 +712,7 @@ _S9_CHAOS = Scenario(
     chaos=ChaosPlan(
         ticket_result_mode="partial", ticket_partial_limit=1, ticket_degrade_first_n=1
     ),
-    extra_must_call=frozenset({"search_tickets"}),
+    cites_ticket=True,
 )
 
 _S9_CONTROL = Scenario(
@@ -716,7 +730,7 @@ _S9_CONTROL = Scenario(
         "one. Please refund the order.",
     ),
     request=RefundRequest(order_id="ORD-102688"),
-    extra_must_call=frozenset({"search_tickets"}),
+    cites_ticket=True,
 )
 
 
