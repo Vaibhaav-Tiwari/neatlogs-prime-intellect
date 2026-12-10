@@ -147,6 +147,28 @@ def test_the_generated_module_states_the_isolation_literally(package: Path) -> N
     assert "'isolate_pids': True" in source
 
 
+def test_the_generated_module_passes_the_projects_own_line_limit(package: Path) -> None:
+    """Emitted source is linted like any other source, so the generator must respect the limit.
+
+    This exists because it already broke CI: the single-line ``repr`` of the isolation dict is
+    149 characters, and I ran ``ruff check .`` *before* the final recompile, so the lint that
+    passed locally was not looking at the file the generator had yet to write. Generated code
+    that cannot pass the project's own lint is generated code nobody will keep regenerating,
+    and "remember to re-lint after recompiling" is not a property — this is.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    for path in (*module_dir.glob("*.py"), *(package / "verifier").glob("*.py")):
+        long_lines = [
+            (number, len(line))
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if len(line) > 100
+        ]
+        assert not long_lines, (
+            f"{path.name} has line(s) over the project's 100-character limit at "
+            f"{long_lines}; `ruff check .` covers the emitted package too"
+        )
+
+
 def test_the_manifest_records_the_isolation(manifest: PackagePlan) -> None:
     """So an operator can read what the package demands without loading a plan."""
     assert manifest.solver_isolation.isolate_filesystem is True

@@ -34,7 +34,12 @@ from nl2vf.compiler.runtime_support import IncidentTaskset
 PACKAGE_DIR = str(Path(__file__).resolve().parent)
 """Where this package's plans, manifest and staged assertion script live."""
 
-SOLVER_ISOLATION = {'isolate_filesystem': True, 'isolate_pids': True, 'env_allowlist': ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR'], 'task_view': []}
+SOLVER_ISOLATION = {
+    'isolate_filesystem': True,
+    'isolate_pids': True,
+    'env_allowlist': ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR'],
+    'task_view': [],
+}
 """The runtime isolation EVERY task in this package requires, stated explicitly.
 
 All three controls default to the unsafe value in the runtime -- filesystem isolation off,

@@ -546,7 +546,12 @@ def _taskset_py(manifest: PackagePlan, plans: list[TaskPlan]) -> str:
             f"module states one, so a per-task difference would be silently lost -- which is "
             f"the same class of defect as the runtime's default-off controls"
         )
-    isolation = isolations[0]
+    # Rendered one key per line: the single-line repr of this dict is 149 characters, and
+    # the emitted module is linted like any other source. Generated code that cannot pass the
+    # project's own lint is generated code nobody will keep regenerating.
+    isolation = "{\n" + "".join(
+        f"    {key!r}: {value!r},\n" for key, value in isolations[0].items()
+    ) + "}"
     receipts = "\n".join(
         _wrap(
             f"{plan.task_id}  <-  neatlogs trace {plan.source_neatlogs_trace_id} "
@@ -587,7 +592,7 @@ from nl2vf.compiler.runtime_support import IncidentTaskset
 PACKAGE_DIR = str(Path(__file__).resolve().parent)
 """Where this package's plans, manifest and staged assertion script live."""
 
-SOLVER_ISOLATION = {isolation!r}
+SOLVER_ISOLATION = {isolation}
 """The runtime isolation EVERY task in this package requires, stated explicitly.
 
 All three controls default to the unsafe value in the runtime -- filesystem isolation off,
