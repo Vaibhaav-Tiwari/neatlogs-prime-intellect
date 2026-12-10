@@ -47,7 +47,11 @@ from workloads.ops_sql_agent.llm import (
     ToolResultBlock,
     ToolUseBlock,
 )
-from workloads.ops_sql_agent.tools import ToolArgumentError, ToolBox
+from workloads.ops_sql_agent.tools import (
+    ToolArgumentError,
+    ToolBox,
+    render_tool_definitions,
+)
 from workloads.ops_sql_agent.trajectory import Trajectory
 from workloads.ops_sql_agent.validators import ValidatorRegistry
 
@@ -91,6 +95,36 @@ def _render_exemplar(exemplar: Exemplar) -> str:
             lines.append(f"     Observation: {step.observation}")
     lines.append(f"Final reply: {exemplar.final_response}")
     return "\n".join(lines)
+
+
+def render_model_surface(spec: HarnessSpec) -> dict[str, Any]:
+    """Everything the model is shown, rendered from the harness artifact. Pure; no I/O.
+
+    This is the production definition of Variant A's inference-time surface, and the thing a
+    compiled ``verifiers`` Harness must match byte-for-byte to satisfy SPEC.md §3 invariant 1.
+    The compiled harness matches production, never the reverse: production is Variant A.
+
+    Returns ``{"system": str, "tools": [{"name", "description", "input_schema"}, ...]}``, in
+    the YAML's declared tool order, as plain JSON-able values so two renderings can be compared
+    or hashed directly.
+
+    Both halves come from the same single rendering paths the agent itself uses
+    (:func:`render_system_prompt` and
+    :func:`~workloads.ops_sql_agent.tools.render_tool_definitions`), so this cannot drift from
+    what an episode actually sends. That is the point: a byte-identity test comparing against a
+    *reconstruction* of the surface would pass while the real surface diverged.
+    """
+    return {
+        "system": render_system_prompt(spec),
+        "tools": [
+            {
+                "name": definition.name,
+                "description": definition.description,
+                "input_schema": definition.input_schema,
+            }
+            for definition in render_tool_definitions(spec)
+        ],
+    }
 
 
 @dataclass(slots=True)
@@ -288,4 +322,9 @@ def _render_tool_error(tool: str, error: BaseException | None, attempts: int) ->
     return f"ToolError: {tool} failed after {attempts} attempt(s). {detail}"
 
 
-__all__ = ["DEFAULT_MAX_STEPS", "OpsAgent", "render_system_prompt"]
+__all__ = [
+    "DEFAULT_MAX_STEPS",
+    "OpsAgent",
+    "render_model_surface",
+    "render_system_prompt",
+]
