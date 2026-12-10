@@ -51,6 +51,14 @@ from nl2vf.extract.incidents import (
     triage_card_to_raw,
 )
 from nl2vf.extract.labels import LabelSource, TraceLabel, label_trace, resolve_detection_ids
+from nl2vf.extract.manifest import (
+    OPS_SQL_AGENT_V1_WORKFLOW,
+    ManifestSelection,
+    assert_pair_level_clock,
+    cross_check,
+    load_manifest,
+    select_trace_ids,
+)
 from nl2vf.extract.mcp import NeatlogsMcpClient
 from nl2vf.extract.normalize import NormalizedTrace, normalize_trace
 from nl2vf.extract.split import SplitPlan, Stratum, plan_split
@@ -106,9 +114,25 @@ class ExtractionSettings:
     require_complete: bool = True
     allow_scenario_clusters: bool = True
     """Synthesize scenario clusters when triage has clustered nothing for the workflow."""
+    workflow_name_override: str | None = None
+    """Use this ``workflow_name`` instead of the workload's default.
+
+    Needed because the re-emitted corpus lives under ``nl2vf_ops_sql_agent_v2`` while v1 stays
+    visible under the old name. Overriding rather than editing
+    :data:`WORKFLOWS_BY_WORKLOAD` keeps the v1 extraction reproducible for audit.
+    """
+    manifest_path: Path | None = None
+    """Episode manifest whose trace ids are the selection allowlist (v2 onward).
+
+    When set, ``workflow_name`` becomes a **narrowing filter only**: the corpus is exactly the
+    manifest's trace ids. See :mod:`nl2vf.extract.manifest` for why name-based selection is
+    unsafe once a namespace contains orphans.
+    """
 
     @property
     def workflow_name(self) -> str:
+        if self.workflow_name_override:
+            return self.workflow_name_override
         return WORKFLOWS_BY_WORKLOAD[self.workload]
 
 
@@ -131,6 +155,13 @@ class ExtractionResult:
     by accident: this is the honest half of the report."""
     warnings: list[str] = field(default_factory=list)
     query_coverage: dict[str, int] = field(default_factory=dict)
+    manifest: ManifestSelection | None = None
+    orphan_trace_ids: list[str] = field(default_factory=list)
+    """In the namespace but not the manifest. Expected, and deliberately NOT extracted."""
+    missing_trace_ids: list[str] = field(default_factory=list)
+    """In the manifest but not visible in the namespace. Always a problem."""
+    pair_clock_verdicts: list[dict[str, object]] = field(default_factory=list)
+    manifest_disagreements: list[dict[str, object]] = field(default_factory=list)
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     def report(self) -> dict[str, object]:
@@ -198,6 +229,22 @@ class ExtractionResult:
                 "excluded_as_other_workflows": self.excluded_detections,
             },
             "query_coverage": dict(sorted(self.query_coverage.items())),
+            "manifest_selection": self.manifest.as_record() if self.manifest else None,
+            "orphan_trace_ids": list(self.orphan_trace_ids),
+            "missing_trace_ids": list(self.missing_trace_ids),
+            "pair_level_clock": {
+                "note": (
+                    "clock_observable=False is a VALID per-episode state and is never filtered "
+                    "on; the guarantee checked here is that each (pair, seed) exposes "
+                    "evaluated_as_of across its failing trace AND its paired control together"
+                ),
+                "pairs_checked": len(self.pair_clock_verdicts),
+                "pairs_unsatisfied": sum(
+                    1 for v in self.pair_clock_verdicts if not v.get("satisfied")
+                ),
+                "verdicts": list(self.pair_clock_verdicts),
+            },
+            "manifest_disagreements": list(self.manifest_disagreements),
             "split": self.split.as_record() if self.split else None,
             "unextractable": self.unextractable,
             "warnings": self.warnings,
@@ -468,7 +515,39 @@ def extract(client: NeatlogsMcpClient, settings: ExtractionSettings) -> Extracti
         result.warnings.append(f"triage listing failed: {exc}")
 
     # 3. Candidate traces -------------------------------------------------------------
-    candidate_ids = _collect_candidate_trace_ids(client, settings, result)
+    if settings.workflow_name == OPS_SQL_AGENT_V1_WORKFLOW and settings.manifest_path:
+        result.warnings.append(
+            f"workflow {OPS_SQL_AGENT_V1_WORKFLOW!r} is the QUARANTINED v1 namespace; a "
+            f"manifest was supplied, so selection is by manifest id and the namespace filter "
+            f"is advisory only"
+        )
+    namespace_ids = _collect_candidate_trace_ids(client, settings, result)
+    if settings.manifest_path is not None:
+        result.manifest = load_manifest(settings.manifest_path)
+        candidate_ids, orphans, missing = select_trace_ids(
+            result.manifest, namespace_trace_ids=namespace_ids
+        )
+        result.orphan_trace_ids = orphans
+        result.missing_trace_ids = missing
+        if orphans:
+            result.warnings.append(
+                f"{len(orphans)} trace(s) in namespace {settings.workflow_name!r} are absent "
+                f"from the manifest and were NOT extracted (expected: control-only clock "
+                f"retries leave orphans): {orphans[:5]}"
+                + (" ..." if len(orphans) > 5 else "")
+            )
+        if missing:
+            result.warnings.append(
+                f"{len(missing)} manifest episode(s) have no visible trace in namespace "
+                f"{settings.workflow_name!r}; the manifest claims an episode whose trace "
+                f"cannot be read: {missing[:5]}" + (" ..." if len(missing) > 5 else "")
+            )
+        for bad in result.manifest.unusable_entries:
+            result.unextractable.append({"kind": "manifest_entry", **bad})
+        if settings.max_traces is not None:
+            candidate_ids = candidate_ids[: settings.max_traces]
+    else:
+        candidate_ids = namespace_ids
     if not candidate_ids:
         result.warnings.append(
             f"search_traces returned no traces for workflow {settings.workflow_name!r}; "
@@ -492,6 +571,49 @@ def extract(client: NeatlogsMcpClient, settings: ExtractionSettings) -> Extracti
             incident_detection_ids=(),
             result=result,
         )
+
+    if result.manifest is not None:
+        payloads = {
+            trace_id: {
+                "spans": [
+                    {
+                        "name": node.name,
+                        "output_value": json.dumps(node.outputs)
+                        if node.outputs
+                        else "",
+                    }
+                    for node in result.traces[trace_id].root_span.walk()
+                ]
+            }
+            for trace_id in result.traces
+        }
+        result.pair_clock_verdicts = [
+            v.as_record() for v in assert_pair_level_clock(result.manifest, payloads)
+        ]
+        unsatisfied = [v for v in result.pair_clock_verdicts if not v["satisfied"]]
+        if unsatisfied:
+            result.warnings.append(
+                f"{len(unsatisfied)} pair(s) expose no world clock on EITHER the failing "
+                f"trace or its paired control; tasks compiled from them are unsolvable at a "
+                f"moving clock: {[v['pair_key'] for v in unsatisfied][:5]}"
+            )
+        result.manifest_disagreements = cross_check(
+            result.manifest,
+            {
+                trace_id: {
+                    "scenario": prov.scenario,
+                    "role": prov.role,
+                    "pairs_with": prov.pairs_with,
+                }
+                for trace_id, prov in result.provenance.items()
+            },
+        )
+        if result.manifest_disagreements:
+            result.warnings.append(
+                f"{len(result.manifest_disagreements)} manifest/trace disagreement(s); the "
+                f"value DERIVED FROM THE TRACE is kept in every case and the disagreement is "
+                f"reported as a finding"
+            )
 
     if not raws and settings.allow_scenario_clusters:
         result.warnings.append(

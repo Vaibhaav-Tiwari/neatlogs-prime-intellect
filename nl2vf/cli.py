@@ -116,6 +116,23 @@ def extract(
             "is indistinguishable from leaking, so this must be deliberate.",
         ),
     ] = False,
+    manifest: Annotated[
+        Path | None,
+        typer.Option(
+            "--manifest",
+            help="Episode manifest (JSONL) whose trace ids are the selection allowlist. "
+            "Required for the v2 corpus: --workflow then narrows only, because the namespace "
+            "also contains orphan traces absent from the manifest.",
+        ),
+    ] = None,
+    workflow_name: Annotated[
+        str | None,
+        typer.Option(
+            "--workflow-name",
+            help="Override the workload's default Neatlogs workflow_name "
+            "(e.g. nl2vf_ops_sql_agent_v2).",
+        ),
+    ] = None,
     allow_scenario_clusters: Annotated[
         bool,
         typer.Option(
@@ -139,6 +156,8 @@ def extract(
         seed=seed,
         max_traces=limit,
         allow_scenario_clusters=allow_scenario_clusters,
+        workflow_name_override=workflow_name,
+        manifest_path=manifest,
     )
     with NeatlogsMcpClient() as client:
         result = extract(client, settings)
