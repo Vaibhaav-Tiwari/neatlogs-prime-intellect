@@ -243,6 +243,44 @@ class TestTestsAreBenchmarkOwned:
                 no_example, tmp_path / "score", use_reference_solution=True
             )
 
+    def test_multi_file_reference_solutions_are_paired_positionally(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        """Other polyglot tracks are not 1:1 -- a C++ exercise declares a .cpp and a .h."""
+        import dataclasses
+
+        meta = adder_task.source_dir / ".meta"
+        (meta / "example_two.py").write_text("SECOND = 2\n", encoding="utf-8")
+        try:
+            two = dataclasses.replace(
+                adder_task,
+                solution_files=("tiny_adder.py", "tiny_adder_extra.py"),
+                example_files=(".meta/example.py", ".meta/example_two.py"),
+            )
+            score_dir = bench.materialize_score_dir(
+                two, tmp_path / "score", use_reference_solution=True
+            )
+            assert "UNIQUE_REFERENCE_SOLUTION_MARKER" in (
+                score_dir / "tiny_adder.py"
+            ).read_text(encoding="utf-8")
+            # The second file must be mapped too, not left as the stub.
+            assert (score_dir / "tiny_adder_extra.py").read_text(encoding="utf-8") == "SECOND = 2\n"
+        finally:
+            (meta / "example_two.py").unlink()
+
+    def test_mismatched_example_and_solution_counts_are_refused(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        import dataclasses
+
+        mismatched = dataclasses.replace(
+            adder_task, solution_files=("tiny_adder.py", "tiny_adder_extra.py")
+        )
+        with pytest.raises(bench.BenchmarkError, match="cannot pair them"):
+            bench.materialize_score_dir(
+                mismatched, tmp_path / "score", use_reference_solution=True
+            )
+
 
 class TestNoPostHocSelection:
     def test_subset_rule_pins_the_commit(self) -> None:

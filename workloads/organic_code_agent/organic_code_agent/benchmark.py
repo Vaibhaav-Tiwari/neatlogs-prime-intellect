@@ -290,9 +290,9 @@ def materialize_score_dir(
 ) -> Path:
     """Build a fresh scoring sandbox: pristine benchmark tests + the candidate solution.
 
-    ``use_reference_solution=True`` substitutes ``.meta/example.py`` for the candidate.
-    That is used **only** by :func:`gold_check`, to prove the harness itself can score a
-    known-good answer. The reference solution never enters an agent workspace.
+    ``use_reference_solution=True`` substitutes the benchmark's own reference solution for
+    the candidate. That is used **only** by :func:`gold_check`, to prove the harness itself
+    can score a known-good answer. The reference solution never enters an agent workspace.
     """
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=False)
@@ -304,9 +304,19 @@ def materialize_score_dir(
     if use_reference_solution:
         if not task.example_files:
             raise BenchmarkError(f"{task.slug}: config declares no example (reference) file")
-        shutil.copy2(
-            task.source_dir / task.example_files[0], dest / Path(task.solution_files[0]).name
-        )
+        # Pair the reference files with the solution files positionally, as the benchmark's
+        # own config orders them. The Python track is always 1:1, but other polyglot tracks
+        # are not -- a C++ exercise declares two of each (`.cpp` and `.h`), and mapping
+        # only the first would leave the header as the untouched stub and fail the gold
+        # check for a reason that is the harness's fault, not the benchmark's.
+        if len(task.example_files) != len(task.solution_files):
+            raise BenchmarkError(
+                f"{task.slug}: config declares {len(task.example_files)} example file(s) "
+                f"but {len(task.solution_files)} solution file(s); cannot pair them for a "
+                f"gold check"
+            )
+        for example, target in zip(task.example_files, task.solution_files, strict=True):
+            shutil.copy2(task.source_dir / example, dest / Path(target).name)
     else:
         for name, text in (solution or {}).items():
             (dest / Path(name).name).write_text(text, encoding="utf-8")
