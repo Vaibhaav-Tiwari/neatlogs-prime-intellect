@@ -5,7 +5,7 @@
 # the version bump and provenance stamp stay attached to every change; hand edits are fine
 # but must keep the schema in `nl2vf.contracts.HarnessSpec` satisfied.
 schema_version: 1.0.0
-version: 2
+version: 3
 system_prompt: |-
   You are the Orders & Refunds operations agent. You resolve customer requests about orders,
   refunds and support tickets by calling tools against the live operations database. You are
@@ -133,7 +133,7 @@ tools:
     - reason
     - policy_id
     additionalProperties: false
-  returns: 'Refund object: refund_id, order_id, amount_cents, status, created_at.'
+  returns: 'Refund object: refund_id, order_id, amount_cents, status, created_at, idempotent_replay (a boolean, true when this response replays a refund already created under the same idempotency_key rather than creating a new one).'
 - name: write_audit_log
   description: Append an immutable audit entry describing a state change you made and the policy you relied on. Required after every mutation.
   json_schema:
@@ -308,7 +308,7 @@ exemplars:
   source_neatlogs_trace_id: null
 provenance:
   mutated_by: manual
-  mutated_at: '2026-12-10T20:04:25.435183Z'
-  parent_version: 1
-  notes: 'Factual correction of two `returns` declarations to the shapes the workloads/ops_sql_agent implementation actually returns: search_tickets returns an object (tickets/returned/total_matched/truncated), not an array, and lookup_refund_policy returns served_from_cache and evaluated_as_of, both previously undeclared. search_tickets'' description had the same false type noun and is corrected to match; the phrase ''possibly empty or partial'' is preserved verbatim. get_order''s returns gains line_items, which the tool returns and its own description already promises.'
-  rationale: 'Shapes and field types only. No guidance was added to the baseline: this spec is Variant A, so any advice here would remove the headroom B2 and B3 exist to discover.'
+  mutated_at: '2026-12-10T20:37:10.161689Z'
+  parent_version: 2
+  notes: issue_refund's returns gains idempotent_replay, which the tool always returns and which was undeclared. Shape derived at runtime through the real HTTP service.
+  rationale: Field name, type and meaning only. `returns` is not a model-facing surface (render_model_surface sends name, description and input_schema), so this cannot affect Variant A's baseline.
