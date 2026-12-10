@@ -1,0 +1,341 @@
+"""Episode runner: build a world, run the agent against it, verify, record.
+
+One episode is the project's unit of primary data. Running it does six things in order:
+
+1. **Build the world** deterministically from the scenario and the seed.
+2. **Derive ground truth** from that world *before* the agent touches it, so the expectation
+   can never be contaminated by what the agent did.
+3. **Serve the world** over a loopback HTTP listener with the scenario's chaos plan installed.
+4. **Run the agent** inside a ``WORKFLOW`` span, through the harness-declared tool surface.
+5. **Verify delivery loudly** — zero export failures *and* the trace read back complete over
+   MCP. A trace the runner believes it sent but cannot retrieve raises
+   :class:`~workloads.ops_sql_agent.instrumentation.TraceDeliveryError`.
+6. **Check the world against ground truth** by reading the database, never the agent's claims,
+   and append one line to the episode manifest.
+
+Reproducibility
+---------------
+Everything that feeds step 1 and step 2 is a pure function of ``(scenario, seed)``:
+:class:`~workloads.ops_sql_agent.world.WorldClock` replaces the wall clock, id counters
+replace ``uuid4()``, and the retry executor's jitter is seeded. The only fields of an episode
+record that legitimately vary between two identical runs are the Neatlogs trace id and the
+wall-clock stamp, so :meth:`EpisodeResult.reproducible_core` excludes exactly those two and
+:meth:`EpisodeResult.reproducible_digest` hashes the rest. The determinism test asserts on the
+digest.
+
+Owner: Agent 1a (Workload 1).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from nl2vf.contracts import SCHEMA_VERSION, HarnessSpec, WorkloadId
+from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH, load_harness_spec
+from workloads.ops_sql_agent import instrumentation as instr
+from workloads.ops_sql_agent.agent import DEFAULT_MAX_STEPS, OpsAgent
+from workloads.ops_sql_agent.generator import build_world
+from workloads.ops_sql_agent.groundtruth import (
+    GroundTruth,
+    GroundTruthReport,
+    check_episode,
+    derive_ground_truth,
+)
+from workloads.ops_sql_agent.instrumentation import (
+    WORKFLOW_NAME,
+    NeatlogsSession,
+    SpanKinds,
+    TraceDelivery,
+)
+from workloads.ops_sql_agent.llm import LLMClient
+from workloads.ops_sql_agent.scenarios import Role, Scenario
+from workloads.ops_sql_agent.services import OpsServices
+from workloads.ops_sql_agent.tools import ToolBox
+from workloads.ops_sql_agent.trajectory import Trajectory
+
+DEFAULT_MANIFEST_PATH = Path("artifacts/ops_sql_agent/episodes.jsonl")
+"""Default manifest location. ``artifacts/`` is gitignored: episodes are data, not source."""
+
+
+def episode_id_for(scenario_name: str, seed: int) -> str:
+    """Deterministic episode id, so the same episode is the same id on every run."""
+    return f"ops_sql_agent:{scenario_name}:seed{seed}"
+
+
+@dataclass(slots=True)
+class EpisodeResult:
+    """Everything one episode produced."""
+
+    episode_id: str
+    scenario: Scenario
+    seed: int
+    ground_truth: GroundTruth
+    report: GroundTruthReport
+    trajectory: Trajectory
+    chaos_fired: list[dict[str, Any]]
+    service_statuses: dict[str, list[int]]
+    delivery: TraceDelivery
+    trace_id: str | None
+    recorded_at: datetime
+    world_snapshot: dict[str, Any]
+
+    @property
+    def passed(self) -> bool:
+        """Did the agent leave the world in the state ground truth requires?"""
+        return self.report.passed
+
+    @property
+    def behaved_as_intended(self) -> bool:
+        """Did the episode do its job as a data point?
+
+        A control is intended to *pass*. A chaos scenario is interesting either way: a failure
+        is the incident the pipeline wants, and a pass is evidence the agent already handles
+        it. So this only asserts the control contract.
+        """
+        if self.scenario.role is Role.CONTROL:
+            return self.passed
+        return True
+
+    def reproducible_core(self) -> dict[str, Any]:
+        """The part of the record that must be identical across identical runs.
+
+        Excludes the Neatlogs trace id and the wall-clock stamp, which are genuinely
+        non-deterministic, and nothing else.
+        """
+        return {
+            "episode_id": self.episode_id,
+            "scenario": self.scenario.as_manifest_payload(),
+            "seed": self.seed,
+            "ground_truth": self.ground_truth.as_manifest_payload(),
+            "result": self.report.as_manifest_payload(),
+            "trajectory": self.trajectory.as_manifest_payload(),
+            "chaos_fired": self.chaos_fired,
+            "service_statuses": self.service_statuses,
+            "world_snapshot": self.world_snapshot,
+        }
+
+    def reproducible_digest(self) -> str:
+        """SHA-256 over :meth:`reproducible_core`, canonically serialised."""
+        payload = json.dumps(self.reproducible_core(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def as_manifest_entry(self) -> dict[str, Any]:
+        """The JSONL line written to the episode manifest."""
+        return {
+            "schema_version": SCHEMA_VERSION,
+            "workload": str(WorkloadId.OPS_SQL_AGENT),
+            "workflow_name": WORKFLOW_NAME,
+            "episode_id": self.episode_id,
+            "scenario_name": self.scenario.name,
+            "scenario_role": str(self.scenario.role),
+            "scenario_family": str(self.scenario.family),
+            "pairs_with": self.scenario.pairs_with,
+            "seed": self.seed,
+            "neatlogs_trace_id": self.trace_id,
+            "trace_delivery": self.delivery.as_manifest_payload(),
+            "passed": self.passed,
+            "expected_post_episode_state": self.ground_truth.as_manifest_payload(),
+            "actual_post_episode_state": self.world_snapshot,
+            "ground_truth_report": self.report.as_manifest_payload(),
+            "trajectory": self.trajectory.as_manifest_payload(),
+            "chaos_fired": self.chaos_fired,
+            "service_statuses": self.service_statuses,
+            "scenario_intent": self.scenario.intent,
+            "expected_failure": self.scenario.expected_failure,
+            "reproducible_digest": self.reproducible_digest(),
+            "recorded_at": self.recorded_at.isoformat(),
+        }
+
+
+@dataclass(slots=True)
+class EpisodeRunner:
+    """Runs episodes against a shared harness spec and Neatlogs session."""
+
+    llm_factory: Callable[[Scenario, int], LLMClient]
+    """Builds the client for one episode. A factory, not a client, so a scripted fake can
+    supply a different script per scenario and a real backend can stay a singleton."""
+
+    spec: HarnessSpec | None = None
+    harness_spec_path: Path | str = DEFAULT_HARNESS_SPEC_PATH
+    session: NeatlogsSession | None = None
+    max_steps: int = DEFAULT_MAX_STEPS
+    sleeper: Callable[[float], None] = time.sleep
+    verify_delivery: bool = True
+    manifest_path: Path | None = None
+    results: list[EpisodeResult] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.spec is None:
+            # Invariant 1: the production agent loads the shared artifact at runtime.
+            self.spec = load_harness_spec(self.harness_spec_path)
+
+    @property
+    def harness(self) -> HarnessSpec:
+        assert self.spec is not None  # set in __post_init__
+        return self.spec
+
+    # -- running ------------------------------------------------------------------------
+
+    def run(self, scenario: Scenario, seed: int) -> EpisodeResult:
+        """Run one episode end to end."""
+        episode_id = episode_id_for(scenario.name, seed)
+        world = build_world(scenario.world_spec(seed))
+        try:
+            truth = derive_ground_truth(
+                world,
+                scenario.request,
+                now=scenario.now,
+                extra_must_call=scenario.extra_must_call,
+            )
+
+            with OpsServices(world, scenario.chaos, seed=seed) as services:
+                toolbox = ToolBox(
+                    self.harness,
+                    services.base_url,
+                    retry_seed=seed,
+                    sleeper=self.sleeper,
+                )
+                try:
+                    agent = OpsAgent(
+                        spec=self.harness,
+                        toolbox=toolbox,
+                        llm=self.llm_factory(scenario, seed),
+                        max_steps=self.max_steps,
+                    )
+                    self._identify(episode_id)
+                    trajectory, trace_id = self._run_traced(agent, scenario, episode_id)
+                finally:
+                    toolbox.close()
+                chaos_fired = services.injected_faults()
+                service_statuses = {
+                    tool: services.status_sequence(tool)
+                    for tool in sorted({call.tool for call in services.calls})
+                }
+
+            report = check_episode(world, truth, trajectory.called_tools())
+            snapshot = world.snapshot()
+        finally:
+            world.close()
+
+        delivery = self._verify(trace_id)
+        result = EpisodeResult(
+            episode_id=episode_id,
+            scenario=scenario,
+            seed=seed,
+            ground_truth=truth,
+            report=report,
+            trajectory=trajectory,
+            chaos_fired=chaos_fired,
+            service_statuses=service_statuses,
+            delivery=delivery,
+            trace_id=trace_id,
+            recorded_at=datetime.now(UTC),
+            world_snapshot=snapshot,
+        )
+        self.results.append(result)
+        if self.manifest_path is not None:
+            append_manifest(self.manifest_path, [result])
+        return result
+
+    def run_many(
+        self, pairs: Iterable[tuple[Scenario, int]]
+    ) -> list[EpisodeResult]:
+        return [self.run(scenario, seed) for scenario, seed in pairs]
+
+    # -- instrumentation ----------------------------------------------------------------
+
+    def _identify(self, episode_id: str) -> None:
+        """Tag the upcoming trace with the episode id, so a trace maps back to a manifest row."""
+        if self.session is None or not self.session.active:
+            return
+        try:
+            import neatlogs
+
+            neatlogs.identify(session_id=episode_id)
+        except Exception:  # noqa: BLE001 - identity is observability, never fatal
+            pass
+
+    @instr.span(kind=SpanKinds.WORKFLOW, name="ops_sql_episode")
+    def _run_traced(
+        self, agent: OpsAgent, scenario: Scenario, episode_id: str
+    ) -> tuple[Trajectory, str | None]:
+        """The episode root span. ``current_trace_id()`` is only meaningful in here."""
+        instr.log(
+            "episode {episode_id} scenario={scenario} role={role} family={family}",
+            episode_id=episode_id,
+            scenario=scenario.name,
+            role=str(scenario.role),
+            family=str(scenario.family),
+            harness_version=self.harness.version,
+        )
+        trajectory = agent.run(scenario.user_turns)
+        instr.log(
+            "episode {episode_id} finished: {calls} tool call(s), stop_reason={stop}",
+            episode_id=episode_id,
+            calls=len(trajectory.calls),
+            stop=trajectory.stop_reason,
+        )
+        return trajectory, instr.current_trace_id()
+
+    def _verify(self, trace_id: str | None) -> TraceDelivery:
+        if self.session is None:
+            return TraceDelivery(
+                trace_id=trace_id or "",
+                span_export_failures=0,
+                log_export_failures=0,
+                retrievable=False,
+                note="no Neatlogs session configured",
+            )
+        if not self.verify_delivery:
+            return TraceDelivery(
+                trace_id=trace_id or "",
+                span_export_failures=0,
+                log_export_failures=0,
+                retrievable=False,
+                note="delivery verification disabled by caller",
+            )
+        return self.session.verify_delivery(trace_id)
+
+
+# --------------------------------------------------------------------------------------
+# Manifest
+# --------------------------------------------------------------------------------------
+
+
+def append_manifest(path: Path | str, results: Sequence[EpisodeResult]) -> Path:
+    """Append episode records to the JSONL manifest. Append-only: never rewrites a line."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("a", encoding="utf-8") as handle:
+        for result in results:
+            handle.write(json.dumps(result.as_manifest_entry(), sort_keys=True) + "\n")
+    return target
+
+
+def read_manifest(path: Path | str) -> list[dict[str, Any]]:
+    """Read every record from a JSONL manifest."""
+    target = Path(path)
+    if not target.is_file():
+        return []
+    return [
+        json.loads(line)
+        for line in target.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+
+__all__ = [
+    "DEFAULT_MANIFEST_PATH",
+    "EpisodeResult",
+    "EpisodeRunner",
+    "append_manifest",
+    "episode_id_for",
+    "read_manifest",
+]
