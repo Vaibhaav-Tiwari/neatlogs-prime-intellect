@@ -130,6 +130,7 @@ def make_view(
     errors: list[dict[str, Any]] | None = None,
     tables: dict[str, list[dict[str, Any]]] | None = None,
     files: dict[str, str] | None = None,
+    unrecognized: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Assemble a view dict. ``tables``/``files`` are ``None`` when no world is available.
 
@@ -144,6 +145,10 @@ def make_view(
         "errors": list(errors or []),
         "tables": tables,
         "files": files,
+        # Spans whose kind the normalizer did not recognize. Non-empty means this view may
+        # be MISSING calls, so Layer 1 must not report parity from it -- see
+        # nl2vf.rewards.span_roles.UNRECOGNIZED_KINDS.
+        "unrecognized": list(unrecognized or []),
     }
 
 

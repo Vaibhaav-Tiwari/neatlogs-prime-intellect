@@ -38,6 +38,7 @@ __all__ = [
     "AntiHackSignature",
     "CompileOutcome",
     "CompileStatus",
+    "DecisionInput",
     "DegradationRecord",
     "FaultScript",
     "FaultStep",
@@ -407,6 +408,24 @@ class ToolBinding(PlanModel):
     effects: list[MutationEffect] = Field(
         default_factory=list, description="Derived writes performed alongside the main one."
     )
+    exposes_clock_as: str | None = Field(
+        default=None,
+        description=(
+            "Response key under which this READ tool reports the instant it evaluated at. "
+            "Set it wherever the production tool's contract already has 'defaults to now' "
+            "semantics, because the world's clock is a DECISION INPUT: without a read path "
+            "to it, an agent applying a time-bounded policy rule has to guess the date, and "
+            "the task grades the guess. See DecisionInput."
+        ),
+    )
+    clock_argument: str | None = Field(
+        default=None,
+        description=(
+            "Argument whose resolved value `exposes_clock_as` echoes -- the tool's own "
+            "'as of' parameter. Omitted by the caller, it resolves to the world's frozen "
+            "clock, which is the observable route to 'now'."
+        ),
+    )
     empty_result_is_not_absence: bool = Field(
         default=False,
         description=(
@@ -452,7 +471,73 @@ class ToolBinding(PlanModel):
             raise ValueError("ToolBinding(kind='write_file') requires `content_argument`")
         if self.empty_result_is_not_absence and self.kind is not ToolBindingKind.SEARCH:
             raise ValueError("`empty_result_is_not_absence` only applies to kind='search'")
+        if self.clock_argument and not self.exposes_clock_as:
+            raise ValueError(
+                "`clock_argument` without `exposes_clock_as` resolves the caller's 'as of' "
+                "value and then tells nobody, so the clock stays unobservable"
+            )
+        if self.exposes_clock_as and self.kind in {
+            ToolBindingKind.INSERT,
+            ToolBindingKind.APPEND_LOG,
+        }:
+            raise ValueError(
+                f"ToolBinding(kind={self.kind.value!r}) is a MUTATING tool, so exposing the "
+                f"clock through it does not make the clock observable to a compliant agent: "
+                f"it would have to act before it could learn the date it is deciding on. "
+                f"The clock must be readable through a read tool."
+            )
         return self
+
+
+class DecisionInput(PlanModel):
+    """One value the task's decision rules need in order to choose the correct action.
+
+    Distinct from the values a withheld assertion compares against, and the distinction is
+    the whole point. Assertion sufficiency asks *"can the agent reach the end state the
+    reward requires?"*; decision-input sufficiency asks *"can the agent determine WHICH end
+    state is correct?"* A task that fails the second does not measure repair -- it measures
+    guessing, and then grades the guess.
+
+    This exists because it was got wrong twice in this project in the same way, and a green
+    gate hid it both times:
+
+    * the compiled world seeded an order without ``total_cents``, so the refund amount was
+      knowable only from the gold literal;
+    * the world's clock was reachable only through *mutating* tools, so an agent applying
+      the policy refund window exactly as its system prompt ordered had to guess the date --
+      and from the day the window closed, the taskset scored a compliant agent 0.0 and
+      rewarded ignoring the rule.
+
+    Declared by the recipe rather than inferred, because which inputs a decision needs is a
+    property of the workload's policy, and ``harness_spec.yaml`` states those rules in prose
+    that nothing can parse. :func:`nl2vf.compiler.sufficiency.check_world_sufficiency`
+    proves each one is readable and refuses the task otherwise.
+    """
+
+    name: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_.]*$")
+    rule: str = Field(
+        min_length=1,
+        description="The decision rule that needs it, quoted from harness_spec.yaml.",
+    )
+    kind: Literal["world_field", "clock"] = "world_field"
+    table: str | None = Field(default=None, description="Table, for kind='world_field'.")
+    column: str | None = Field(default=None, description="Column, for kind='world_field'.")
+
+    @model_validator(mode="after")
+    def _kind_has_its_target(self) -> DecisionInput:
+        if self.kind == "world_field" and not (self.table and self.column):
+            raise ValueError(
+                "DecisionInput(kind='world_field') requires `table` and `column`"
+            )
+        if self.kind == "clock" and (self.table or self.column):
+            raise ValueError(
+                "DecisionInput(kind='clock') names the world's clock, not a table column"
+            )
+        return self
+
+    def describe(self) -> str:
+        target = "the world's clock" if self.kind == "clock" else f"{self.table}.{self.column}"
+        return f"{target} (needed by: {self.rule})"
 
 
 class ToolContract(PlanModel):
@@ -874,6 +959,14 @@ class TaskPlan(PlanModel):
     world: WorldSpec
     faults: list[FaultScript] = Field(default_factory=list)
     tools: list[ToolContract] = Field(min_length=1)
+    decision_inputs: list[DecisionInput] = Field(
+        default_factory=list,
+        description=(
+            "Values the task's decision rules need in order to pick the correct action. "
+            "Proved readable at compile time; see DecisionInput for why end-state "
+            "sufficiency alone is not enough."
+        ),
+    )
 
     verifier: VerifierPlan | None = Field(
         default=None,
@@ -999,6 +1092,23 @@ class TaskPlan(PlanModel):
             if unknown_tables:
                 raise ValueError(
                     f"{label} references world tables that do not exist: {unknown_tables}"
+                )
+
+        for decision_input in self.decision_inputs:
+            if decision_input.kind != "world_field":
+                continue
+            table = table_names and decision_input.table in table_names
+            if not table:
+                raise ValueError(
+                    f"decision input {decision_input.name!r} names table "
+                    f"{decision_input.table!r}, which this world does not declare"
+                )
+            columns = set(self.world.tables[str(decision_input.table)].columns)
+            if decision_input.column not in columns:
+                raise ValueError(
+                    f"decision input {decision_input.name!r} names column "
+                    f"{decision_input.table}.{decision_input.column}, which does not exist "
+                    f"(columns: {sorted(columns)})"
                 )
 
         for call in self.gold_trajectory:

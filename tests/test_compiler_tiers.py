@@ -412,16 +412,38 @@ def test_no_module_on_the_tool_path_can_reach_the_network() -> None:
         )
 
 
-def test_the_world_never_reads_wall_time() -> None:
-    """``datetime.now`` must not appear in the world or the dispatcher.
+def test_neither_the_world_nor_any_reward_layer_reads_wall_time() -> None:
+    """Nothing on the task or scoring path may read the host clock.
 
-    A world that read the host clock would drift out of a recorded policy window as the
-    calendar advanced, failing Gate 5's determinism criterion intermittently.
+    Two distinct hazards, and the second cost a review cycle. A *world* that read wall time
+    would drift out of a recorded policy window as the calendar advanced, failing Gate 5's
+    determinism criterion intermittently. A *reward layer* that read it would make a task's
+    correctness depend on the date it is graded on -- so a holdout evaluation months from now
+    would report a calendar as a regression.
+
+    The world's pinned clock is reachable through a read tool
+    (``lookup_refund_policy.evaluated_as_of``), which is what lets a policy-compliant agent
+    decide correctly at any real date. Everything here must take time from that, never from
+    the host.
     """
     from nl2vf.compiler.engine import engine_root
 
     root = engine_root()
-    for relative in ("nl2vf/compiler/world.py", "nl2vf/compiler/toolkit.py"):
+    on_the_path = (
+        "nl2vf/compiler/world.py",
+        "nl2vf/compiler/toolkit.py",
+        "nl2vf/compiler/sufficiency.py",
+        "nl2vf/rewards/withheld.py",
+        "nl2vf/rewards/layer1.py",
+        "nl2vf/rewards/layer2.py",
+        "nl2vf/rewards/layer3.py",
+        "nl2vf/rewards/scoring.py",
+        "nl2vf/rewards/trace_view.py",
+    )
+    for relative in on_the_path:
         source = (root / relative).read_text(encoding="utf-8")
-        assert "datetime.now" not in source, f"{relative} reads wall time"
-        assert "time.time()" not in source, f"{relative} reads wall time"
+        for forbidden in ("datetime.now", "date.today", "time.time()", "utcnow"):
+            assert forbidden not in source, (
+                f"{relative} reads wall time via {forbidden!r}; a task or reward whose "
+                f"result depends on the date it runs on is not hermetic and decays silently"
+            )

@@ -24,7 +24,11 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from nl2vf.contracts import ForensicTrace, SpanNode
-from nl2vf.rewards.span_roles import MODEL_OUTPUT_KINDS, OBSERVABLE_CALL_KINDS
+from nl2vf.rewards.span_roles import (
+    MODEL_OUTPUT_KINDS,
+    OBSERVABLE_CALL_KINDS,
+    UNRECOGNIZED_KINDS,
+)
 from nl2vf.rewards.withheld import make_view
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -32,6 +36,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 __all__ = [
     "STATE_CALLS_FIELD",
+    "UnrecognizedSpanKindError",
     "forensic_trace_view",
     "live_trace_view",
     "observed_calls_from_trace",
@@ -45,6 +50,39 @@ is produced *inside* the world by the code that ran the query. Reconstructing ca
 message graph is a fallback: a harness may batch, retry or reformat tool messages, and a
 reward that depended on that formatting would be grading the harness rather than the agent.
 """
+
+
+class UnrecognizedSpanKindError(ValueError):
+    """A trace contains a span whose kind the normalizer did not recognize.
+
+    Raised rather than dropping the span, and the asymmetry is deliberate: dropping it
+    would remove a possibly-real tool call from Layer 1's view with no error anywhere. A
+    Detection over tool calls would then stop firing, Gate 2A would report that our
+    Detection rules disagree with production, and the debugging would start in the wrong
+    place -- which is the failure mode this project has hit three times already. The
+    Neatlogs server has renamed five span kinds once without announcing it, so this is a
+    live hazard rather than a hypothetical one.
+
+    Callers that must proceed over a trace like this pass ``strict=False`` to
+    :func:`forensic_trace_view`; Layer 1 then returns a result with
+    :attr:`~nl2vf.rewards.layer1.Layer1Result.scoreable` False, which is a third outcome
+    distinct from "the Detection fired" and from "it did not".
+    """
+
+    def __init__(self, trace_id: str, spans: list[tuple[str, str]]) -> None:
+        self.trace_id = trace_id
+        self.spans = spans
+        rendered = ", ".join(f"{name!r} (span {span_id})" for span_id, name in spans)
+        super().__init__(
+            f"trace {trace_id} contains {len(spans)} span(s) of an unrecognized kind: "
+            f"{rendered}. The span kind normalized to UNKNOWN, which means the extractor's "
+            f"table does not know the spelling the server sent -- and the server has renamed "
+            f"kinds before without announcing it. These spans are NOT assumed to be "
+            f"non-calls: if any of them is a tool call, a Layer 1 Detection over tool calls "
+            f"would silently stop firing and Gate 2A would blame the Detection rules. "
+            f"Either teach the extractor the spelling, or pass strict=False to score this "
+            f"trace as explicitly unscoreable for Detection parity."
+        )
 
 
 def live_trace_view(
@@ -120,7 +158,9 @@ def _calls_from_message_graph(trace: vf.Trace) -> list[dict[str, Any]]:
     return calls
 
 
-def forensic_trace_view(forensic: ForensicTrace) -> dict[str, Any]:
+def forensic_trace_view(
+    forensic: ForensicTrace, *, strict: bool = True
+) -> dict[str, Any]:
     """Project a Neatlogs :class:`~nl2vf.contracts.ForensicTrace` onto a view.
 
     This is the adapter Gate 2A's production-parity check needs: the same Layer 1 signature
@@ -131,6 +171,11 @@ def forensic_trace_view(forensic: ForensicTrace) -> dict[str, Any]:
     No world is attached, deliberately. A production trace has no hermetic post-episode
     database, and a Layer 1 signature that needed one would not be production-observable.
 
+    Fails closed on an unrecognized span kind. ``strict=True`` (the default) raises
+    :class:`UnrecognizedSpanKindError`; ``strict=False`` records the spans on the view so
+    Layer 1 can report the trace as unscoreable rather than as a parity result. There is no
+    mode in which such a span is silently treated as "not a call".
+
     Spans are bucketed through :mod:`nl2vf.rewards.span_roles` rather than compared against
     one spelling of one kind. The Neatlogs server renames five kinds on the
     ``get_trace_context`` read path while ``search_traces`` returns the un-renamed ones for
@@ -139,6 +184,17 @@ def forensic_trace_view(forensic: ForensicTrace) -> dict[str, Any]:
     because a dropped tool span makes a Detection stop firing without anything erroring.
     """
     spans = forensic.root_span.walk()
+    unrecognized = [
+        {"span_id": span.span_id, "name": span.name, "kind": str(span.kind.value)}
+        for span in spans
+        if span.kind in UNRECOGNIZED_KINDS
+    ]
+    if unrecognized and strict:
+        raise UnrecognizedSpanKindError(
+            forensic.trace_id,
+            [(item["span_id"], item["name"]) for item in unrecognized],
+        )
+
     calls = [
         _call_from_span(span) for span in spans if span.kind in OBSERVABLE_CALL_KINDS
     ]
@@ -163,6 +219,7 @@ def forensic_trace_view(forensic: ForensicTrace) -> dict[str, Any]:
         errors=errors,
         tables=None,
         files=None,
+        unrecognized=unrecognized,
     )
 
 

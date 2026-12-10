@@ -35,13 +35,16 @@ from __future__ import annotations
 from nl2vf.contracts import SpanKind
 
 __all__ = [
+    "DIAGNOSTIC_KINDS",
     "MODEL_OUTPUT_KINDS",
     "OBSERVABLE_CALL_KINDS",
     "RETRIEVAL_KINDS",
     "STRUCTURAL_KINDS",
     "TOOL_CALL_KINDS",
+    "UNRECOGNIZED_KINDS",
     "assert_roles_are_total",
     "is_observable_call",
+    "is_unrecognized",
 ]
 
 
@@ -63,13 +66,23 @@ Agent 2's table, not this one.)
 """
 
 RETRIEVAL_KINDS: frozenset[SpanKind] = _kinds(
-    "RETRIEVER", "VECTOR_STORE", "RERANKER", "EMBEDDING"
+    "RETRIEVER", "VECTOR_STORE", "RERANKER", "EMBEDDING", "MEMORY"
 )
 """Kinds that fetch or rank context.
 
 Treated as observable calls because the incidents this compiler targets include "an empty
 retrieval read as a confirmed negative" -- a retrieval that returned nothing is evidence
 about what the agent did, exactly as a tool error is.
+
+``MEMORY`` is here, and it was *wrong* here first. It was classified structural until the
+Detection-parity re-check that the widened enum prompted: Agent 2's previous projection
+collapsed ``MEMORY`` into ``RETRIEVER``, so a Detection rule written against that flattened
+view counted a memory read as a call. Calling it structural would have silently removed
+those calls from Layer 1's view the moment the enum widened -- the same silent-hole shape as
+``UNKNOWN``, arrived at from the other direction. The test for the role, applied
+consistently: a ``MEMORY`` span is an operation the agent *invoked* and whose result it then
+acts on, which is a call; ``WORKFLOW``/``AGENT``/``CHAIN`` are nesting structure and
+``GUARDRAIL`` is the harness acting rather than the agent invoking.
 """
 
 MODEL_OUTPUT_KINDS: frozenset[SpanKind] = _kinds("LLM", "EVALUATOR")
@@ -82,7 +95,7 @@ name, so if the reconciled enum drops ``LLM`` this set shrinks instead of raisin
 """
 
 STRUCTURAL_KINDS: frozenset[SpanKind] = _kinds(
-    "WORKFLOW", "AGENT", "CHAIN", "GUARDRAIL", "MEMORY"
+    "WORKFLOW", "AGENT", "CHAIN", "GUARDRAIL"
 )
 """Kinds that carry structure or policy rather than an observable call or a reply.
 
@@ -90,6 +103,35 @@ STRUCTURAL_KINDS: frozenset[SpanKind] = _kinds(
 its author. It is structural here rather than a tool call: a guardrail decision is something
 the *harness* did, not something the agent invoked, and bucketing it as a tool call would
 make ``tool_call_count_at_most`` assertions count framework activity as agent effort.
+"""
+
+DIAGNOSTIC_KINDS: frozenset[SpanKind] = _kinds("LOG", "TASK")
+"""Kinds that record what happened rather than something the agent invoked.
+
+A ``LOG`` span is a captured log line and a ``TASK`` span is a unit-of-work marker. Neither
+is a call, so neither belongs in the ``calls`` list -- and saying so **explicitly** is the
+point of this set. Leaving them out by omission would be indistinguishable, in code, from
+having forgotten them, which is the state the totality guard exists to make impossible.
+"""
+
+UNRECOGNIZED_KINDS: frozenset[SpanKind] = _kinds("UNKNOWN")
+"""Kinds whose *spelling* the normalizer did not recognize.
+
+This set is **not** "ignore". A span normalized to ``UNKNOWN`` means the extractor met a
+kind its table does not know, and the Neatlogs server has already renamed five kinds once
+without announcing it (``TOOL``/``tool_call``, ``AGENT``/``agent_action``,
+``RERANKER``/``re_ranker``, ``VECTOR_STORE``/``vector``, ``MCP_TOOL``/``mcp``). If
+``UNKNOWN`` meant "not a call", the next rename would silently remove **real tool calls**
+from Layer 1's view: a Detection over tool calls would stop firing, Gate 2A would report
+that our Detection rules disagree with production, and someone would go and debug the
+rules. That is the same failure this project has now hit three times in different disguises.
+
+So an ``UNKNOWN`` span makes a trace **unscoreable for Detection parity** -- see
+:class:`nl2vf.rewards.trace_view.UnrecognizedSpanKindError` and
+:attr:`nl2vf.rewards.layer1.Layer1Result.scoreable`. Not "fired", not "did not fire": a
+third outcome, which is strictly more informative than forcing 0.0, because a forced 0.0 on
+a *passing control* would itself read as a parity disagreement and send someone to the same
+wrong place.
 """
 
 OBSERVABLE_CALL_KINDS: frozenset[SpanKind] = TOOL_CALL_KINDS | RETRIEVAL_KINDS
@@ -105,7 +147,12 @@ def assert_roles_are_total() -> None:
     translation rather than to this bucketing.
     """
     classified = (
-        TOOL_CALL_KINDS | RETRIEVAL_KINDS | MODEL_OUTPUT_KINDS | STRUCTURAL_KINDS
+        TOOL_CALL_KINDS
+        | RETRIEVAL_KINDS
+        | MODEL_OUTPUT_KINDS
+        | STRUCTURAL_KINDS
+        | DIAGNOSTIC_KINDS
+        | UNRECOGNIZED_KINDS
     )
     unclassified = sorted(member.value for member in SpanKind if member not in classified)
     if unclassified:
@@ -116,13 +163,23 @@ def assert_roles_are_total() -> None:
             f"Layer 1 Detection over tool calls silently stops firing on any trace "
             f"containing one -- and Gate 2A then reports the disagreement as 'the Detection "
             f"rules are wrong' when the real fault is span-kind bucketing. Add each member "
-            f"to TOOL_CALL_KINDS, RETRIEVAL_KINDS, MODEL_OUTPUT_KINDS or STRUCTURAL_KINDS."
+            f"to TOOL_CALL_KINDS, RETRIEVAL_KINDS, MODEL_OUTPUT_KINDS, STRUCTURAL_KINDS, "
+            f"DIAGNOSTIC_KINDS or UNRECOGNIZED_KINDS -- and decide which, rather than "
+            f"picking the one that makes the error go away."
         )
 
 
 def is_observable_call(kind: SpanKind) -> bool:
     """Whether a span of this kind becomes an observed call in a trace view."""
     return kind in OBSERVABLE_CALL_KINDS
+
+
+def is_unrecognized(kind: SpanKind) -> bool:
+    """Whether this kind means "the normalizer did not recognize the spelling".
+
+    Callers must not treat a True here as "not a call" -- see :data:`UNRECOGNIZED_KINDS`.
+    """
+    return kind in UNRECOGNIZED_KINDS
 
 
 assert_roles_are_total()

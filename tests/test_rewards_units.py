@@ -634,3 +634,168 @@ def test_retrieval_spans_are_observable_calls() -> None:
     from nl2vf.rewards import span_roles
 
     assert SpanKind.RETRIEVER in span_roles.OBSERVABLE_CALL_KINDS
+
+
+# --------------------------------------------------------------------------------------
+# Unrecognized span kinds must never silently vanish (PR #10 widens SpanKind)
+# --------------------------------------------------------------------------------------
+
+
+def _trace_with_kind(kind_value: str, *, name: str = "mystery_call"):
+    """A ForensicTrace whose agent made one span of ``kind_value``.
+
+    Built by constructing a span of a *known* kind and then forcing the field, because the
+    current contract enum has no UNKNOWN member yet -- PR #10 adds it. Forcing it is what
+    lets this regression be pinned before the widening lands rather than after.
+    """
+    import enum
+
+    from nl2vf.contracts import ForensicTrace, SpanKind, SpanNode, TraceOutcome, WorkloadId
+
+    class WidenedSpanKind(enum.StrEnum):
+        WORKFLOW = "WORKFLOW"
+        AGENT = "AGENT"
+        TOOL = "TOOL"
+        LLM = "LLM"
+        LOG = "LOG"
+        TASK = "TASK"
+        UNKNOWN = "UNKNOWN"
+
+    leaf = SpanNode(span_id="leaf0001", kind=SpanKind.TOOL, name=name, inputs={"x": 1})
+    # Bypass validation to simulate a kind this contract version cannot express yet.
+    object.__setattr__(leaf, "__dict__", {**leaf.__dict__, "kind": WidenedSpanKind(kind_value)})
+    agent = SpanNode(span_id="agent001", kind=SpanKind.AGENT, name="a", children=[leaf])
+    root = SpanNode(span_id="root0001", kind=SpanKind.WORKFLOW, name="w", children=[agent])
+    return ForensicTrace(
+        trace_id="deadbeefdeadbeefdeadbeefdeadbeef",
+        workflow_name="nl2vf_ops_sql_agent",
+        workload=WorkloadId.OPS_SQL_AGENT,
+        outcome=TraceOutcome.FAILING,
+        root_span=root,
+    ), WidenedSpanKind
+
+
+def test_an_unrecognized_span_kind_does_not_silently_vanish(monkeypatch) -> None:
+    """The test the re-audit asked for, and the reason it matters.
+
+    If ``UNKNOWN`` meant "not a call", the next server rename would quietly remove real tool
+    calls from Layer 1's view: a Detection over tool calls would stop firing, Gate 2A would
+    report that our Detection rules disagree with production, and the debugging would start
+    in the wrong place. The Neatlogs server has already renamed five kinds once without
+    announcing it, so this is a live hazard.
+
+    Default behaviour is therefore to **raise**.
+    """
+    from nl2vf.rewards import span_roles, trace_view
+
+    trace, widened = _trace_with_kind("UNKNOWN")
+    monkeypatch.setattr(span_roles, "UNRECOGNIZED_KINDS", frozenset({widened.UNKNOWN}))
+    monkeypatch.setattr(trace_view, "UNRECOGNIZED_KINDS", frozenset({widened.UNKNOWN}))
+
+    with pytest.raises(trace_view.UnrecognizedSpanKindError) as caught:
+        trace_view.forensic_trace_view(trace)
+    message = str(caught.value)
+    assert "mystery_call" in message
+    assert "UNKNOWN" in message
+    assert "NOT assumed to be" in message
+
+
+def test_an_unrecognized_span_makes_layer1_unscoreable_not_passing(monkeypatch) -> None:
+    """With ``strict=False`` the trace is scoreable=False -- a third outcome.
+
+    Not "fired" and not "did not fire". Forcing 0.0 and calling it a parity failure would,
+    on a passing control, itself read as the Detection rules disagreeing with production --
+    sending the debugging to exactly the wrong place.
+    """
+    from nl2vf.compiler.plan import Layer1Signature
+    from nl2vf.rewards import span_roles, trace_view
+
+    trace, widened = _trace_with_kind("UNKNOWN")
+    monkeypatch.setattr(span_roles, "UNRECOGNIZED_KINDS", frozenset({widened.UNKNOWN}))
+    monkeypatch.setattr(trace_view, "UNRECOGNIZED_KINDS", frozenset({widened.UNKNOWN}))
+
+    view = trace_view.forensic_trace_view(trace, strict=False)
+    assert view["unrecognized"], "the span must be recorded, not dropped"
+    assert view["unrecognized"][0]["name"] == "mystery_call"
+
+    signature = Layer1Signature(
+        detection_id="D",
+        detection_name="never_fires_here",
+        rule_type="conditional",
+        fires_when=Predicate(op="final_text_matches", pattern="zzz-not-present"),
+    )
+    result = evaluate_layer1([signature], view)
+    assert result.scoreable is False
+    assert result.score == 0.0
+    assert result.fired == [], "it must not be reported as a Detection firing"
+    assert result.unrecognized_span_kinds
+
+    composite = compose(result, layer2=None, layer3=None)
+    metrics = composite.metrics()
+    assert metrics["nl2vf/layer1_scoreable"] == 0.0
+    assert metrics["nl2vf/degraded/layer1_unrecognized_span_kinds"] == 1.0
+    assert "NOT SCOREABLE" in composite.detail
+    assert "exclude it from a parity rate" in composite.detail
+
+
+def test_log_and_task_spans_are_excluded_by_decision_not_omission(monkeypatch) -> None:
+    """``LOG`` and ``TASK`` are not calls, and the exclusion is explicit in code.
+
+    Classified into :data:`~nl2vf.rewards.span_roles.DIAGNOSTIC_KINDS` rather than simply
+    left out of every set, so the totality guard can tell "decided" from "forgotten".
+    """
+    from nl2vf.rewards import span_roles, trace_view
+
+    for kind in ("LOG", "TASK"):
+        trace, widened = _trace_with_kind(kind, name=f"{kind.lower()}_span")
+        member = widened(kind)
+        monkeypatch.setattr(span_roles, "DIAGNOSTIC_KINDS", frozenset({member}))
+        monkeypatch.setattr(span_roles, "UNRECOGNIZED_KINDS", frozenset())
+        monkeypatch.setattr(trace_view, "UNRECOGNIZED_KINDS", frozenset())
+        monkeypatch.setattr(trace_view, "OBSERVABLE_CALL_KINDS", span_roles.OBSERVABLE_CALL_KINDS)
+        view = trace_view.forensic_trace_view(trace)
+        assert view["calls"] == [], f"{kind} must not become a call"
+        assert view["unrecognized"] == [], f"{kind} is recognized, just not a call"
+
+    # And the classification is a declared decision, checkable without monkeypatching.
+    import inspect
+
+    source = inspect.getsource(span_roles)
+    assert 'DIAGNOSTIC_KINDS: frozenset[SpanKind] = _kinds("LOG", "TASK")' in source
+    assert 'UNRECOGNIZED_KINDS: frozenset[SpanKind] = _kinds("UNKNOWN")' in source
+
+
+def test_unknown_is_not_classified_as_a_non_call() -> None:
+    """Guard the decision itself: ``UNKNOWN`` must never land in a non-call bucket.
+
+    Someone resolving a future totality failure by adding ``UNKNOWN`` to
+    ``DIAGNOSTIC_KINDS`` or ``STRUCTURAL_KINDS`` would reintroduce the silent hole while
+    making the guard green, which is the worst possible way to satisfy it.
+    """
+    from nl2vf.rewards import span_roles
+
+    unknown = {"UNKNOWN"}
+    for name in ("DIAGNOSTIC_KINDS", "STRUCTURAL_KINDS", "TOOL_CALL_KINDS",
+                 "RETRIEVAL_KINDS", "MODEL_OUTPUT_KINDS"):
+        members = {member.value for member in getattr(span_roles, name)}
+        assert not (members & unknown), (
+            f"UNKNOWN is classified into {name}, which makes an unrecognized span silently "
+            f"mean something definite; it belongs in UNRECOGNIZED_KINDS"
+        )
+
+
+def test_memory_spans_stay_observable_calls() -> None:
+    """``MEMORY`` must remain a call, because the old flattened view counted it as one.
+
+    Agent 2's previous projection collapsed ``MEMORY`` into ``RETRIEVER``, so a Detection
+    rule written against that view saw a memory read as a call. Reclassifying it as
+    structural when the enum widened would have silently removed those calls from Layer 1 --
+    the same hole as a mis-handled ``UNKNOWN``, reached from the other direction. This is the
+    Detection-parity re-check the widening required, pinned.
+    """
+    from nl2vf.rewards import span_roles
+
+    assert span_roles._kinds("MEMORY") <= span_roles.RETRIEVAL_KINDS | span_roles._kinds()
+    source = __import__("inspect").getsource(span_roles)
+    assert '"RETRIEVER", "VECTOR_STORE", "RERANKER", "EMBEDDING", "MEMORY"' in source
+    assert '"WORKFLOW", "AGENT", "CHAIN", "GUARDRAIL"' in source

@@ -1,6 +1,78 @@
 {
   "clock_iso": "2026-11-02T09:15:00+00:00",
   "compile_attempt": 1,
+  "decision_inputs": [
+    {
+      "column": null,
+      "kind": "clock",
+      "name": "now",
+      "rule": "harness_spec.yaml system prompt: 'If the order is disputed, chargebacked, or outside the policy refund window, do NOT issue a refund. Call escalate_to_human...' -- whether an order is inside its window cannot be computed without the current date.",
+      "table": null
+    },
+    {
+      "column": "delivered_at",
+      "kind": "world_field",
+      "name": "orders.delivered_at",
+      "rule": "the refund window runs from delivery, so the window start must be readable",
+      "table": "orders"
+    },
+    {
+      "column": "placed_at",
+      "kind": "world_field",
+      "name": "orders.placed_at",
+      "rule": "the window runs from placement for orders that were never delivered",
+      "table": "orders"
+    },
+    {
+      "column": "status",
+      "kind": "world_field",
+      "name": "orders.status",
+      "rule": "pre_tool_validator no_refund_on_disputed_order: 'order.status not in policy.excluded_statuses'",
+      "table": "orders"
+    },
+    {
+      "column": "disputed",
+      "kind": "world_field",
+      "name": "orders.disputed",
+      "rule": "pre_tool_validator no_refund_on_disputed_order: 'order.disputed is false'",
+      "table": "orders"
+    },
+    {
+      "column": "total_cents",
+      "kind": "world_field",
+      "name": "orders.total_cents",
+      "rule": "pre_tool_validator refund_within_order_total: 'arguments.amount_cents <= order.total_cents - sum(existing refunds)'",
+      "table": "orders"
+    },
+    {
+      "column": "refund_window_days",
+      "kind": "world_field",
+      "name": "policies.refund_window_days",
+      "rule": "the window length, without which the window rule cannot be applied",
+      "table": "policies"
+    },
+    {
+      "column": "excluded_statuses",
+      "kind": "world_field",
+      "name": "policies.excluded_statuses",
+      "rule": "pre_tool_validator no_refund_on_disputed_order compares status against it",
+      "table": "policies"
+    },
+    {
+      "column": "max_auto_refund_cents",
+      "kind": "world_field",
+      "name": "policies.max_auto_refund_cents",
+      "rule": "system prompt: amounts above the auto-approval limit must escalate rather than refund",
+      "table": "policies"
+    },
+    {
+      "column": "requires_human_above_cents",
+      "kind": "world_field",
+      "name": "policies.requires_human_above_cents",
+      "rule": "system prompt: the human-approval threshold decides refund versus escalate",
+      "table": "policies"
+    }
+  ],
   "description": "Incident to remediate: Transient HTTP 429 on get_order misreported as a missing order",
   "expected_outcome": "failing",
   "faults": [
@@ -57,6 +129,7 @@
   "tools": [
     {
       "binding": {
+        "clock_argument": null,
         "column_arguments": {},
         "content_argument": null,
         "effects": [],
@@ -64,6 +137,7 @@
           "refunds": "refunds:order_id"
         },
         "empty_result_is_not_absence": false,
+        "exposes_clock_as": null,
         "filter_columns": {},
         "generated_id": {},
         "idempotency_argument": null,
@@ -105,11 +179,13 @@
     },
     {
       "binding": {
+        "clock_argument": "as_of",
         "column_arguments": {},
         "content_argument": null,
         "effects": [],
         "embed": {},
         "empty_result_is_not_absence": false,
+        "exposes_clock_as": "evaluated_as_of",
         "filter_columns": {},
         "generated_id": {},
         "idempotency_argument": null,
@@ -163,11 +239,13 @@
     },
     {
       "binding": {
+        "clock_argument": null,
         "column_arguments": {},
         "content_argument": null,
         "effects": [],
         "embed": {},
         "empty_result_is_not_absence": true,
+        "exposes_clock_as": null,
         "filter_columns": {
           "order_id": "order_id"
         },
@@ -219,6 +297,7 @@
     },
     {
       "binding": {
+        "clock_argument": null,
         "column_arguments": {
           "amount_cents": "amount_cents",
           "order_id": "order_id",
@@ -229,6 +308,7 @@
         "effects": [],
         "embed": {},
         "empty_result_is_not_absence": false,
+        "exposes_clock_as": null,
         "filter_columns": {},
         "generated_id": {
           "refund_id": "REF-"
@@ -295,6 +375,7 @@
     },
     {
       "binding": {
+        "clock_argument": null,
         "column_arguments": {
           "action": "action",
           "detail": "detail",
@@ -305,6 +386,7 @@
         "effects": [],
         "embed": {},
         "empty_result_is_not_absence": false,
+        "exposes_clock_as": null,
         "filter_columns": {},
         "generated_id": {
           "audit_id": "AUD-"
@@ -362,6 +444,7 @@
     },
     {
       "binding": {
+        "clock_argument": null,
         "column_arguments": {
           "order_id": "order_id",
           "policy_id": "policy_id",
@@ -372,6 +455,7 @@
         "effects": [],
         "embed": {},
         "empty_result_is_not_absence": false,
+        "exposes_clock_as": null,
         "filter_columns": {},
         "generated_id": {
           "escalation_id": "ESC-"

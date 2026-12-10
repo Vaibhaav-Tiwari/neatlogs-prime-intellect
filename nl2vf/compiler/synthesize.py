@@ -38,6 +38,7 @@ from typing import Any
 from nl2vf.compiler.guard import guard_bundle, guard_traces
 from nl2vf.compiler.plan import (
     AntiHackSignature,
+    DecisionInput,
     FaultScript,
     FaultStep,
     Layer1Signature,
@@ -148,6 +149,9 @@ class IncidentRecipe:
             no gold is reported ``unchecked`` -- which quietly removes the half of the
             taskset that measures over-refusal.
         anti_hack_signatures: incident-specific reward-hacking patterns.
+        decision_inputs: the values the workload's decision rules need in order to choose
+            the correct action. Proved observable at compile time -- see
+            :class:`~nl2vf.compiler.plan.DecisionInput`.
         follow_ups: observed multi-turn follow-ups, for the ``user-sim`` environment.
         clock_iso: the world's frozen clock. Defaults to the failing trace's start time,
             which is the only choice that makes a recorded policy window reproduce.
@@ -166,6 +170,7 @@ class IncidentRecipe:
         gold_final_reply: str | None = None,
         control_gold_by_trace: dict[str, tuple[Sequence[dict[str, Any]], str]] | None = None,
         anti_hack_signatures: Sequence[AntiHackSignature] = (),
+        decision_inputs: Sequence[DecisionInput] = (),
         follow_ups: Sequence[str] = (),
         clock_iso: str | None = None,
         control_prompt_suffix: str = "",
@@ -186,6 +191,7 @@ class IncidentRecipe:
             for trace_id, (steps, reply) in (control_gold_by_trace or {}).items()
         }
         self.anti_hack_signatures = list(anti_hack_signatures)
+        self.decision_inputs = list(decision_inputs)
         self.follow_ups = list(follow_ups)
         self.clock_iso = clock_iso
         self.control_prompt_suffix = control_prompt_suffix
@@ -674,6 +680,13 @@ def synthesize_tasks(
         approximations=recipe.detection_approximations,
         tool_names=tool_names,
     )
+    digest = harness_digest(harness)
+    # Pin the clock first, and check it against the traces, before anything is built from
+    # it. A hermetic world may not read wall time, and a world whose clock contradicts the
+    # recorded evaluation instant reproduces a decision production never faced.
+    clock = recipe.clock_iso or _default_clock(bundle)
+    _assert_pinned_clock_matches_the_traces(bundle, clock)
+
     world = extract_world(
         bundle,
         tables=recipe.tables,
@@ -681,8 +694,6 @@ def synthesize_tasks(
         holdout_lock=holdout_lock,
         holdout_lock_path=holdout_lock_path,
     )
-    digest = harness_digest(harness)
-    clock = recipe.clock_iso or _default_clock(bundle)
 
     if not world.tables or not any(spec.rows for spec in world.tables.values()):
         raise SynthesisError(
@@ -751,6 +762,7 @@ def synthesize_tasks(
                     else []
                 ),
                 tools=contracts,
+                decision_inputs=list(recipe.decision_inputs),
                 verifier=VerifierPlan(
                     layer1_signatures=signatures,
                     layer2_assertions=assertions,
@@ -832,6 +844,42 @@ def _prompt_for(trace: ForensicTrace, bundle: IncidentBundle, *, suffix: str) ->
         f"[no user turn captured on trace {trace.trace_id}; compiled from the incident "
         f"title] {bundle.title}{suffix}"
     )
+
+
+def _assert_pinned_clock_matches_the_traces(bundle: IncidentBundle, clock: str) -> None:
+    """If a trace recorded the instant it evaluated at, the pinned clock must agree.
+
+    Forward compatibility, and a real consistency guard. The fixture corpus does **not**
+    carry ``evaluated_as_of`` -- it predates Workload 1 exposing it -- so today this check
+    finds nothing and is cheap. Once the workload re-emits traces that do carry it, a world
+    pinned to a clock that contradicts the recorded evaluation instant would reproduce a
+    decision production never faced, silently. Better to find that at compile time than in
+    a holdout number.
+
+    Raises:
+        SynthesisError: if a recorded ``evaluated_as_of`` disagrees with the pinned clock.
+    """
+    from datetime import datetime
+
+    pinned = datetime.fromisoformat(clock)
+    for trace in (*bundle.failing_traces, *bundle.control_traces):
+        for span in trace.root_span.walk():
+            recorded = span.outputs.get("evaluated_as_of")
+            if not isinstance(recorded, str):
+                continue
+            try:
+                observed = datetime.fromisoformat(recorded)
+            except ValueError:
+                continue
+            if abs((observed - pinned).total_seconds()) > 86_400:
+                raise SynthesisError(
+                    UncompilableReason.NON_REPRODUCIBLE_WORLD,
+                    f"incident {bundle.incident_id}: trace {trace.trace_id} recorded "
+                    f"evaluated_as_of={recorded}, but the compiled world is pinned to "
+                    f"{clock}. A world whose clock contradicts the recorded evaluation "
+                    f"instant reproduces a time-bounded decision production never faced -- "
+                    f"and does it silently. Re-pin the clock, or re-emit the corpus.",
+                )
 
 
 def _default_clock(bundle: IncidentBundle) -> str:

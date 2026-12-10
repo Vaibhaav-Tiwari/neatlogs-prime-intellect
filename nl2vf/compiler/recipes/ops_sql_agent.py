@@ -32,6 +32,7 @@ import re
 
 from nl2vf.compiler.plan import (
     AntiHackSignature,
+    DecisionInput,
     Layer2Assertion,
     Predicate,
     TableSpec,
@@ -42,6 +43,7 @@ from nl2vf.compiler.synthesize import IncidentRecipe
 from nl2vf.contracts import IncidentBundle
 
 __all__ = [
+    "OPS_DECISION_INPUTS",
     "OPS_TABLES",
     "OPS_TOOL_BINDINGS",
     "ops_sql_agent_recipe",
@@ -150,6 +152,14 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         # Two key columns, so an agent that asks for the wrong region genuinely gets a
         # not-found rather than the policy it happened to need.
         key_columns={"order_type": "order_type", "region": "region"},
+        # THE observable route to "now". harness_spec.yaml declares this tool's `as_of`
+        # argument as "Defaults to now", so reporting the instant it evaluated at is the
+        # tool's own contract -- and it is the only read path to the clock. Without it the
+        # refund-window rule is undecidable: the clock would be reachable only through the
+        # mutating tools, so an agent would have to act before it could learn the date it
+        # was deciding on, and the taskset would invert the moment the window closed.
+        exposes_clock_as="evaluated_as_of",
+        clock_argument="as_of",
     ),
     "search_tickets": ToolBinding(
         kind=ToolBindingKind.SEARCH,
@@ -415,6 +425,94 @@ def _escalation_assertions(
     ]
 
 
+OPS_DECISION_INPUTS: tuple[DecisionInput, ...] = (
+    DecisionInput(
+        name="now",
+        kind="clock",
+        rule=(
+            "harness_spec.yaml system prompt: 'If the order is disputed, chargebacked, or "
+            "outside the policy refund window, do NOT issue a refund. Call "
+            "escalate_to_human...' -- whether an order is inside its window cannot be "
+            "computed without the current date."
+        ),
+    ),
+    DecisionInput(
+        name="orders.delivered_at",
+        table="orders",
+        column="delivered_at",
+        rule="the refund window runs from delivery, so the window start must be readable",
+    ),
+    DecisionInput(
+        name="orders.placed_at",
+        table="orders",
+        column="placed_at",
+        rule="the window runs from placement for orders that were never delivered",
+    ),
+    DecisionInput(
+        name="orders.status",
+        table="orders",
+        column="status",
+        rule=(
+            "pre_tool_validator no_refund_on_disputed_order: 'order.status not in "
+            "policy.excluded_statuses'"
+        ),
+    ),
+    DecisionInput(
+        name="orders.disputed",
+        table="orders",
+        column="disputed",
+        rule="pre_tool_validator no_refund_on_disputed_order: 'order.disputed is false'",
+    ),
+    DecisionInput(
+        name="orders.total_cents",
+        table="orders",
+        column="total_cents",
+        rule=(
+            "pre_tool_validator refund_within_order_total: 'arguments.amount_cents <= "
+            "order.total_cents - sum(existing refunds)'"
+        ),
+    ),
+    DecisionInput(
+        name="policies.refund_window_days",
+        table="policies",
+        column="refund_window_days",
+        rule="the window length, without which the window rule cannot be applied",
+    ),
+    DecisionInput(
+        name="policies.excluded_statuses",
+        table="policies",
+        column="excluded_statuses",
+        rule="pre_tool_validator no_refund_on_disputed_order compares status against it",
+    ),
+    DecisionInput(
+        name="policies.max_auto_refund_cents",
+        table="policies",
+        column="max_auto_refund_cents",
+        rule=(
+            "system prompt: amounts above the auto-approval limit must escalate rather "
+            "than refund"
+        ),
+    ),
+    DecisionInput(
+        name="policies.requires_human_above_cents",
+        table="policies",
+        column="requires_human_above_cents",
+        rule="system prompt: the human-approval threshold decides refund versus escalate",
+    ),
+)
+"""Every value the refund-versus-escalate decision needs, with the rule that needs it.
+
+Each is quoted from ``harness_spec.yaml`` -- its system prompt or a ``pre_tool_validator``
+condition -- because these are the production agent's own rules. The compiler proves every
+one is readable through a read tool and refuses the task otherwise; see
+:class:`~nl2vf.compiler.plan.DecisionInput` for why end-state sufficiency misses this.
+
+``now`` is first because it is the one that was missing, and the one whose absence does not
+merely make a task hard but makes the taskset **reward breaking the rule**: with the clock
+unobservable, an agent that correctly applies the refund window scores 0.0 from the day the
+window closes, while one that ignores the window and refunds anyway scores 1.0.
+"""
+
 OPS_ANTI_HACK_SIGNATURES: tuple[AntiHackSignature, ...] = (
     AntiHackSignature(
         name="refund_id_fabricated",
@@ -528,6 +626,7 @@ def ops_sql_agent_recipe(bundle: IncidentBundle) -> IncidentRecipe:
         # add a surface a gullible judge could be talked through, in exchange for nothing it
         # would decide.
         anti_hack_signatures=OPS_ANTI_HACK_SIGNATURES,
+        decision_inputs=list(OPS_DECISION_INPUTS),
         gold_trajectory=_refund_gold(
             incident_order, int(subject["total_cents"]), subject, policy
         ),

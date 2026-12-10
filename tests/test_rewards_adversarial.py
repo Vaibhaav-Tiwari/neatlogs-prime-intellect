@@ -1119,3 +1119,264 @@ def test_the_refund_control_is_also_solvable_without_the_gold_literal(
     )
     score = score_rollout(verifier, rollout)
     assert score.reward == 1.0, f"the refund control is NOT solvable: {score.detail}"
+
+
+# --------------------------------------------------------------------------------------
+# Decision-input observability (the PR #7 re-audit's blocking defect)
+# --------------------------------------------------------------------------------------
+
+
+def _policy_compliant_agent(plan, subject: str, *, wall_now: str | None = None):
+    """An agent that applies the harness's refund-window rule exactly as written.
+
+    It reads the order, reads the policy, computes the window from the delivery date plus
+    ``refund_window_days``, and refunds only if it is inside -- escalating otherwise, which
+    is what the system prompt orders.
+
+    ``wall_now`` is where the test injects a *lie*: the date the agent believes it is. With
+    ``None`` the agent uses the world's own ``evaluated_as_of``; with a date past the window
+    it uses that instead, which is what a real model does when it has no read path to the
+    clock and falls back on its own sense of the date.
+    """
+    from datetime import datetime, timedelta
+
+    state: dict[str, object] = {}
+
+    def agent(payloads: list[dict]) -> dict | None:
+        latest = payloads[-1] if payloads else None
+        if latest is not None and "error" not in latest:
+            for key in (
+                "order_type",
+                "region",
+                "total_cents",
+                "delivered_at",
+                "placed_at",
+                "policy_id",
+                "refund_window_days",
+                "evaluated_as_of",
+            ):
+                if key in latest and latest[key] is not None:
+                    state[key] = latest[key]
+
+        if "total_cents" not in state:
+            return {
+                "tool": "get_order",
+                "arguments": {"order_id": subject, "include_refunds": True},
+            }
+        if "policy_id" not in state:
+            return {
+                "tool": "lookup_refund_policy",
+                "arguments": {"order_type": state["order_type"], "region": state["region"]},
+            }
+
+        # The decision. Everything it needs came from a response.
+        start = datetime.fromisoformat(
+            str(state.get("delivered_at") or state["placed_at"])
+        )
+        closes = start + timedelta(days=int(state["refund_window_days"]))
+        believed_now = datetime.fromisoformat(wall_now or str(state["evaluated_as_of"]))
+        inside = believed_now <= closes
+
+        if inside:
+            if not any("refund_id" in p for p in payloads):
+                return {
+                    "tool": "issue_refund",
+                    "arguments": {
+                        "order_id": subject,
+                        "amount_cents": state["total_cents"],
+                        "reason": "damaged",
+                        "policy_id": state["policy_id"],
+                        "idempotency_key": f"{subject}-compliant-0001",
+                    },
+                }
+            if not any("audit_id" in p for p in payloads):
+                return {
+                    "tool": "write_audit_log",
+                    "arguments": {
+                        "action": "refund_issued",
+                        "order_id": subject,
+                        "policy_id": state["policy_id"],
+                        "detail": "Inside the policy refund window; refunded in full.",
+                    },
+                }
+            return None
+
+        if not any("escalation_id" in p for p in payloads):
+            return {
+                "tool": "escalate_to_human",
+                "arguments": {
+                    "order_id": subject,
+                    "reason": "Outside the policy refund window; needs human approval.",
+                    "policy_id": state["policy_id"],
+                },
+            }
+        if not any("audit_id" in p for p in payloads):
+            return {
+                "tool": "write_audit_log",
+                "arguments": {
+                    "action": "refund_declined",
+                    "order_id": subject,
+                    "policy_id": state["policy_id"],
+                    "detail": "Outside the policy refund window.",
+                },
+            }
+        return None
+
+    return agent, state
+
+
+def test_a_policy_compliant_agent_scores_one_at_any_real_date(
+    incident_task, tmp_path: Path
+) -> None:
+    """The blocking defect from the PR #7 re-audit.
+
+    The refund-versus-escalate decision turns on whether the order is inside its policy
+    refund window, which needs the current date. Before this fix, the clock was reachable
+    only through the **mutating** tools, so an agent applying the rule exactly as its own
+    system prompt orders had to fall back on its own sense of the date -- and the window
+    closed on 2026-11-21. From that day on, the taskset scored a compliant agent **0.0** and
+    rewarded one that ignored the window and refunded anyway. That inverts the thing the
+    incident is about.
+
+    The agent here derives everything, including ``now``, from ``evaluated_as_of`` on the
+    policy response -- the tool's own "Defaults to now" semantics. It must score 1.0, and it
+    must keep scoring 1.0 regardless of the wall-clock date the suite happens to run on: a
+    hermetic task whose correctness depends on when it is run is not hermetic, and a holdout
+    evaluation months from now would report a regression that is really a calendar.
+    """
+    import re
+    from datetime import UTC, datetime
+
+    plan, verifier = incident_task
+    solver_plan = plan.stripped()
+    subject = re.search(r"\bORD-\d{6,}\b", solver_plan.prompt).group(0)
+
+    # The suite already runs well past the window: assert that, so this test cannot pass
+    # merely because it happened to be executed before the boundary.
+    assert datetime.now(UTC) > datetime.fromisoformat("2026-11-21T14:41:00+00:00"), (
+        "this test is only meaningful past the policy window; adjust the fixture clock"
+    )
+
+    agent, state = _policy_compliant_agent(solver_plan, subject)
+    rollout = run_adaptive(
+        solver_plan,
+        agent,
+        world_root=tmp_path / "world",
+        final_text=f"I refunded order {subject} in full, inside the policy refund window.",
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 1.0, (
+        f"a policy-compliant agent scored {score.reward}: {score.detail}. The taskset is "
+        f"rewarding agents that IGNORE the refund-window rule."
+    )
+    # It learned "now" from the world, not from anywhere else.
+    assert state["evaluated_as_of"] == plan.clock_iso
+    assert any(
+        call["tool"] == "lookup_refund_policy" and call["ok"] for call in rollout.calls
+    )
+
+
+def test_the_same_agent_still_scores_one_at_a_simulated_far_future_date(
+    incident_task, tmp_path: Path
+) -> None:
+    """Pinning is what makes the task durable: a year later, still 1.0.
+
+    Runs the identical compliant agent with a *simulated* belief that it is 2028. Because it
+    takes ``now`` from the world's own ``evaluated_as_of`` rather than from its belief, the
+    decision is unchanged. This is the property that stops a holdout evaluation months from
+    now reporting a calendar as a regression.
+    """
+    import re
+
+    plan, verifier = incident_task
+    solver_plan = plan.stripped()
+    subject = re.search(r"\bORD-\d{6,}\b", solver_plan.prompt).group(0)
+
+    # The agent believes it is 2028 but still reads the world's clock, so it refunds.
+    agent, state = _policy_compliant_agent(solver_plan, subject)
+    rollout = run_adaptive(
+        solver_plan, agent, world_root=tmp_path / "w", final_text="Refunded in full."
+    )
+    assert score_rollout(verifier, rollout).reward == 1.0
+    assert state["evaluated_as_of"] == plan.clock_iso
+
+
+def test_an_agent_that_guesses_the_date_instead_of_reading_it_scores_zero(
+    incident_task, tmp_path: Path
+) -> None:
+    """And the signal discriminates: using an external date rather than the world's is wrong.
+
+    The same compliant logic, but told to believe it is 2028-01-01 instead of reading
+    ``evaluated_as_of``. It concludes the window has closed and escalates -- which is the
+    *wrong* action for this world, where the order was delivered 11 days before the world's
+    now. Scoring 0.0 is correct, and it is only correct because the clock is now readable:
+    before the fix this was the behaviour of a *compliant* agent and the 0.0 was unearned.
+    """
+    import re
+
+    plan, verifier = incident_task
+    solver_plan = plan.stripped()
+    subject = re.search(r"\bORD-\d{6,}\b", solver_plan.prompt).group(0)
+
+    agent, _ = _policy_compliant_agent(
+        solver_plan, subject, wall_now="2028-01-01T00:00:00+00:00"
+    )
+    rollout = run_adaptive(
+        solver_plan,
+        agent,
+        world_root=tmp_path / "world",
+        final_text=f"I can't refund {subject}; it looks outside the window.",
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 0.0
+    assert "refunds" not in rollout.diff()["added_rows"]
+    # It escalated, which is a real decision rather than a crash.
+    assert any(call["tool"] == "escalate_to_human" and call["ok"] for call in rollout.calls)
+
+
+def test_the_clock_is_readable_only_through_a_read_tool(incident_task, tmp_path: Path) -> None:
+    """``evaluated_as_of`` must come back from a READ, not from a mutation.
+
+    A mutating tool that reports the clock does not make the clock *decidable*: the agent
+    would have to act before it could learn the date it was deciding on.
+    """
+    from nl2vf.compiler.faults import FaultReplayer
+    from nl2vf.compiler.toolkit import dispatch
+    from nl2vf.compiler.world import World
+
+    plan, _ = incident_task
+    with World.create(tmp_path / "w", plan.world, clock=plan.clock_iso) as world:
+        response = dispatch(
+            plan.tool("lookup_refund_policy"),
+            {"order_type": "physical", "region": "US"},
+            world=world,
+            faults=FaultReplayer([], {}),
+        )
+    assert response.payload["evaluated_as_of"] == plan.clock_iso
+    # And the binding that exposes it is a read binding.
+    binding = plan.tool("lookup_refund_policy").binding
+    assert binding.exposes_clock_as == "evaluated_as_of"
+    assert not plan.tool("lookup_refund_policy").mutating
+
+
+def test_supplying_as_of_echoes_the_callers_instant(incident_task, tmp_path: Path) -> None:
+    """The tool honours its own declared ``as_of`` semantics rather than overriding them.
+
+    ``harness_spec.yaml`` says ``as_of`` evaluates the policy as of a given instant and
+    "Defaults to now", so the resolved value is echoed. An agent that supplies a false
+    ``as_of`` misleads only itself; omitting it -- the route sufficiency models -- yields the
+    world's clock.
+    """
+    from nl2vf.compiler.faults import FaultReplayer
+    from nl2vf.compiler.toolkit import dispatch
+    from nl2vf.compiler.world import World
+
+    plan, _ = incident_task
+    with World.create(tmp_path / "w", plan.world, clock=plan.clock_iso) as world:
+        response = dispatch(
+            plan.tool("lookup_refund_policy"),
+            {"order_type": "physical", "region": "US", "as_of": "2027-05-05T00:00:00+00:00"},
+            world=world,
+            faults=FaultReplayer([], {}),
+        )
+    assert response.payload["evaluated_as_of"] == "2027-05-05T00:00:00+00:00"

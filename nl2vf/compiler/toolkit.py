@@ -222,6 +222,7 @@ def _read_one(
             row[response_key] = world.select(table, where={foreign_column: row.get(key_column)})
         else:
             row[response_key] = None
+    _attach_clock(binding, arguments, row, world)
     return _jsonable(row)
 
 
@@ -245,6 +246,7 @@ def _search(binding: ToolBinding, arguments: dict[str, Any], world: World) -> di
         "count": len(rows),
         "query": query,
     }
+    _attach_clock(binding, arguments, payload, world)
     if not rows and binding.empty_result_is_not_absence:
         # The harness's own system prompt forbids reading [] as a confirmed negative, so
         # the world says so in the payload rather than leaving it to the model's judgement.
@@ -254,6 +256,30 @@ def _search(binding: ToolBinding, arguments: dict[str, Any], world: World) -> di
             "Widen the query or say explicitly that the search returned nothing."
         )
     return payload
+
+
+def _attach_clock(
+    binding: ToolBinding, arguments: dict[str, Any], payload: dict[str, Any], world: World
+) -> None:
+    """Report the instant this read evaluated at, where the binding declares it.
+
+    This is the **observable route to "now"**, and it is load-bearing rather than
+    cosmetic. The refund-versus-escalate decision turns on whether an order is inside its
+    policy refund window, which cannot be computed without the current date. With the clock
+    reachable only through the *mutating* tools -- which is where a timestamp column puts it
+    -- a compliant agent would have to act before it could learn the date it was deciding
+    on, so the task would reward ignoring the policy rule and would silently invert as the
+    calendar advanced past the window. See :class:`nl2vf.compiler.plan.DecisionInput`.
+
+    The value is the tool's own ``as of`` argument when the caller supplies one and the
+    world's frozen clock when they do not, which is exactly the "Defaults to now" semantics
+    ``harness_spec.yaml`` declares for it -- so this surfaces the clock the tool already
+    uses rather than adding a capability production does not have.
+    """
+    if not binding.exposes_clock_as:
+        return
+    supplied = arguments.get(binding.clock_argument) if binding.clock_argument else None
+    payload[binding.exposes_clock_as] = supplied if supplied else world.now_iso()
 
 
 def _insert(binding: ToolBinding, arguments: dict[str, Any], world: World) -> dict[str, JsonValue]:

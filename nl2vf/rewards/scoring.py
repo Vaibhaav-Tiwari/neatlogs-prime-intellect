@@ -87,6 +87,14 @@ class CompositeScore(BaseModel):
             "nl2vf/layer1_detections_fired": float(len(self.layer1.fired)),
             "nl2vf/layer1_approximation_used": float(self.layer1.approximation_used),
             "nl2vf/layer1_undecidable": float(len(self.layer1.undecidable)),
+            # Loud degradation over silent pass: a non-zero here means the trace contained
+            # a span kind the normalizer did not recognize, so this Layer 1 score is NOT a
+            # Detection-parity result and must be excluded from a parity rate, not folded
+            # into either bucket.
+            "nl2vf/layer1_scoreable": float(self.layer1.scoreable),
+            "nl2vf/degraded/layer1_unrecognized_span_kinds": float(
+                len(self.layer1.unrecognized_span_kinds)
+            ),
             "nl2vf/layer2_skipped_offline": float(self.layer2_skipped_offline),
         }
         if self.layer2 is not None:
@@ -152,6 +160,14 @@ def compose(
         reward *= factor
 
     details: list[str] = []
+    if not layer1.scoreable:
+        details.append(
+            f"Layer 1 NOT SCOREABLE: the trace contains {len(layer1.unrecognized_span_kinds)} "
+            f"span(s) of an unrecognized kind "
+            f"({[item.get('name') for item in layer1.unrecognized_span_kinds]}), so its call "
+            f"list may be incomplete. This reward is not a Detection-parity result; exclude "
+            f"it from a parity rate rather than counting it as a failure."
+        )
     if not layer1.passed:
         if layer1.undecidable:
             details.append(

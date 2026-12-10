@@ -61,6 +61,29 @@ class Layer1Result(BaseModel):
         default_factory=dict,
         description="Signatures that could not be evaluated, and why. Any entry forces 0.0.",
     )
+    unrecognized_span_kinds: list[dict[str, str]] = Field(
+        default_factory=list,
+        description=(
+            "Spans whose kind the normalizer did not recognize. Non-empty means this "
+            "trace's call list may be INCOMPLETE, so `scoreable` is False and the score is "
+            "not a Detection-parity result."
+        ),
+    )
+
+    @property
+    def scoreable(self) -> bool:
+        """Whether this score is a Detection-parity result at all.
+
+        False when the trace contained a span of an unrecognized kind, because the call list
+        Layer 1 evaluated may then be missing real tool calls. This is a **third outcome**,
+        deliberately distinct from "the Detection fired" and from "it did not": forcing 0.0
+        and calling it a parity failure would, on a *passing control*, read as the Detection
+        rules disagreeing with production and send the debugging to the wrong place -- the
+        exact failure this project has hit three times. A caller computing Gate 2A parity
+        must exclude unscoreable traces and report the count, not fold them into either
+        bucket.
+        """
+        return not self.unrecognized_span_kinds
 
     @property
     def passed(self) -> bool:
@@ -81,7 +104,8 @@ def evaluate_layer1(
 
     Returns:
         A :class:`Layer1Result`. ``score`` is ``1.0`` only when every signature evaluated
-        cleanly and none fired.
+        cleanly, none fired, and the view carried no span of an unrecognized kind. Check
+        :attr:`Layer1Result.scoreable` before treating the score as a parity result.
 
     An **empty** signature list scores ``1.0``: there is no incident signature to reproduce.
     That is only safe because :class:`~nl2vf.compiler.plan.VerifierPlan` refuses to compile
@@ -91,6 +115,7 @@ def evaluate_layer1(
     fired: list[str] = []
     fired_detail: dict[str, str] = {}
     undecidable: dict[str, str] = {}
+    unrecognized = [dict(item) for item in view.get("unrecognized") or []]
 
     for signature in signatures:
         try:
@@ -106,7 +131,10 @@ def evaluate_layer1(
                 signature.fires_when.model_dump(mode="json"), view
             )
 
-    score = 0.0 if (fired or undecidable) else 1.0
+    # An unrecognized span kind means the call list may be incomplete, so the score is not
+    # a parity result -- `scoreable` says so, and 0.0 is the conservative value for a number
+    # that must not be read as "the Detection did not fire".
+    score = 0.0 if (fired or undecidable or unrecognized) else 1.0
     return Layer1Result(
         score=score,
         fired=fired,
@@ -114,6 +142,7 @@ def evaluate_layer1(
         evaluated=[signature.detection_name for signature in signatures],
         approximation_used=any(signature.approximation for signature in signatures),
         undecidable=undecidable,
+        unrecognized_span_kinds=unrecognized,
     )
 
 

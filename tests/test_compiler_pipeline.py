@@ -728,7 +728,20 @@ def test_sufficiency_catches_a_missing_order_total(emitted) -> None:
     )
     report = check_world_sufficiency(crippled, gold=bundle.gold_trajectory)
     assert not report.sufficient
+    # Nulling the order total breaks BOTH checks, which is the honest result: 4999 is a
+    # value the assertions compare against AND a decision input the pre-tool validator
+    # needs. The reported message is the decision-input one, because a task nobody can
+    # decide is broken whatever its end state.
     assert 4999 in {item.value for item in report.unreachable}
+    assert any("orders.total_cents" in item for item in report.undecidable)
+    assert "cannot be decided from observations" in report.failure_detail()
+
+    # With the decision inputs removed, the end-state failure is what remains -- and it is
+    # the message that names memorization, which is the hazard end-state sufficiency exists
+    # to catch.
+    end_state_only = crippled.model_copy(update={"decision_inputs": []})
+    report = check_world_sufficiency(end_state_only, gold=bundle.gold_trajectory)
+    assert not report.sufficient and report.decidable
     assert "memorization" in report.failure_detail()
 
 
@@ -904,3 +917,247 @@ def test_the_entrypoint_list_covers_everything_public_that_reads_traces() -> Non
                     f"firewall-coverage list; add it to _entrypoints() and guard it "
                     f"(SPEC.md §3 invariant 2 applies to EVERY entrypoint)"
                 )
+
+
+# --------------------------------------------------------------------------------------
+# Decision-input sufficiency and the Tier 3-respecting closure
+# --------------------------------------------------------------------------------------
+
+
+def test_the_clock_is_a_declared_decision_input(emitted) -> None:
+    """Every compiled task must declare ``now`` as a decision input and prove it readable."""
+    from nl2vf.compiler.sufficiency import check_world_sufficiency
+
+    _, module_dir = emitted
+    for path in sorted((module_dir / "plans").glob("*.json")):
+        plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        names = {item.name for item in plan.decision_inputs}
+        assert "now" in names, f"{path.stem} does not declare the clock as a decision input"
+        assert {"orders.total_cents", "policies.refund_window_days"} <= names
+        report = check_world_sufficiency(plan)
+        assert report.clock_readable, f"{path.stem}: no read tool exposes the clock"
+        assert report.decidable, report.failure_detail()
+
+
+def test_an_unobservable_clock_makes_the_task_uncompilable(emitted) -> None:
+    """Remove the clock's read path and compilation must refuse.
+
+    This is the defect written as a property. Before the fix the clock was reachable only
+    through the mutating tools, which is exactly the state this reconstructs: the agent
+    would have to act before it could learn the date it was deciding on.
+    """
+    from nl2vf.compiler.sufficiency import check_world_sufficiency
+
+    _, module_dir = emitted
+    path = next(p for p in sorted((module_dir / "plans").glob("*.json")) if "-inc-" in p.stem)
+    plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+
+    blinded = plan.model_copy(
+        update={
+            "tools": [
+                tool.model_copy(
+                    update={
+                        "binding": tool.binding.model_copy(
+                            update={"exposes_clock_as": None, "clock_argument": None}
+                        )
+                    }
+                )
+                for tool in plan.tools
+            ]
+        }
+    )
+    report = check_world_sufficiency(blinded)
+    assert not report.sufficient
+    assert not report.decidable
+    assert not report.clock_readable
+    assert any("clock" in item for item in report.undecidable)
+    detail = report.failure_detail()
+    assert "DECISION INPUTS" in detail
+    assert "INVERTS" in detail
+
+
+def test_a_mutating_tool_may_not_be_the_clocks_read_path() -> None:
+    """Exposing the clock through a mutation is rejected at construction.
+
+    It would satisfy a naive "is the clock exposed?" check while leaving the decision
+    undecidable, which is the shape of the original bug.
+    """
+    from nl2vf.compiler.plan import ToolBinding, ToolBindingKind
+
+    with pytest.raises(ValueError, match="MUTATING"):
+        ToolBinding(
+            kind=ToolBindingKind.INSERT,
+            table="refunds",
+            column_arguments={"order_id": "order_id"},
+            exposes_clock_as="created_at",
+        )
+    with pytest.raises(ValueError, match="tells nobody"):
+        ToolBinding(
+            kind=ToolBindingKind.READ_ONE,
+            table="policies",
+            key_columns={"policy_id": "policy_id"},
+            clock_argument="as_of",
+        )
+
+
+def test_a_missing_decision_input_field_makes_the_task_uncompilable(emitted) -> None:
+    """A decision input whose column holds no readable value is refused.
+
+    ``orders.total_cents`` is both an assertion value and a decision input (the pre-tool
+    validator bounds the refund by the order total). Nulling it must fail on *both* counts,
+    and the decision-input message is the one reported, because an undecidable task is
+    broken whatever its end state.
+    """
+    from nl2vf.compiler.sufficiency import check_world_sufficiency
+
+    _, module_dir = emitted
+    path = next(p for p in sorted((module_dir / "plans").glob("*.json")) if "-inc-" in p.stem)
+    plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+    orders = plan.world.tables["orders"]
+    crippled = plan.model_copy(
+        update={
+            "world": plan.world.model_copy(
+                update={
+                    "tables": {
+                        **plan.world.tables,
+                        "orders": orders.model_copy(
+                            update={
+                                "rows": [
+                                    {**row, "total_cents": None} for row in orders.rows
+                                ]
+                            }
+                        ),
+                    }
+                }
+            )
+        }
+    )
+    report = check_world_sufficiency(crippled)
+    assert not report.decidable
+    assert any("orders.total_cents" in item for item in report.undecidable)
+
+
+def test_the_closure_respects_the_tier_3_boundary_guard(emitted) -> None:
+    """A row whose key the declared schema rejects is NOT reachable.
+
+    The latent secondary from the re-audit. ``get_order``'s schema requires
+    ``^ORD-[0-9]{6,}$``, so ``ORD-99`` and ``LEGACY-7`` can never be fetched -- every call
+    is refused by Tier 3 before it reaches the world. A closure that called those rows
+    reachable would be more permissive than the real tools, which reintroduces the very bug
+    it exists to prevent and adds confidence to it.
+
+    The check shares :func:`nl2vf.compiler.schema_guard.validate_arguments` with the
+    dispatcher rather than restating the rules, so the two cannot drift apart.
+    """
+    from nl2vf.compiler.sufficiency import reachable
+
+    _, module_dir = emitted
+    path = next(p for p in sorted((module_dir / "plans").glob("*.json")) if "-inc-" in p.stem)
+    plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+    orders = plan.world.tables["orders"]
+
+    smuggled = plan.model_copy(
+        update={
+            "prompt": plan.prompt + " Also check ORD-99 and LEGACY-7 please.",
+            "world": plan.world.model_copy(
+                update={
+                    "tables": {
+                        **plan.world.tables,
+                        "orders": orders.model_copy(
+                            update={
+                                "rows": [
+                                    *orders.rows,
+                                    {"order_id": "ORD-99", "total_cents": 111},
+                                    {"order_id": "LEGACY-7", "total_cents": 222},
+                                ]
+                            }
+                        ),
+                    }
+                }
+            ),
+        }
+    )
+    closure = reachable(smuggled.world, smuggled.tools, prompt=smuggled.prompt)
+    # Both ids are in the prompt, so a schema-blind closure would reach their rows.
+    assert "ORD-99" in closure.values and "LEGACY-7" in closure.values
+    assert 111 not in closure.values, (
+        "ORD-99 does not match get_order's ^ORD-[0-9]{6,}$ pattern, so Tier 3 rejects every "
+        "call for it and its row is unreachable; the closure must agree with the real tool"
+    )
+    assert 222 not in closure.values
+    # The legitimate order is still reachable, so this is not just rejecting everything.
+    assert 4999 in closure.values
+
+
+def test_the_closure_converges_within_the_turn_budget(emitted) -> None:
+    """A decision needing more dependent reads than the turn budget is not decidable."""
+    from nl2vf.compiler.sufficiency import check_world_sufficiency
+
+    _, module_dir = emitted
+    for path in sorted((module_dir / "plans").glob("*.json")):
+        plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        report = check_world_sufficiency(plan)
+        assert 0 < report.rounds <= 24, (
+            f"{path.stem}: the read closure took {report.rounds} dependent rounds, which "
+            f"exceeds the task's turn budget -- an agent could not perform them all"
+        )
+        assert report.reachable_fields > 0
+
+
+def test_a_recorded_evaluated_as_of_must_match_the_pinned_clock(tmp_path: Path) -> None:
+    """Forward compatibility for when the corpus starts carrying ``evaluated_as_of``.
+
+    The fixture corpus does not carry it (it predates Workload 1 exposing it), so this
+    constructs the case. A world pinned to a clock that contradicts the recorded evaluation
+    instant would reproduce a time-bounded decision production never faced, silently.
+    """
+    bundle = ops_sql_incident_bundle()
+    control = bundle.control_traces[0]
+    agent_span = control.root_span.children[0]
+    rewritten = [
+        span.model_copy(
+            update={"outputs": {**span.outputs, "evaluated_as_of": "2027-06-01T00:00:00+00:00"}}
+        )
+        if span.name == "lookup_refund_policy"
+        else span
+        for span in agent_span.children
+    ]
+    contradicting = bundle.model_copy(
+        update={
+            "control_traces": [
+                control.model_copy(
+                    update={
+                        "root_span": control.root_span.model_copy(
+                            update={
+                                "children": [
+                                    agent_span.model_copy(update={"children": rewritten})
+                                ]
+                            }
+                        )
+                    }
+                ),
+                bundle.control_traces[1],
+            ]
+        }
+    )
+    outcome = _compile(contradicting, tmp_path)
+    assert outcome.status is CompileStatus.UNCOMPILABLE
+    assert outcome.uncompilable_reason is UncompilableReason.NON_REPRODUCIBLE_WORLD
+    assert "evaluated_as_of" in outcome.detail
+
+
+def test_the_fixture_corpus_does_not_yet_carry_evaluated_as_of() -> None:
+    """Records the corpus state the re-audit asked about, as an executable fact.
+
+    The compiler synthesizes ``evaluated_as_of`` from the pinned clock within the tool's own
+    declared "Defaults to now" semantics, so it does not depend on the traces carrying it.
+    When the workload re-emits traces that do, this test goes red -- which is the signal to
+    switch from synthesizing the value to cross-checking it (the guard for that already
+    exists, see the test above).
+    """
+    for path in sorted(FIXTURE_DIR.glob("incident_*.json")):
+        assert "evaluated_as_of" not in path.read_text(encoding="utf-8"), (
+            f"{path.name} now carries evaluated_as_of; the corpus has been re-emitted, so "
+            f"the compiler should cross-check it against the pinned clock rather than "
+            f"synthesizing it"
+        )
