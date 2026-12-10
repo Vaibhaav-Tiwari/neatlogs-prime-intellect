@@ -22,9 +22,19 @@ bumping :data:`SCHEMA_VERSION`; they must not loosen the strictness settings abo
 from __future__ import annotations
 
 import enum
+import unicodedata
+from collections.abc import Sequence
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 SCHEMA_VERSION = "1.0.0"
 """Version of the contract surface in this module.
@@ -44,6 +54,7 @@ do not share a ``workdir``, so all declared outputs must use explicit absolute p
 
 __all__ = [
     "ARTIFACT_ROOT",
+    "EXPERIMENTAL_VARIANTS",
     "SCHEMA_VERSION",
     "AdversaryId",
     "DetectionRule",
@@ -79,12 +90,69 @@ __all__ = [
     "VariantId",
     "VariantResult",
     "WorkloadId",
+    "canonical_id_list_violations",
+    "trace_id_violation",
 ]
 
 
 # --------------------------------------------------------------------------------------
 # Base
 # --------------------------------------------------------------------------------------
+
+
+def trace_id_violation(trace_id: object) -> str | None:
+    """Return why ``trace_id`` is not a well-formed trace id, or ``None`` if it is fine.
+
+    Trace ids are compared for equality by the holdout firewall, so an id that merely *looks*
+    like another id is a security problem, not a cosmetic one. The rules are therefore strict
+    and **reject rather than repair**:
+
+    * must be a non-empty :class:`str`;
+    * must contain no whitespace and no Unicode category ``C*`` character (control, format,
+      surrogate, private-use, unassigned) -- padding is rejected, never trimmed;
+    * must already be in Unicode NFC form -- a non-NFC id is rejected, never normalized,
+      because two distinct real trace ids can collide under normalization and a fail-closed
+      raise is always safe where a silent rewrite is not.
+
+    The canonicalization built on top of this primitive is documented in
+    :data:`nl2vf.firewall.CANONICALIZATION`; this function lives here so that
+    :class:`HoldoutLock` can enforce it without importing the firewall.
+    """
+    if not isinstance(trace_id, str):
+        return f"{trace_id!r}: must be a string, got {type(trace_id).__name__}"
+    if not trace_id:
+        return "'': must not be empty"
+    for char in trace_id:
+        if char.isspace():
+            return (
+                f"{trace_id!r}: must not contain whitespace (found U+{ord(char):04X}); "
+                f"ids are rejected rather than trimmed"
+            )
+        if unicodedata.category(char).startswith("C"):
+            return (
+                f"{trace_id!r}: must not contain control or format characters "
+                f"(found U+{ord(char):04X}, category {unicodedata.category(char)})"
+            )
+    if unicodedata.normalize("NFC", trace_id) != trace_id:
+        return f"{trace_id!r}: must already be in Unicode NFC form; ids are never normalized"
+    return None
+
+
+def canonical_id_list_violations(trace_ids: Sequence[object]) -> list[str]:
+    """Return every reason ``trace_ids`` is not a canonical trace-id list.
+
+    A canonical list is one whose ids are each well formed per :func:`trace_id_violation`,
+    contains no duplicates, and is already sorted ascending by Unicode code point. An empty
+    list is canonical. Returns an empty list when the input is already canonical.
+    """
+    problems = [problem for problem in map(trace_id_violation, trace_ids) if problem is not None]
+    strings = [value for value in trace_ids if isinstance(value, str)]
+    duplicates = sorted({value for value in strings if strings.count(value) > 1})
+    if duplicates:
+        problems.append(f"duplicate ids: {duplicates}")
+    if strings != sorted(strings):
+        problems.append("ids must be sorted ascending by Unicode code point")
+    return problems
 
 
 class NL2VFModel(BaseModel):
@@ -211,13 +279,38 @@ class AdversaryId(enum.StrEnum):
 
 
 class VariantId(enum.StrEnum):
-    """Arms of the 5-way holdout comparison (SPEC.md §6)."""
+    """Arms of the 5-way holdout comparison, plus the analysis-only oracle line (SPEC.md §6).
+
+    ``A``/``B1``/``B2``/``B3``/``B4`` are the five experimental arms. None of them may ever
+    touch privileged ground truth at test time (SPEC.md §3 invariant 3).
+
+    :attr:`ORACLE_CEILING` is **not** an experimental arm: it is the dashed reference ceiling
+    obtained by rescoring Variant B4's candidate trajectories with the withheld Layer 2
+    assertions. It is reported for analysis only and is the single series for which
+    :attr:`VariantResult.uses_privileged_ground_truth` may -- and must -- be ``True``.
+    """
 
     A = "A"
     B1 = "B1"
     B2 = "B2"
     B3 = "B3"
     B4 = "B4"
+    ORACLE_CEILING = "oracle_ceiling"
+
+    @property
+    def is_experimental_arm(self) -> bool:
+        """True for the five arms that are actually run; False for the oracle reference line."""
+        return self is not VariantId.ORACLE_CEILING
+
+
+EXPERIMENTAL_VARIANTS: tuple[VariantId, ...] = (
+    VariantId.A,
+    VariantId.B1,
+    VariantId.B2,
+    VariantId.B3,
+    VariantId.B4,
+)
+"""The five arms of the holdout matrix, in reporting order. Excludes the oracle ceiling."""
 
 
 class OptimizerId(enum.StrEnum):
@@ -655,22 +748,30 @@ class GateReport(NL2VFModel):
 
 
 class HoldoutLock(NL2VFModel):
-    """Contents of ``holdout_lock.json``: the frozen 40% holdout plus its SHA-256 digest.
+    """Contents of ``holdout_lock.json``: the frozen 60/40 split plus its SHA-256 digest.
 
-    The digest covers the holdout trace ids only, under the canonicalization documented in
-    :mod:`nl2vf.firewall`. Use :func:`nl2vf.firewall.write_holdout_lock` /
-    :func:`nl2vf.firewall.load_holdout_lock` rather than constructing this by hand, so the
-    digest is always computed the same way.
+    The digest covers the whole frozen split -- ``schema_version``, ``holdout_fraction``, the
+    canonical compile id list and the canonical holdout id list -- under the canonicalization
+    documented byte-for-byte in :data:`nl2vf.firewall.CANONICALIZATION`. Use
+    :func:`nl2vf.firewall.write_holdout_lock` / :func:`nl2vf.firewall.load_holdout_lock`
+    rather than constructing this by hand, so the digest is always computed the same way.
+
+    Both id lists are validated into canonical form on construction: well-formed ids (no
+    whitespace, no control characters, already NFC), no duplicates, sorted. A
+    ``HoldoutLock`` therefore cannot exist in a state where a padded id would silently fail
+    to compare equal to the id the firewall is meant to be protecting.
     """
 
     schema_version: str = SCHEMA_VERSION
     digest_algorithm: str = Field(default="sha256", pattern=r"^sha256$")
     digest: str = Field(
-        pattern=r"^[0-9a-f]{64}$", description="Lowercase hex SHA-256 over the canonical id list."
+        pattern=r"^[0-9a-f]{64}$",
+        description="Lowercase hex SHA-256 over the canonical frozen-split digest input.",
     )
     holdout_trace_ids: list[str] = Field(min_length=1)
     compile_trace_ids: list[str] = Field(
-        default_factory=list, description="Recorded for provenance; NOT covered by the digest."
+        default_factory=list,
+        description="The 60% compile split. Covered by the digest, so it is tamper-evident too.",
     )
     holdout_fraction: float = Field(default=0.4, gt=0.0, lt=1.0)
     neatlogs_dataset_id: str | None = Field(
@@ -679,6 +780,20 @@ class HoldoutLock(NL2VFModel):
     )
     created_at: datetime | None = None
     note: str | None = None
+
+    @field_validator("holdout_trace_ids", "compile_trace_ids")
+    @classmethod
+    def _ids_must_already_be_canonical(cls, value: list[str], info: ValidationInfo) -> list[str]:
+        problems = canonical_id_list_violations(value)
+        if problems:
+            raise ValueError(
+                f"{info.field_name} is not in canonical form: {'; '.join(problems)}. "
+                f"Seal splits with nl2vf.firewall.write_holdout_lock(), which canonicalizes; "
+                f"a non-canonical id list is never silently repaired here because a padded id "
+                f"would stop comparing equal to the holdout id it is meant to protect "
+                f"(SPEC.md §3 invariant 2)."
+            )
+        return value
 
 
 # --------------------------------------------------------------------------------------
@@ -710,7 +825,14 @@ class RolloutResult(NL2VFModel):
 
 
 class VariantResult(NL2VFModel):
-    """Aggregated holdout metrics for one variant over ``k`` repeated trials."""
+    """Aggregated holdout metrics for one variant over ``k`` repeated trials.
+
+    One row of the 5-way comparison in SPEC.md §6, or -- when ``variant`` is
+    :attr:`VariantId.ORACLE_CEILING` -- the dashed oracle ``pass@N`` reference line
+    computed post hoc over Variant B4's candidates. Only that reference line may set
+    ``uses_privileged_ground_truth=True``; see
+    :meth:`_privileged_ground_truth_only_for_the_oracle_line`.
+    """
 
     schema_version: str = SCHEMA_VERSION
     variant: VariantId
@@ -731,7 +853,10 @@ class VariantResult(NL2VFModel):
     harness_version: int = Field(ge=1)
     uses_privileged_ground_truth: bool = Field(
         default=False,
-        description="False for A/B1/B2/B3/B4; True only for the oracle reference ceiling.",
+        description=(
+            "Must be False for every experimental arm (A/B1/B2/B3/B4) and True only for "
+            "VariantId.ORACLE_CEILING, the analysis-only dashed reference line."
+        ),
     )
 
     @model_validator(mode="after")
@@ -741,9 +866,37 @@ class VariantResult(NL2VFModel):
                 f"VariantResult requires pass^k <= pass@1 <= pass@k, got "
                 f"pass^k={self.pass_pow_k}, pass@1={self.pass_at_1}, pass@k={self.pass_at_k}"
             )
-        if self.uses_privileged_ground_truth and self.variant is not VariantId.B4:
+        return self
+
+    @model_validator(mode="after")
+    def _privileged_ground_truth_only_for_the_oracle_line(self) -> VariantResult:
+        """SPEC.md §3 invariant 3: no experimental arm may see withheld Layer 2 assertions."""
+        if self.variant is VariantId.ORACLE_CEILING:
+            if not self.uses_privileged_ground_truth:
+                raise ValueError(
+                    "VariantId.ORACLE_CEILING is by definition the oracle pass@N line scored "
+                    "with the withheld Layer 2 assertions, so uses_privileged_ground_truth "
+                    "must be True. If this series was scored without privileged ground truth "
+                    "it is an experimental arm (A/B1/B2/B3/B4), not the reference ceiling."
+                )
+            return self
+
+        if self.uses_privileged_ground_truth:
+            if self.variant is VariantId.B4:
+                raise ValueError(
+                    "Variant B4 (best-of-n-judge) may NEVER access privileged ground truth: "
+                    "test-time reranking on the unseen holdout is restricted to "
+                    "production-observable signals (Layer 1 runtime Detection/schema checks "
+                    "plus an answer-blind judge). Reading the withheld Layer 2 assertions "
+                    "(private_tests.py or expected DB fixtures) at selection time invalidates "
+                    "the entire holdout comparison -- it is strictly forbidden by SPEC.md §3 "
+                    "invariant 3. Report the oracle pass@N separately as "
+                    "VariantId.ORACLE_CEILING, a dashed reference line computed over the same "
+                    "B4 candidates in post-hoc analysis only."
+                )
             raise ValueError(
-                "uses_privileged_ground_truth is only meaningful for the oracle ceiling computed "
-                "over Variant B4 candidates (SPEC.md §3 invariant 3)"
+                f"Variant {self.variant.value} is an experimental arm and must be scored "
+                f"without privileged ground truth (SPEC.md §3 invariant 3). Only "
+                f"VariantId.ORACLE_CEILING may set uses_privileged_ground_truth=True."
             )
         return self

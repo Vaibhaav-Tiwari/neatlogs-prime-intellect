@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 from nl2vf import contracts
 from nl2vf.contracts import (
     ARTIFACT_ROOT,
+    EXPERIMENTAL_VARIANTS,
     SCHEMA_VERSION,
     AdversaryId,
     DetectionRule,
@@ -307,33 +308,66 @@ def test_variant_result_requires_ordered_pass_rates() -> None:
         VariantResult(pass_at_1=0.2, pass_at_k=0.8, pass_pow_k=0.5, **kwargs)
 
 
-def test_privileged_ground_truth_is_only_for_the_b4_oracle_ceiling() -> None:
+def variant_result(**overrides: object) -> VariantResult:
+    payload: dict[str, object] = {
+        "variant": VariantId.B4,
+        "k": 5,
+        "task_count": 40,
+        "pass_at_1": 0.6,
+        "pass_at_k": 0.9,
+        "pass_pow_k": 0.4,
+        "cost_usd": 1.0,
+        "latency_ms": 100.0,
+        "harness_version": 4,
+    }
+    payload.update(overrides)
+    return VariantResult.model_validate(payload)
+
+
+def test_b4_may_never_use_privileged_ground_truth() -> None:
+    """SPEC.md §3 invariant 3: B4 reranking is restricted to production-observable signals.
+
+    This is the scientifically fatal case -- B4 is the one arm where reading the withheld
+    Layer 2 assertions at selection time would silently manufacture the headline result.
+    """
+    with pytest.raises(ValidationError) as excinfo:
+        variant_result(variant=VariantId.B4, uses_privileged_ground_truth=True)
+    message = str(excinfo.value)
+    assert "invariant 3" in message
+    assert "NEVER" in message
+    assert "ORACLE_CEILING" in message
+
+
+@pytest.mark.parametrize("variant", EXPERIMENTAL_VARIANTS, ids=lambda v: v.value)
+def test_no_experimental_arm_may_use_privileged_ground_truth(variant: VariantId) -> None:
     with pytest.raises(ValidationError, match="invariant 3"):
-        VariantResult(
-            variant=VariantId.A,
-            k=5,
-            task_count=40,
-            pass_at_1=0.3,
-            pass_at_k=0.5,
-            pass_pow_k=0.2,
-            cost_usd=1.0,
-            latency_ms=100.0,
-            harness_version=1,
-            uses_privileged_ground_truth=True,
-        )
-    ceiling = VariantResult(
-        variant=VariantId.B4,
-        k=5,
-        task_count=40,
-        pass_at_1=0.6,
-        pass_at_k=0.9,
-        pass_pow_k=0.4,
-        cost_usd=1.0,
-        latency_ms=100.0,
-        harness_version=4,
-        uses_privileged_ground_truth=True,
-    )
+        variant_result(variant=variant, uses_privileged_ground_truth=True)
+    clean = variant_result(variant=variant)
+    assert clean.uses_privileged_ground_truth is False
+    assert variant.is_experimental_arm is True
+
+
+def test_oracle_ceiling_requires_privileged_ground_truth() -> None:
+    """The dashed reference line is *defined* by being scored with the withheld assertions."""
+    ceiling = variant_result(variant=VariantId.ORACLE_CEILING, uses_privileged_ground_truth=True)
     assert ceiling.uses_privileged_ground_truth is True
+    assert ceiling.variant.is_experimental_arm is False
+    assert VariantId.ORACLE_CEILING not in EXPERIMENTAL_VARIANTS
+
+    with pytest.raises(ValidationError, match="must be True"):
+        variant_result(variant=VariantId.ORACLE_CEILING, uses_privileged_ground_truth=False)
+
+
+def test_oracle_ceiling_round_trips() -> None:
+    ceiling = variant_result(
+        variant=VariantId.ORACLE_CEILING,
+        uses_privileged_ground_truth=True,
+        workload=WorkloadId.ORGANIC_CODE_AGENT,
+    )
+    payload = json.loads(ceiling.model_dump_json())
+    assert payload["variant"] == "oracle_ceiling"
+    assert payload["uses_privileged_ground_truth"] is True
+    assert VariantResult.model_validate(payload) == ceiling
 
 
 def test_gate_report_attempt_is_capped_at_the_repair_budget() -> None:
