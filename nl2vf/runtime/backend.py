@@ -46,6 +46,13 @@ grading *appear* to work while the "fresh" sandbox shared the solver's filesyste
 silently voiding the Layer 2 anti-tampering guarantee. An image-pinned task fails loudly
 instead, with ``verifiers``' own error ("requires image ..., but the custom runtime
 cannot run images").
+
+Isolation is **not** network-only, as it was in the first revision. ``task_view``,
+``isolate_pids`` and ``env_allowlist`` close the three gaps that made the seal
+anti-cheat-irrelevant -- a solver could read Layer 2 withheld assertions and the `.env`
+credential off the host, and see every host process. All three default to *off*, so a
+config that does not set them keeps the old, weaker behaviour; `docs/PREFLIGHT.md` §12.9
+has the before/after measurements and the settings a compiled task should use.
 """
 
 from __future__ import annotations
@@ -131,6 +138,24 @@ class RootlessRuntimeConfig(CustomRuntimeConfig, NetworkPolicyConfig):
     tmpfs_paths: list[str] = []  # noqa: RUF012 - pydantic field, not a mutable class attr
     """Absolute paths to mount a fresh empty ``tmpfs`` over (needs ``isolate_filesystem``)."""
 
+    task_view: list[str] = []  # noqa: RUF012 - pydantic field, not a mutable class attr
+    """Host paths the agent may see, read-write; everything else becomes *absent*.
+
+    Without this the seal is network-only: the host filesystem stays readable and
+    writable, so a shell-capable solver can read Layer 2 withheld assertions and the
+    `.env` credential straight off the host. Set it to the task's workspace (and
+    nothing else) to close that. Measured in ``docs/PREFLIGHT.md`` §12.9."""
+
+    isolate_pids: bool = False
+    """Enter a PID namespace with a fresh ``/proc``, hiding host processes."""
+
+    env_allowlist: list[str] | None = None
+    """Environment names the agent program may inherit; ``None`` inherits everything.
+
+    ``SubprocessBackend`` already drops names containing ``API_KEY``, which does not
+    cover ``NEATLOGS_PROJECT_AUTH_KEY`` -- the only credential that works on this
+    project. An explicit allowlist does."""
+
 
 class RootlessBackend(SubprocessBackend):
     """Subprocess execution, sealed in a rootless network namespace.
@@ -211,6 +236,11 @@ class RootlessBackend(SubprocessBackend):
         sandbox = Sandbox(
             isolate_filesystem=self.config.isolate_filesystem,
             tmpfs_paths=tuple(self.config.tmpfs_paths),
+            task_view=tuple(self.config.task_view),
+            isolate_pids=self.config.isolate_pids,
+            env_allowlist=(
+                None if self.config.env_allowlist is None else tuple(self.config.env_allowlist)
+            ),
             support=support,
         )
         try:
@@ -238,6 +268,10 @@ class RootlessBackend(SubprocessBackend):
 
     # ------------------------------------------------------------- execution ---
 
+    # `env` is passed through untouched on purpose: `SubprocessBackend.run` merges
+    # `os.environ` into the child environment itself, so filtering this dict would
+    # change nothing. `Sandbox.wrap` scrubs with `env -i` inside the namespace instead,
+    # which holds whatever the parent passes. See Sandbox._command_line.
     async def run(self, runtime: Any, argv: list[str], env: dict[str, str]) -> Any:
         return await super().run(runtime, self._wrap(argv), env)
 
