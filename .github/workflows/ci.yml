@@ -51,10 +51,33 @@ jobs:
       # tests skip when the extra is absent, so run them explicitly here -- otherwise the
       # byte-identical-prompt guarantee (SPEC.md §3 invariant 1) would never be checked
       # in CI, which is exactly the silent drift it exists to prevent.
+      # The shim at the repo root is the one file whose packaging cannot be checked by
+      # importing it: an editable install puts the repo root on sys.path, so
+      # `import nl2vf_harness` succeeds whether or not the wheel ships it. Build the
+      # wheel and resolve the harness id from a FRESH, NON-EDITABLE install, outside the
+      # repo. (tests/test_wheel_packaging.py inspects the wheel's contents; this is the
+      # end-to-end form.)
+      - name: Harness id resolves from a non-editable wheel install
+        run: |
+          uv build --wheel --out-dir dist
+          uv venv --python 3.12 /tmp/wheelcheck
+          uv pip install --python /tmp/wheelcheck/bin/python \
+            dist/*.whl 'verifiers>=0.5.0,<0.6.0'
+          cd /tmp   # leave the repo, so the repo root is not on sys.path
+          /tmp/wheelcheck/bin/python -c "
+          import nl2vf_harness
+          assert 'site-packages' in nl2vf_harness.__file__, nl2vf_harness.__file__
+          from verifiers.v1.utils.loaders import harness_class, harness_config_type
+          assert harness_class('nl2vf-harness').__name__ == 'Nl2vfHarness'
+          assert harness_config_type('nl2vf-harness').__name__ == 'Nl2vfHarnessConfig'
+          print('harness id resolves from', nl2vf_harness.__file__)
+          "
+
       - name: Test the verifiers glue (optional extra)
         run: |
           uv sync --locked --extra verifiers
-          uv run pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py
+          uv run pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py \
+            tests/test_wheel_packaging.py
           uv run python -c "
           from verifiers.v1.utils.loaders import harness_class, harness_config_type
           from verifiers.v1.runtimes import backend_cls
