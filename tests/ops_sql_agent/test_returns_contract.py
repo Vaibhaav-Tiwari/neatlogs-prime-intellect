@@ -455,10 +455,11 @@ _KNOWN_GAPS: dict[tuple[str, str], str] = {
     ("get_order", "remaining_refundable_cents"): (
         "INEXPRESSIBLE | argument-conditional on include_refunds"
     ),
-    # --- issue_refund: always present in every probed variant, including when no
-    # `idempotency_key` was supplied, so it is trivially declarable. Reported upstream; this
-    # entry must be deleted the moment it is declared, which the staleness test enforces.
-    ("issue_refund", "idempotent_replay"): "UNDECLARED | OPEN, one-line fix",
+    # --- issue_refund / `idempotent_replay` was here until PR #17 declared it in
+    # harness_spec.yaml. Removed, as the comment above demanded and the staleness test
+    # enforced -- #17 changed only harness_spec.yaml, so main went red until this line
+    # went with it. That is the mechanism working: the guard named the entry and refused
+    # to pass while the list disagreed with the spec.
 }
 
 #: What PR #12 closed, kept only as a record of what this check is worth. Measured against the
