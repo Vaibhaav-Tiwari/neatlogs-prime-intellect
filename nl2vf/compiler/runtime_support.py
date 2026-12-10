@@ -44,6 +44,7 @@ from nl2vf.compiler.plan import (
     ToolContract,
     VerifierBundle,
 )
+from nl2vf.compiler.surface import tool_description as _tool_description
 from nl2vf.compiler.toolkit import dispatch
 from nl2vf.compiler.world import World
 from nl2vf.rewards import antihack
@@ -408,39 +409,6 @@ class HermeticWorldToolset(vf.Toolset[NL2VFToolsetConfig, NL2VFState]):
         if response.record.rejected_by_schema:
             self.state.schema_rejections += 1
         return response.payload
-
-
-def _tool_description(contract: ToolContract) -> str:
-    """The tool description the agent sees: ``harness_spec.yaml``'s text, verbatim.
-
-    **``returns`` is NOT a production prompt surface, and must never be appended here.**
-    This function used to return ``f"{description}\\n\\nReturns: {returns}"``, justified by
-    the claim that "the production agent sees it". That claim was **false**: the production
-    workload's model-facing tool definition is ``{name, description, input_schema}`` with
-    ``description`` copied straight from the YAML -- it never surfaces ``returns`` to the
-    model at all, which the Workload 1 agent proved by hashing the rendered model-facing
-    input across two harness revisions and getting a byte-identical SHA-256.
-
-    The consequence was not cosmetic. Once the ``returns`` declarations became factual (they
-    now declare ``served_from_cache`` and ``evaluated_as_of``), this appended text grew the
-    compiled description for ``lookup_refund_policy`` from 326 to 732 characters and newly
-    told the solver about both fields. Variant A on the compiled holdout would then have
-    seen a cache flag defined that Variant A in production does not -- and §6 measures
-    Variant A **on the compiled holdout**, so baseline neutrality would have been defeated
-    in the one place it is actually measured, shrinking B2/B3's apparent headroom for
-    reasons that have nothing to do with optimization.
-
-    SPEC.md §3 invariant 1 enumerates the shared surfaces: system prompt, tool JSON
-    schemas/descriptions, pre-tool validators, retry policy, exemplars. ``returns`` is not
-    among them. It is documentation for humans and the source of truth for the Tier 3
-    schema guard -- which is exactly what it is still used for
-    (:mod:`nl2vf.compiler.schema_guard`, via :attr:`ToolContract.returns` on the plan).
-
-    The production agent defines Variant A; the compiled harness matches it, not the other
-    way round. If a future change wants to enrich what the solver is told, it has to change
-    ``harness_spec.yaml`` so production and the compiled harness move together.
-    """
-    return contract.description
 
 
 # --------------------------------------------------------------------------------------
