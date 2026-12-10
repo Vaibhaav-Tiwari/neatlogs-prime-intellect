@@ -125,8 +125,12 @@ class RootlessRuntimeConfig(CustomRuntimeConfig, NetworkPolicyConfig):
     Inheriting :class:`NetworkPolicyConfig` is what makes the policy real rather than
     decorative: ``verifiers`` decides a runtime can enforce network policies by checking
     ``isinstance(config, NetworkPolicyConfig)``, then calls ``prepare_execution`` with
-    the policy to apply. ``allow``/``block`` come from that base and keep their usual
-    meaning (``block=["*"]`` denies all egress; ``allow`` entries are exceptions).
+    the policy to apply. ``allow``/``block`` come from that base, but **this backend
+    honours only two shapes**: unrestricted, and deny-all (an empty ``allow``, which
+    ``NetworkPolicyConfig.permits`` treats as permitting nothing whatever ``block``
+    says). A concrete ``allow`` list is *not* a set of exceptions here -- the seal is
+    all-or-nothing, so such a policy raises rather than being silently narrowed to the
+    framework routes. :func:`unenforceable_reason` is the decision function.
 
     ``image`` and ``workdir`` are intentionally absent -- ``verifiers``' custom-runtime
     loader only requires them when a backend declares it can run task images, and this

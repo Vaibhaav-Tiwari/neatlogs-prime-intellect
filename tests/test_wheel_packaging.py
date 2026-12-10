@@ -13,9 +13,12 @@ That is not hypothetical. The first version of this packaging used
 and every local check passed regardless. These tests inspect the built artifact itself,
 which is the only thing an editable install cannot fake.
 
-Offline: ``uv build --offline`` works from uv's cache once dependencies are synced.
-``ci/ci.yml`` additionally installs the wheel into a fresh venv and resolves the harness
-id there, which is the end-to-end form of the same check.
+Offline: ``uv build --offline`` works from uv's cache once dependencies are synced, so
+these checks run in CI's default ``pytest`` step with no extras and no network. The
+end-to-end form -- build, install non-editably into a throwaway venv, resolve the harness
+id from outside the repo -- is ``tools/check_wheel_install.sh``; it needs the network and
+is not wired into the workflow, because the GitHub App that pushes these branches cannot
+modify ``.github/workflows/``. See ``docs/PREFLIGHT.md`` §12.7a.
 """
 
 from __future__ import annotations

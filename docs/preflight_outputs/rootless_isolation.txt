@@ -49,3 +49,59 @@ default_system_paths(): ('/usr', '/lib', '/lib64', '/bin', '/sbin', '/etc', '/op
  "visible_pids": 2,
  "write_to_host_fs": "DENIED:FileNotFoundError"
 }
+
+
+================================================================================
+RE-AUDIT: the /proc environ leak and the isolate_pids no-op
+================================================================================
+
+An independent re-audit found that the AFTER block above was incomplete. The agent's
+own environ was scrubbed, but on the real backend path SubprocessBackend.run merges
+os.environ into the child, so wrap()'s `sh -c` wrapper became PID 1 holding all 70 host
+variables -- recoverable with one `cat /proc/1/environ`. Measured BEFORE the fix:
+
+  own environ names: ['HOME', 'LC_CTYPE', 'PATH']
+  pids with credential-shaped vars: {'1': (70, ['AO_CLOUD_WORKER_TOKEN_FILE',
+                                                'CLAUDE_CODE_MESSAGING_TOKEN',
+                                                'NEATLOGS_PROJECT_AUTH_KEY'])}
+  SECRET-CANARY-123 recoverable: True
+
+And `isolate_pids=True` on its own was a silent no-op -- the fresh /proc was mounted
+only as part of the restricted root, so the host's procfs stayed mounted:
+
+  isolate_pids=True alone  -> visible_pids: 148
+  isolate_pids + task_view -> visible_pids: 2
+
+AFTER both fixes (stage-0 `exec env -i` so PID 1 itself is scrubbed; fresh /proc
+whenever PID isolation is requested):
+=== the attack, driven as SubprocessBackend.run does
+    (full host env handed to wrap()'s shell, NOT via Sandbox.run) ===
+
+--- env_allowlist only ---
+{
+ "own_environ": [
+  "HOME",
+  "LC_CTYPE",
+  "PATH",
+  "PWD"
+ ],
+ "visible_pids": 150,
+ "credential_shaped_by_pid": {},
+ "canary_recoverable": false
+}
+
+--- env_allowlist + isolate_pids ---
+{
+ "own_environ": [
+  "HOME",
+  "LC_CTYPE",
+  "PATH",
+  "PWD"
+ ],
+ "visible_pids": 2,
+ "credential_shaped_by_pid": {},
+ "canary_recoverable": false
+}
+
+=== isolate_pids=True standalone (previously a silent no-op at 147 PIDs) ===
+visible_pids: 2

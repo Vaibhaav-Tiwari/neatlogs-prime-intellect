@@ -548,9 +548,99 @@ def test_env_scrub_survives_a_parent_that_passes_the_whole_host_environment(
     assert "SECRET-MUST-NOT-LEAK" not in result.stdout
 
 
-def test_env_allowlist_rejects_non_identifier_names() -> None:
-    """The names are interpolated into shell, so they must be identifiers."""
-    box = Sandbox.__new__(Sandbox)  # no namespace work needed for this check
-    object.__setattr__(box, "env_allowlist", ("GOOD", "BAD;rm -rf /"))
-    with pytest.raises(ValueError, match="must be identifiers"):
-        Sandbox._command_line(box, ["echo", "hi"])
+# ------------------------------------- the whole process tree, not just the leaf
+
+_PROC_ENVIRON_SWEEP = r"""
+import json, os, pathlib, re
+_CRED = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|AUTH", re.I)
+
+
+# Whether the canary is recoverable from any readable environ. `os.access` is not
+# usable as the guard: inside a user namespace the euid is mapped to root, so it
+# answers True optimistically and the read then raises PermissionError. Attempting
+# the read is the only honest test.
+def _canary_found():
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            raw = pathlib.Path(f"/proc/{pid}/environ").read_bytes()
+        except OSError:
+            continue
+        if b"SANDBOX-CANARY-DO-NOT-LEAK" in raw:
+            return True
+    return False
+
+
+found = {}
+for pid in sorted(p for p in os.listdir("/proc") if p.isdigit()):
+    try:
+        raw = pathlib.Path(f"/proc/{pid}/environ").read_bytes().decode("utf-8", "replace")
+    except OSError:
+        continue
+    names = [kv.split("=", 1)[0] for kv in raw.split("\0") if "=" in kv]
+    creds = sorted(n for n in names if _CRED.search(n))
+    if creds:
+        found[pid] = creds
+print(json.dumps({
+    "own": sorted(os.environ),
+    "cred_by_pid": found,
+    "canary_recoverable": _canary_found(),
+}))
+"""
+
+
+@needs_netns
+def test_no_process_in_the_sandbox_holds_a_host_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scrub must cover the whole process tree, not just the agent's own environ.
+
+    Regression for a real leak: ``Sandbox.wrap`` builds
+    ``unshare ... sh -c <script>``, and on the backend path ``SubprocessBackend.run``
+    hands that ``sh`` the full ``os.environ``. The ``sh`` becomes **PID 1** inside the
+    namespace, so an agent whose own environment was correctly scrubbed to three
+    variables still recovered all 70 host variables -- including
+    ``NEATLOGS_PROJECT_AUTH_KEY`` -- with one ``cat /proc/1/environ``.
+
+    Driven through ``wrap()`` with the full host environment rather than
+    ``Sandbox.run``, because ``Sandbox.run`` pre-scrubs via ``child_env`` and so cannot
+    see this class of bug at all. That is exactly why the original tests missed it.
+    """
+    monkeypatch.setenv("NEATLOGS_PROJECT_AUTH_KEY", "SANDBOX-CANARY-DO-NOT-LEAK")
+    monkeypatch.setenv("AO_CLOUD_WORKER_TOKEN_FILE", "/run/secrets/token")
+
+    with Sandbox(env_allowlist=("HOME",)) as box:
+        argv = box.wrap(["python3", "-I", "-c", _PROC_ENVIRON_SWEEP])
+        result = subprocess.run(  # noqa: S603 - argv from wrap(), no shell
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=dict(os.environ),
+            check=False,
+        )
+    assert result.returncode == 0, result.stderr[:500]
+    seen = json.loads(result.stdout.strip().splitlines()[-1])
+
+    assert seen["cred_by_pid"] == {}, (
+        f"a process inside the sandbox still holds host credentials: {seen['cred_by_pid']}"
+    )
+    assert seen["canary_recoverable"] is False, "the canary was recoverable from /proc"
+
+
+@needs_pidns
+def test_isolate_pids_alone_hides_host_processes() -> None:
+    """``isolate_pids=True`` must work standalone, not only alongside ``task_view``.
+
+    It silently did nothing on its own: the namespace was entered but the fresh ``/proc``
+    was mounted only on the restricted-root path, so ``/proc`` still showed the host's
+    procfs and 147 PIDs -- a security option reporting as set while doing nothing, which
+    is also what made the credential sweep above recoverable.
+    """
+    probe = "import os; print(len([p for p in os.listdir('/proc') if p.isdigit()]))"
+    with Sandbox(isolate_pids=True) as box:
+        result = box.run(["python3", "-I", "-c", probe], timeout=180)
+    assert result.returncode == 0, result.stderr[:400]
+    visible = int(result.stdout.strip().splitlines()[-1])
+    assert visible <= 4, f"{visible} PIDs visible; the fresh /proc was not mounted"

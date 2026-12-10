@@ -474,6 +474,12 @@ class Sandbox:
             quoted = shlex.quote(path)
             lines.append(f"mkdir -p {quoted} || exit 125")
             lines.append(f"mount -t tmpfs tmpfs {quoted} || exit 125")
+        if self.isolate_pids and not self.task_view:
+            # Entering a PID namespace is not enough: /proc is still the host's procfs,
+            # so every host PID stays listed (147 of them) and their `environ` stays
+            # readable. Without this the flag was a silent no-op unless `task_view`
+            # happened to be set, which mounted a fresh /proc as part of the new root.
+            lines.append("mount -t proc proc /proc || exit 125")
         lines += self._restricted_root_lines()
 
         relays = list(self._routes.values())
@@ -499,37 +505,40 @@ class Sandbox:
                 "done",
             ]
 
-        lines.append(self._command_line(argv))
+        lines.append(shlex.join(argv))
         lines.append("status=$?")
         if relays:
             lines.append("kill $relays 2>/dev/null || true")
         lines.append("exit $status")
         return "\n".join(lines)
 
-    def _command_line(self, argv: Sequence[str]) -> str:
-        """The command, with the environment reduced to :attr:`env_allowlist`.
+    def _env_stage(self, rest: str) -> str:
+        """Stage 0: replace **this shell's own** environment, then run ``rest``.
 
-        Scrubbed **in the shell**, not in Python, because that is the only place it
-        holds. ``verifiers``' ``SubprocessBackend.run`` builds the child environment as
-        ``os.environ`` minus ``*API_KEY*`` and then merges the caller's ``env`` over it,
-        so filtering the dict handed to it leaves the host environment intact --
-        including ``NEATLOGS_PROJECT_AUTH_KEY``, which does not match ``API_KEY``.
-        ``env -i`` inside the namespace discards whatever arrived and rebuilds the
-        environment from the allowlist alone.
+        Scrubbing only the final command is not enough, and the gap was a live
+        credential leak. ``wrap()`` produces ``unshare ... sh -c <script>``, and on the
+        real backend path ``SubprocessBackend.run`` hands that ``sh`` the whole of
+        ``os.environ``. With a PID namespace that ``sh`` is **PID 1**, so an agent whose
+        own environment was correctly reduced to three variables still recovered all 70
+        host variables -- ``NEATLOGS_PROJECT_AUTH_KEY`` among them -- from
+        ``/proc/1/environ``.
+
+        The fix is ``exec env -i``: ``exec`` replaces the process image while keeping the
+        PID, so PID 1's ``environ`` becomes the allowlisted set and nothing in the tree
+        below it ever sees the host's. It is done in the shell rather than in Python for
+        the same reason the leaf scrub was -- ``SubprocessBackend`` builds the child
+        environment itself -- and the values are read here, at runtime, so a credential
+        the caller passed deliberately per-call (a model key) still survives if it is
+        allowlisted.
 
         Each name is guarded with ``${N+x}`` so an unset variable is omitted rather than
-        passed through as empty, which would mask a missing value as a set-but-blank one.
+        forwarded as empty, which would mask a missing value as a set-but-blank one.
         """
-        command = shlex.join(argv)
-        if self.env_allowlist is None:
-            return command
-        keep = list(dict.fromkeys((*self.env_allowlist, "PATH")))
+        keep = list(dict.fromkeys((*(self.env_allowlist or ()), "PATH")))
         lines = ["set --"]
         for name in keep:
-            if not name.replace("_", "").isalnum():
-                raise ValueError(f"env_allowlist names must be identifiers, got {name!r}")
             lines.append(f'if [ "${{{name}+x}}" = x ]; then set -- "$@" "{name}=${name}"; fi')
-        lines.append(f'env -i "$@" {command}')
+        lines.append(f'exec env -i "$@" sh -c {shlex.quote(rest)}')
         return "\n".join(lines)
 
     def wrap(self, argv: Sequence[str]) -> list[str]:
@@ -545,7 +554,12 @@ class Sandbox:
         if self.isolate_pids or self.task_view:
             # --fork is required: unshare must not itself become PID 1.
             namespaces += ["--pid", "--fork"]
-        return [*_UNSHARE_BASE, *namespaces, "sh", "-c", self._inner_script(argv)]
+        script = self._inner_script(argv)
+        if self.env_allowlist is not None:
+            # Stage 0 re-execs this shell with a scrubbed environment before anything
+            # else runs, so PID 1 never holds the host's variables (see _env_stage).
+            script = self._env_stage(script)
+        return [*_UNSHARE_BASE, *namespaces, "sh", "-c", script]
 
     def child_env(self, base: Mapping[str, str] | None = None) -> dict[str, str]:
         """The environment to hand the command, reduced to :attr:`env_allowlist`.

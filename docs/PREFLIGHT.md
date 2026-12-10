@@ -1713,6 +1713,13 @@ total export failure (§6.3). `unenforceable_reason()` is the decision function 
 `tests/test_backend.py` pins the table. (A concrete `allow` alongside a non-empty `block`
 cannot occur — `verifiers` rejects that config as mutually exclusive.)
 
+> **Unverified in CI.** Everything measured in this subsection — egress denial, the
+> route allowlist, the filesystem/PID/environment isolation in §12.9 — is checked only
+> on a host with user namespaces. GitHub runners have none, so all 22 of those tests
+> skip there (24 of them) and a green CI run asserts none of it. Verify on a host where
+> `unshare --user --map-root-user true` succeeds, or read
+> `docs/preflight_outputs/rootless_isolation.txt`.
+
 Honest limits, declared in the backend's flags rather than papered over:
 `SUPPORTS_TASK_IMAGES = False` (it cannot materialize an arbitrary OCI image), so
 **isolated grading remains unavailable on it** and an image-pinned task fails loudly
@@ -1879,6 +1886,11 @@ Workload-2-derived tasks.
 
 ### 12.5 The container-free path that does exist
 
+> **Unverified in CI.** The byte-identical-prompt guarantee below is asserted by
+> `tests/test_harness_prompt_fidelity.py`, which is one of the 28 tests behind the
+> optional `verifiers` extra; CI's default sync omits it, so a green run does not check
+> this. Run `uv sync --locked --extra verifiers && uv run pytest -q` to check it.
+
 `nl2vf.runtime.harness.Nl2vfHarness` (harness id `nl2vf-harness`) keeps `bash`'s proven
 chat loop, drops the framing, and sources every inference-time surface from
 `harness_spec.yaml`. Measured with a real model on `--runtime.type subprocess`:
@@ -1955,16 +1967,18 @@ producing a wheel containing the shim zero times.
 
 - Covered in CI today by `tests/test_wheel_packaging.py`, which inspects the built
   wheel's contents (the one thing an editable install cannot fake) and runs in the
-  default `uv run pytest -q` step with no extras and no network.
+  default `uv run pytest -q` step with no extras and no network. **This is the one
+  guarantee in §12 that CI does check.**
 - The heavier end-to-end form — build, install into a throwaway venv non-editably,
   resolve the id from outside the repo — is `tools/check_wheel_install.sh`. It needs the
   network, so it is a script rather than a default test. Verified to fail on the old
   config and pass on the fixed one.
 
-**2. The `verifiers` glue tests.** `tests/test_harness_prompt_fidelity.py` and
-`tests/test_backend.py` skip without the optional extra, and the default CI sync does not
-install it — so the byte-identical-prompt guarantee (§12.5) and the honest-flag contract
-(§12.2.3) are *not* currently checked by CI. Run them with:
+**2. The `verifiers` glue tests — 28 of them.** `tests/test_harness_prompt_fidelity.py`
+and `tests/test_backend.py` skip without the optional extra, and the default CI sync does
+not install it — so the byte-identical-prompt guarantee (§12.5), the honest capability
+flags, the loud failure on image-pinned tasks and the policy refusals (§12.2.3) are *not*
+currently checked by CI. Run them with:
 
 ```bash
 uv sync --locked --extra verifiers
@@ -1976,11 +1990,11 @@ tools/check_wheel_install.sh
 A maintainer adding these as workflow steps closes both gaps. Until then, treat a green
 CI run as *not* having checked the prompt-fidelity guarantee.
 
-**3. The rootless isolation tests.** Not a permission problem and not fixable by a
-workflow edit: GitHub runners have no user namespaces, so the egress, filesystem and PID
-measurements cannot run there at all and skip on their probed capability (§12.9). A green
-CI run does not check that the sandbox isolates anything. Verify on a host where
-`unshare --user --map-root-user true` succeeds.
+**3. The rootless isolation tests — 24 of them.** Not a permission problem and not
+fixable by a workflow edit: GitHub runners have no user namespaces and no `socat`, so the
+egress, filesystem, PID and environment measurements cannot run there at all and skip on
+their probed capability (§12.9). A green CI run does not check that the sandbox isolates
+anything. Verify on a host where `unshare --user --map-root-user true` succeeds.
 
 ### 12.7b `FORCE_COLOR`: a green local suite did not mean a green CI suite
 
@@ -2157,14 +2171,54 @@ How each works, and what it cost to get right:
   `/usr/local/bin/python3` here is a shim for `/opt/freestyle/python/bin/python3` and a
   hardcoded `/usr` list fails with `exec: .../python3: not found`.
 - **PIDs.** `--pid --fork` plus a fresh `/proc`. The namespace alone is not enough —
-  without remounting `/proc` the host's 147 PIDs stay visible; with it, 2.
-- **Environment.** Scrubbed with `env -i` **inside the shell**, not in Python. This is
-  the subtle one: `verifiers`' `SubprocessBackend.run` builds the child environment as
-  `os.environ` minus `*API_KEY*` and merges the caller's `env` over it, so filtering the
-  dict handed to it changes nothing — and `NEATLOGS_PROJECT_AUTH_KEY` does not match
-  `API_KEY`. Verified by driving the wrapped argv directly with the full host
-  environment, which is what that code path effectively does: the secret does not
-  survive.
+  without remounting `/proc` the host's 147 PIDs stay visible; with it, 2. A first
+  revision mounted the fresh `/proc` only as part of the restricted root, so
+  `isolate_pids=True` on its own was a **silent no-op** (147 PIDs, flag reported as set).
+  It now mounts `/proc` whenever PID isolation is requested, and
+  `test_isolate_pids_alone_hides_host_processes` fails if that regresses.
+- **Environment.** Scrubbed with `exec env -i` **in the shell, at stage 0**, before
+  anything else in the namespace runs. Two separate reasons it cannot be done in Python:
+  `verifiers`' `SubprocessBackend.run` builds the child environment as `os.environ` minus
+  `*API_KEY*` and merges the caller's `env` over it, so filtering the dict handed to it
+  changes nothing — and `NEATLOGS_PROJECT_AUTH_KEY` does not match `API_KEY`.
+
+  > **An earlier revision of this section claimed "the secret does not survive". That
+  > was false, and this is the correction.** Scrubbing only the final command left the
+  > wrapper shell — **PID 1** inside the namespace — holding all 70 host variables, so
+  > an agent whose own environment was correctly cut to three names recovered the lot
+  > with one `cat /proc/1/environ`. Measured, before the fix:
+  >
+  > ```json
+  > {"own environ names": ["HOME", "LC_CTYPE", "PATH"],
+  >  "pids with credential-shaped vars": {
+  >     "1": [70, ["AO_CLOUD_WORKER_TOKEN_FILE", "CLAUDE_CODE_MESSAGING_TOKEN",
+  >                "NEATLOGS_PROJECT_AUTH_KEY"]]},
+  >  "SECRET-CANARY-123 recoverable": true}
+  > ```
+  >
+  > and after it, same probe and same attack:
+  >
+  > ```json
+  > {"own environ": ["HOME", "LC_CTYPE", "PATH", "PWD"],
+  >  "pid1 environ names": ["HOME", "PATH"],
+  >  "cat /proc/1/environ recovers the canary": false}
+  > ```
+  >
+  > `exec` replaces the process image while keeping the PID, so PID 1's `environ`
+  > becomes the allowlisted set and nothing below it ever sees the host's. The reason
+  > the original tests missed this is worth stating: they all went through
+  > `Sandbox.run`, which pre-scrubs via `child_env`, so the real backend path — full
+  > `os.environ` handed to `wrap()`'s shell — was never exercised, and no test read
+  > `/proc/*/environ`. `test_no_process_in_the_sandbox_holds_a_host_credential` now does
+  > exactly that, and fails with the three credential names listed if the stage-0 scrub
+  > is removed.
+  >
+  > One measured detail that is *not* load-bearing but is worth not mis-stating: sibling
+  > host processes' `environ` files are not readable from inside the sandbox even without
+  > PID isolation (the open fails with `EACCES`; note `os.access` answers `True`
+  > optimistically there because the euid is mapped to root, so only attempting the read
+  > is honest). The leak was PID 1 specifically — a process *inside* the namespace,
+  > owned by the sandbox itself.
 
 #### Honest remainders
 
@@ -2185,8 +2239,24 @@ How each works, and what it cost to get right:
 
 #### CI does not verify any of this
 
-GitHub runners have **no user namespaces**, so every measurement above is unreproducible
-there. Observed in the failing run that caught it:
+GitHub runners have **no user namespaces** (and no `socat`), so every measurement above
+is unreproducible there. Quantified (re-measured on this branch, since the count moves
+as tests are added — a re-audit measured 22 and 29 before the two regression tests below
+were written):
+
+```console
+$ pytest -q tests/test_sandbox.py            # no user namespaces
+14 passed, 24 skipped
+$ pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py   # no extra
+8 passed, 28 skipped
+```
+
+So **24 isolation tests** and **28 glue tests** assert nothing in CI — between them every
+property §12.2.3, §12.5 and §12.9 claim: egress denial, the route allowlist, the
+filesystem/PID/environment isolation, the byte-identical prompt, the honest capability
+flags, the loud failure on image-pinned tasks, and the policy refusals. The
+wheel-packaging guard is the one thing in §12 that CI **does** check. Observed in the
+failing run that caught the namespace limit:
 
 ```
 IsolationUnavailable: rootless network isolation is unavailable on this host
