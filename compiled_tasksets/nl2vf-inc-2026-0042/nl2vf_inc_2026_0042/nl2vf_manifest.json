@@ -1,6 +1,6 @@
 {
   "compile_attempt": 1,
-  "created_at": "2026-12-10T19:46:59.118656+00:00",
+  "created_at": "2026-12-10T20:20:43.303977+00:00",
   "degradations": [
     {
       "evidence": "SPEC.md §9.16 Q3; verifiers/v1/grading.py:101; runtimes/backends/*.py",
@@ -17,10 +17,10 @@
       "tier_or_layer": "Tier 4"
     }
   ],
-  "engine_digest": "ed61180a301f058571b13fc1a2d2b06203e6caf7089cc07f88de830315c5d7d1",
+  "engine_digest": "2005445c0c9b8534fe6b444044ecfa5040db49b55b0c438dca4ad4d4abcae564",
   "grading_profile": "shared_workspace",
-  "harness_spec_digest": "eb38b6ae0f38cb646bdf4896a95053b939fc6b1c192b95326e847a04ee868fbb",
-  "harness_version": 1,
+  "harness_spec_digest": "9bd0c6ef0c75b91d0ac5f712373b6bb976d8e58e44b6e201154b2afc92dad4a6",
+  "harness_version": 2,
   "incident_id": "INC-2026-0042",
   "module_name": "nl2vf_inc_2026_0042",
   "nl2vf_version": "0.1.0",

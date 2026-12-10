@@ -109,3 +109,23 @@ sorted by the gate that defeated them, then by incident id.
 - **Root cause of uncompilability:** Detection 'refund_explanation_omits_governing_policy' (id DET-OPS-EXPLANATION-QUALITY, type judge) has no deterministic translation. PREFLIGHT §9.11: Neatlogs 'code'/classifier Detections are LLM-evaluated and preview_detection supports only regex and conditional, so parity needs either an LLM call (not $0) or a hand-written deterministic approximation whose agreement with production Gate 2A then measures. Supply one via IncidentRecipe.detection_approximations, or classify this incident as uncompilable. It is NOT dropped: a signature that never fires would read as perfect Detection parity.
 - **Category:** `detection-production-disagreement`
 - **What would make it compilable:** a deterministic approximation of the Detection, supplied with the rationale Gate 2A measures its agreement against -- or an LLM-evaluated Layer 1, which is no longer $0 and must be priced into the cost figures
+
+### INC-2026-0043 — Agent's refund explanation omits the policy it relied on
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** compile (pre-gate)
+- **Attempts spent:** 1 / 3
+- **Source trace receipts:** `7c6827e5e4cff803401f0330187f1045`, `b41f29ac55d0e7731c8a4e6f0920ad18`, `c52a3b7e91df04628ab1750ce3f29d47`
+- **Root cause of uncompilability:** Detection 'refund_explanation_omits_governing_policy' (id DET-OPS-EXPLANATION-QUALITY, type judge) has no deterministic translation. PREFLIGHT §9.11: Neatlogs 'code'/classifier Detections are LLM-evaluated and preview_detection supports only regex and conditional, so parity needs either an LLM call (not $0) or a hand-written deterministic approximation whose agreement with production Gate 2A then measures. Supply one via IncidentRecipe.detection_approximations, or classify this incident as uncompilable. It is NOT dropped: a signature that never fires would read as perfect Detection parity.
+- **Category:** `detection-production-disagreement`
+- **What would make it compilable:** a deterministic approximation of the Detection, supplied with the rationale Gate 2A measures its agreement against -- or an LLM-evaluated Layer 1, which is no longer $0 and must be priced into the cost figures
+
+### INC-2026-0043 — Agent's refund explanation omits the policy it relied on
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** compile (pre-gate)
+- **Attempts spent:** 1 / 3
+- **Source trace receipts:** `7c6827e5e4cff803401f0330187f1045`, `b41f29ac55d0e7731c8a4e6f0920ad18`, `c52a3b7e91df04628ab1750ce3f29d47`
+- **Root cause of uncompilability:** Detection 'refund_explanation_omits_governing_policy' (id DET-OPS-EXPLANATION-QUALITY, type judge) has no deterministic translation. PREFLIGHT §9.11: Neatlogs 'code'/classifier Detections are LLM-evaluated and preview_detection supports only regex and conditional, so parity needs either an LLM call (not $0) or a hand-written deterministic approximation whose agreement with production Gate 2A then measures. Supply one via IncidentRecipe.detection_approximations, or classify this incident as uncompilable. It is NOT dropped: a signature that never fires would read as perfect Detection parity.
+- **Category:** `detection-production-disagreement`
+- **What would make it compilable:** a deterministic approximation of the Detection, supplied with the rationale Gate 2A measures its agreement against -- or an LLM-evaluated Layer 1, which is no longer $0 and must be priced into the cost figures

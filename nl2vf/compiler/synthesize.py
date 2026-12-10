@@ -30,7 +30,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -155,6 +155,18 @@ class IncidentRecipe:
         follow_ups: observed multi-turn follow-ups, for the ``user-sim`` environment.
         clock_iso: the world's frozen clock. Defaults to the failing trace's start time,
             which is the only choice that makes a recorded policy window reproduce.
+        system_prompt_renderer: how the workload turns a :class:`HarnessSpec` into the
+            system text the model actually receives. **Supply the production workload's own
+            renderer.** Defaulting to a bare ``spec.system_prompt`` is what caused a real
+            invariant-1 divergence: the ops workload appends a rendered "# Worked examples"
+            section built from ``spec.exemplars``, so a bare system prompt gave the compiled
+            solver 1741 characters where production gives it 6181 -- omitting the few-shot
+            exemplars that invariant 1 names as a shared surface and that Variant B3
+            co-evolves. The compiled Baseline A was therefore WEAKER than production's, which
+            inflates B3's apparent headroom, and B3's exemplar mutations would have had no
+            effect on the compiled holdout at all. It is a per-workload callable rather than
+            something this module computes, because rendering is the workload's behaviour and
+            a second implementation of it would diverge.
     """
 
     def __init__(
@@ -173,6 +185,7 @@ class IncidentRecipe:
         decision_inputs: Sequence[DecisionInput] = (),
         follow_ups: Sequence[str] = (),
         clock_iso: str | None = None,
+        system_prompt_renderer: Callable[[HarnessSpec], str] | None = None,
         control_prompt_suffix: str = "",
     ) -> None:
         self.tables = dict(tables)
@@ -194,6 +207,7 @@ class IncidentRecipe:
         self.decision_inputs = list(decision_inputs)
         self.follow_ups = list(follow_ups)
         self.clock_iso = clock_iso
+        self.system_prompt_renderer = system_prompt_renderer
         self.control_prompt_suffix = control_prompt_suffix
 
 
@@ -680,6 +694,8 @@ def synthesize_tasks(
         approximations=recipe.detection_approximations,
         tool_names=tool_names,
     )
+    render_system = recipe.system_prompt_renderer
+    system_prompt = render_system(harness) if render_system else harness.system_prompt
     digest = harness_digest(harness)
     # Pin the clock first, and check it against the traces, before anything is built from
     # it. A hermetic world may not read wall time, and a world whose clock contradicts the
@@ -750,7 +766,7 @@ def synthesize_tasks(
                 follow_ups=list(recipe.follow_ups) if failing else [],
                 harness_version=harness.version,
                 harness_spec_digest=digest,
-                system_prompt=harness.system_prompt,
+                system_prompt=system_prompt,
                 world=world,
                 faults=(
                     extract_faults(

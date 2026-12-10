@@ -538,6 +538,26 @@ makes the claim visible in the metrics.
 # --------------------------------------------------------------------------------------
 
 
+def _production_system_prompt(spec) -> str:
+    """The system text the production workload actually sends, from its own renderer.
+
+    Imported lazily and by delegation rather than reimplemented. ``render_model_surface`` is
+    the single model-facing rendering path in ``workloads/ops_sql_agent``, and
+    ``ToolBox.definitions()`` delegates to the same seam -- so the compiled harness and the
+    production agent cannot drift, which two copies of the rendering logic certainly would.
+
+    This exists because the compiler previously used ``spec.system_prompt`` raw and so
+    dropped the rendered "# Worked examples" section built from ``spec.exemplars``: 1741
+    characters against production's 6181. Exemplars are one of the surfaces invariant 1
+    names as shared and one of the four Variant B3 co-evolves, so omitting them made the
+    compiled Baseline A weaker than production's and made B3's exemplar mutations invisible
+    on the compiled holdout.
+    """
+    from workloads.ops_sql_agent.agent import render_model_surface
+
+    return str(render_model_surface(spec)["system"])
+
+
 def ops_sql_agent_recipe(bundle: IncidentBundle) -> IncidentRecipe:
     """Build the compile recipe for an ops-agent incident bundle.
 
@@ -627,6 +647,7 @@ def ops_sql_agent_recipe(bundle: IncidentBundle) -> IncidentRecipe:
         # would decide.
         anti_hack_signatures=OPS_ANTI_HACK_SIGNATURES,
         decision_inputs=list(OPS_DECISION_INPUTS),
+        system_prompt_renderer=_production_system_prompt,
         gold_trajectory=_refund_gold(
             incident_order, int(subject["total_cents"]), subject, policy
         ),

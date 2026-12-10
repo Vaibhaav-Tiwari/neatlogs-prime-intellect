@@ -318,11 +318,22 @@ def test_every_task_carries_its_trace_receipt(emitted) -> None:
 
 
 def test_the_system_prompt_is_the_harness_byte_for_byte(emitted) -> None:
-    """Invariant 1: no paraphrase, no translation layer."""
+    """Invariant 1: no paraphrase, no translation layer.
+
+    Compared against **production's rendering**, not against ``spec.system_prompt``. This
+    test asserted the latter until the byte-identity check proved it wrong: production
+    appends a rendered "# Worked examples" section built from ``spec.exemplars``, so the
+    bare prompt is 1741 characters against production's 6181 and the compiled solver was
+    never shown the exemplars that invariant 1 names as shared and Variant B3 co-evolves.
+    """
+    from workloads.ops_sql_agent.agent import render_model_surface
+
+    expected_system = str(render_model_surface(HARNESS)["system"])
     _, module_dir = emitted
     for path in sorted((module_dir / "plans").glob("*.json")):
         plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
-        assert plan.system_prompt == HARNESS.system_prompt
+        assert plan.system_prompt == expected_system
+        assert "# Worked examples" in plan.system_prompt
         for tool in plan.tools:
             declared = HARNESS.tool(tool.name)
             assert tool.description == declared.description

@@ -61,6 +61,13 @@ from tests.conftest import REPO_ROOT  # noqa: E402
 HARNESS = load_harness_spec(REPO_ROOT / "harness_spec.yaml")
 
 
+def _production_system(spec) -> str:
+    """Production's own system renderer. Never reimplemented here -- see §3 invariant 1."""
+    from workloads.ops_sql_agent.agent import render_model_surface
+
+    return str(render_model_surface(spec)["system"])
+
+
 # --------------------------------------------------------------------------------------
 # Fixtures
 # --------------------------------------------------------------------------------------
@@ -180,7 +187,10 @@ def test_tasks_load_with_the_right_shape(tasks: list[IncidentTask]) -> None:
     for task in tasks:
         assert isinstance(task.data, vf.TaskData)
         assert task.data.prompt
-        assert task.data.system_prompt == HARNESS.system_prompt
+        # NOT `== HARNESS.system_prompt`: production renders the exemplars into the
+        # system text, and asserting the bare prompt is the false expectation that hid the
+        # exemplar omission for the whole life of the compiler.
+        assert task.data.system_prompt == _production_system(HARNESS)
         assert task.data.scoring.mode == "shared"
         assert task.data.source_neatlogs_trace_id
         assert task.NEEDS_CONTAINER is False

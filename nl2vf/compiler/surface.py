@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -91,15 +92,23 @@ def model_facing_surface(plan: TaskPlan) -> dict[str, Any]:
     }
 
 
-def harness_model_facing_surface(spec: HarnessSpec) -> dict[str, Any]:
+def harness_model_facing_surface(
+    spec: HarnessSpec, *, render_system: Callable[[HarnessSpec], str] | None = None
+) -> dict[str, Any]:
     """The same surface, computed straight from a :class:`HarnessSpec`.
 
     Lets the invariant-1 comparison run without compiling a package first, and makes the
     sensitivity property testable by mutating a spec: edit ``returns`` and the digest must
-    not move; edit a description, a schema or the system prompt and it must.
+    not move; edit a description, a schema, an exemplar or the system prompt and it must.
+
+    ``render_system`` must be **the production workload's own renderer**. The default is a
+    bare ``spec.system_prompt``, which is deliberately *not* what any real workload sends --
+    the ops workload appends a rendered "# Worked examples" section from ``spec.exemplars``
+    -- so a caller comparing against production has to pass the real one. Leaving the
+    default in place is how the exemplar omission went unnoticed.
     """
     return {
-        "system": spec.system_prompt,
+        "system": render_system(spec) if render_system else spec.system_prompt,
         "tools": [
             {
                 "name": tool.name,

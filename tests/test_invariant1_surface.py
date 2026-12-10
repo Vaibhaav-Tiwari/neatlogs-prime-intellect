@@ -35,6 +35,18 @@ from tests.conftest import REPO_ROOT
 HARNESS = load_harness_spec(REPO_ROOT / "harness_spec.yaml")
 
 
+def _production_system(spec):
+    """Production's own system renderer -- never a reimplementation of it."""
+    from workloads.ops_sql_agent.agent import render_model_surface
+
+    return str(render_model_surface(spec)["system"])
+
+
+def _surface(spec):
+    """Our model-facing surface for ``spec``, rendered the way production renders it."""
+    return harness_model_facing_surface(spec, render_system=_production_system)
+
+
 # --------------------------------------------------------------------------------------
 # Sensitivity: what may and may not move the digest
 # --------------------------------------------------------------------------------------
@@ -47,7 +59,7 @@ def test_editing_returns_does_not_change_the_model_facing_digest() -> None:
     Verified to fail against the pre-fix rendering before being accepted -- a guard that has
     never been observed failing is not yet known to be a guard.
     """
-    baseline = surface_digest(harness_model_facing_surface(HARNESS))
+    baseline = surface_digest(_surface(HARNESS))
 
     edited_tools = [
         tool.model_copy(
@@ -67,7 +79,7 @@ def test_editing_returns_does_not_change_the_model_facing_digest() -> None:
     assert edited.tool("lookup_refund_policy").returns != HARNESS.tool(
         "lookup_refund_policy"
     ).returns, "the fixture must actually change `returns`, or this test proves nothing"
-    assert surface_digest(harness_model_facing_surface(edited)) == baseline, (
+    assert surface_digest(_surface(edited)) == baseline, (
         "editing `returns` moved the model-facing digest, so it is reaching the solver. "
         "It must not: production's tool definition is {name, description, input_schema} "
         "and never carries `returns`, so a compiled Variant A that sees it is not the "
@@ -75,18 +87,35 @@ def test_editing_returns_does_not_change_the_model_facing_digest() -> None:
     )
 
 
-@pytest.mark.parametrize("surface", ["system_prompt", "description", "json_schema"])
+@pytest.mark.parametrize(
+    "surface", ["system_prompt", "description", "json_schema", "exemplars"]
+)
 def test_editing_a_real_prompt_surface_does_change_the_digest(surface: str) -> None:
     """The other half: a digest insensitive to everything would pass vacuously.
 
     Invariant 1 enumerates the shared surfaces, and each of these is one of them -- so an
     edit to any must be visible, or the digest is not measuring the thing it claims to.
     """
-    baseline = surface_digest(harness_model_facing_surface(HARNESS))
+    baseline = surface_digest(_surface(HARNESS))
 
     if surface == "system_prompt":
         edited = HARNESS.model_copy(
             update={"system_prompt": HARNESS.system_prompt + "\n\nAn added instruction."}
+        )
+    elif surface == "exemplars":
+        # Exemplars are a shared surface invariant 1 names and Variant B3 co-evolves, and
+        # production renders them into the system text. Omitting them is exactly the
+        # divergence this file caught, so an exemplar edit MUST move the digest -- otherwise
+        # B3's exemplar mutations would be invisible on the compiled holdout.
+        edited = HARNESS.model_copy(
+            update={
+                "exemplars": [
+                    exemplar.model_copy(update={"situation": "A different situation."})
+                    if index == 0
+                    else exemplar
+                    for index, exemplar in enumerate(HARNESS.exemplars)
+                ]
+            }
         )
     else:
         update = (
@@ -110,7 +139,7 @@ def test_editing_a_real_prompt_surface_does_change_the_digest(surface: str) -> N
             }
         )
 
-    assert surface_digest(harness_model_facing_surface(edited)) != baseline, (
+    assert surface_digest(_surface(edited)) != baseline, (
         f"editing {surface} did not change the model-facing digest, so the digest is not "
         f"actually covering a surface invariant 1 names as shared"
     )
@@ -122,7 +151,7 @@ def test_the_surface_carries_exactly_the_production_keys() -> None:
     A fourth key would be something the compiled solver is told and production's is not,
     whatever it happened to contain.
     """
-    surface = harness_model_facing_surface(HARNESS)
+    surface = _surface(HARNESS)
     assert set(surface) == {"system", "tools"}
     for tool in surface["tools"]:
         assert set(tool) == {"name", "description", "input_schema"}, (
@@ -144,9 +173,9 @@ def test_the_surface_carries_exactly_the_production_keys() -> None:
 
 def test_tool_order_is_part_of_the_surface() -> None:
     """Reordering the YAML's tools is a real change the model can see, so it must show up."""
-    baseline = surface_digest(harness_model_facing_surface(HARNESS))
+    baseline = surface_digest(_surface(HARNESS))
     reordered = HARNESS.model_copy(update={"tools": list(reversed(HARNESS.tools))})
-    assert surface_digest(harness_model_facing_surface(reordered)) != baseline
+    assert surface_digest(_surface(reordered)) != baseline
 
 
 # --------------------------------------------------------------------------------------
@@ -154,38 +183,34 @@ def test_tool_order_is_part_of_the_surface() -> None:
 # --------------------------------------------------------------------------------------
 
 
-def _production_surface(spec):
-    """Production's renderer, or ``None`` until the seam is on ``main``."""
-    try:
-        from workloads.ops_sql_agent.agent import render_model_surface
-    except ImportError:
-        return None
-    return render_model_surface(spec)
-
-
 def test_the_compiled_surface_equals_what_production_renders() -> None:
-    """Invariant 1's equality half, against production's own code path.
+    """Invariant 1's equality half, against production's own renderer.
 
-    Compares the compiled plan's declared surface with ``render_model_surface(spec)``. The
-    comparison is on the **declared** schema, which is what production sends to the model
-    and what the Tier 3 guard enforces. The MCP-*advertised* schema is a separate artefact
-    -- ``verifiers`` offers no way to hand MCP a literal JSON Schema, so it is derived from a
-    Python signature and gains a ``title`` per property while losing
-    ``additionalProperties: false``. Claiming byte-identity there would be false in exactly
-    the way the ``returns`` docstring was false; that delta is bounded semantically instead,
-    by ``unexpected_schema_divergence``, which refuses to emit a package whose advertised
-    types, patterns, enums, bounds or required list differ from the declared ones.
+    This is the test that earned its place: on its first run it failed, and not on the
+    ``returns`` divergence it was written for. Production's system surface is
+    ``spec.system_prompt`` **plus a rendered "# Worked examples" section built from
+    ``spec.exemplars``** -- 6181 characters against the 1741 the compiler was emitting. The
+    compiled Variant A was missing the few-shot exemplars that invariant 1 names as a shared
+    surface and that Variant B3 co-evolves, so compiled Baseline A was weaker than
+    production's (inflating B3's apparent headroom) and B3's exemplar mutations would have
+    had no effect on the compiled holdout at all.
+
+    A reconstructed expectation would not have caught it: asserting
+    ``system == spec.system_prompt`` looks obviously right and is wrong. Comparing against
+    production's own code path is the whole point.
+
+    The comparison is on the **declared** schema, which is what production sends and what
+    Tier 3 enforces. The MCP-*advertised* schema is a separate artefact -- ``verifiers``
+    offers no way to hand MCP a literal JSON Schema, so it is derived from a Python
+    signature and gains a ``title`` per property while losing ``additionalProperties:
+    false``. Claiming byte-identity there would be false in the same way the ``returns``
+    docstring was false; that delta is bounded semantically by
+    ``unexpected_schema_divergence`` instead.
     """
-    production = _production_surface(HARNESS)
-    if production is None:
-        pytest.skip(
-            "workloads.ops_sql_agent.agent.render_model_surface is not available yet "
-            "(PR #14). The sensitivity tests above cover the `returns` divergence "
-            "meanwhile; this asserts equality against production's own renderer, and is "
-            "deliberately not reconstructed here -- a reconstructed expectation can drift "
-            "from production and pass while the surfaces diverge."
-        )
-    compiled = harness_model_facing_surface(HARNESS)
+    from workloads.ops_sql_agent.agent import render_model_surface
+
+    production = render_model_surface(HARNESS)
+    compiled = _surface(HARNESS)
     assert compiled == production, (
         "the compiled model-facing surface differs from what production renders from the "
         "same harness_spec.yaml (SPEC.md §3 invariant 1)"
@@ -193,19 +218,27 @@ def test_the_compiled_surface_equals_what_production_renders() -> None:
     assert surface_digest(compiled) == surface_digest(production)
 
 
-def test_an_emitted_package_renders_the_same_surface_as_the_harness() -> None:
-    """The surface survives compilation: plan in, same bytes out.
+def test_the_emitted_package_carries_productions_surface_byte_for_byte() -> None:
+    """And the artifact on disk, not just the renderer.
 
     Guards the step between ``harness_spec.yaml`` and the emitted ``plans/*.json`` -- the
-    place a translation could creep in even with the renderer correct.
+    place a translation can creep in even with both renderers correct. This is what proves
+    an installed taskset puts production's surface in front of the solver.
     """
-    from nl2vf.compiler.plan import TaskPlan
 
-    packages = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
-    assert packages, "no compiled taskset is committed"
-    expected = harness_model_facing_surface(HARNESS)
-    for path in packages:
+    from nl2vf.compiler.plan import TaskPlan
+    from workloads.ops_sql_agent.agent import render_model_surface
+
+    production = render_model_surface(HARNESS)
+    plans = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
+    assert plans, "no compiled taskset is committed"
+    for path in plans:
         plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
-        assert model_facing_surface(plan) == expected, (
-            f"{path.name}'s compiled surface differs from harness_spec.yaml's"
+        compiled = model_facing_surface(plan)
+        assert compiled == production, (
+            f"{path.name}'s compiled model-facing surface differs from production's"
+        )
+        assert "# Worked examples" in compiled["system"], (
+            "the compiled system prompt omits the rendered exemplars, so Variant B3's "
+            "exemplar mutations would be invisible on the compiled holdout"
         )
