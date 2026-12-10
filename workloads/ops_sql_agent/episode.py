@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nl2vf.contracts import SCHEMA_VERSION, HarnessSpec, WorkloadId
+from nl2vf.contracts import SCHEMA_VERSION, HarnessSpec, TraceClass, WorkloadId
 from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH, load_harness_spec
 from workloads.ops_sql_agent import instrumentation as instr
 from workloads.ops_sql_agent.agent import DEFAULT_MAX_STEPS, OpsAgent
@@ -87,6 +87,9 @@ class EpisodeResult:
     trace_id: str | None
     recorded_at: datetime
     world_snapshot: dict[str, Any]
+    agent_id: str = ""
+    """The agent or model that produced this episode, e.g. ``claude-haiku-4-5-20251001``."""
+
     workflow_name: str = WORKFLOW_NAME
     clock_gate_retries: int = 0
     """Re-runs this episode needed before a control observed the clock. Explains orphan traces."""
@@ -95,6 +98,18 @@ class EpisodeResult:
     def passed(self) -> bool:
         """Did the agent leave the world in the state ground truth requires?"""
         return self.report.passed
+
+    @property
+    def trace_class(self) -> TraceClass:
+        """The 2x2 classification, derived through the contract's sanctioned constructor.
+
+        Never assigned by hand: ``TraceClass.classify`` is keyword-only precisely because
+        getting the two booleans the wrong way round silently swaps ``incident`` with
+        ``control_pass``, which no type checker would catch.
+        """
+        return TraceClass.classify(
+            chaos=self.scenario.role is Role.CHAOS, agent_passed=self.passed
+        )
 
     @property
     def behaved_as_intended(self) -> bool:
@@ -154,6 +169,13 @@ class EpisodeResult:
             "service_statuses": self.service_statuses,
             "scenario_intent": self.scenario.intent,
             "expected_failure": self.scenario.expected_failure,
+            # Per-episode classification only. The scenario-level saturation verdict lives on
+            # `ScenarioBaselineSummary` and is Gate 6's to compute from an aggregate over k
+            # seeds for a named baseline; writing one here would be the single-episode
+            # mislabelling the contract exists to prevent.
+            "agent_id": self.agent_id,
+            "trace_class": str(self.trace_class),
+            "passed_injected_chaos": self.trace_class.passed_injected_chaos,
             "clock_observable": self.delivery.clock_observable,
             "clock_evidence": self.delivery.clock_evidence,
             "clock_gate_retries": self.clock_gate_retries,
@@ -277,10 +299,21 @@ class EpisodeRunner:
                     sleeper=self.sleeper,
                 )
                 try:
+                    client = self.llm_factory(scenario, seed)
+                    # The agent id travels with the episode because `trace_class` is
+                    # agent-relative: the same scenario is an incident for one agent and
+                    # `chaos_survived` for another, so the class is uninterpretable without
+                    # knowing who produced it (nl2vf.contracts.TraceClass).
+                    agent_id = str(getattr(client, "model", "") or "").strip()
+                    if not agent_id:
+                        raise ValueError(
+                            f"the LLM client for {scenario.name} reports no model/agent id; "
+                            f"trace_class cannot be interpreted without one"
+                        )
                     agent = OpsAgent(
                         spec=self.harness,
                         toolbox=toolbox,
-                        llm=self.llm_factory(scenario, seed),
+                        llm=client,
                         max_steps=self.max_steps,
                     )
                     self._identify(episode_id)
@@ -312,6 +345,7 @@ class EpisodeRunner:
             trace_id=trace_id,
             recorded_at=datetime.now(UTC),
             world_snapshot=snapshot,
+            agent_id=agent_id,
             workflow_name=(
                 self.session.workflow_name if self.session is not None else self.workflow_name
             ),

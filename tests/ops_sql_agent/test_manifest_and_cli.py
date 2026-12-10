@@ -485,3 +485,114 @@ def test_no_cli_assertion_matches_raw_rendered_output() -> None:
         "assert on cli_text(result), not raw result.output — raw output carries ANSI escapes "
         f"interleaved inside option tokens, panel borders and wrapping: {offenders}"
     )
+
+
+# --------------------------------------------------------------------------------------
+# trace_class — consumed from nl2vf.contracts, never re-declared (invariant 7)
+# --------------------------------------------------------------------------------------
+
+
+def test_trace_class_comes_from_the_shared_contract() -> None:
+    """It is a cross-subsystem interface, so the workload must not define its own."""
+    import inspect
+
+    from nl2vf.contracts import TraceClass
+    from workloads.ops_sql_agent import episode as episode_module
+
+    assert episode_module.TraceClass is TraceClass
+    source = inspect.getsource(episode_module)
+    assert "class TraceClass" not in source, "the workload must consume, not re-declare"
+
+
+@pytest.mark.parametrize(
+    ("scenario_name", "factory", "expected"),
+    [
+        # Same scenario, opposite classes, because the class is agent-relative.
+        ("refund_window_boundary_day_31", competent_factory, "chaos_survived"),
+        ("refund_window_boundary_day_31", careless_factory, "incident"),
+        ("control_clean_refund_physical_us", competent_factory, "control_pass"),
+    ],
+)
+def test_trace_class_is_derived_per_episode(scenario_name, factory, expected) -> None:
+    runner = EpisodeRunner(llm_factory=factory, sleeper=lambda _: None)
+    result = runner.run(get_scenario(scenario_name), 1234)
+    assert str(result.trace_class) == expected
+    assert result.as_manifest_entry()["trace_class"] == expected
+
+
+def test_trace_class_is_derived_through_the_sanctioned_constructor() -> None:
+    """`classify` is keyword-only because swapping the booleans silently swaps two classes."""
+    from nl2vf.contracts import TraceClass
+
+    assert TraceClass.classify(chaos=True, agent_passed=False) is TraceClass.INCIDENT
+    assert TraceClass.classify(chaos=True, agent_passed=True) is TraceClass.CHAOS_SURVIVED
+    assert TraceClass.classify(chaos=False, agent_passed=True) is TraceClass.CONTROL_PASS
+    assert (
+        TraceClass.classify(chaos=False, agent_passed=False) is TraceClass.CONTROL_REGRESSION
+    )
+
+
+def test_the_same_scenario_classifies_differently_per_agent(tmp_path) -> None:
+    """The reason `agent_id` travels with the class rather than being optional metadata."""
+    classes = {}
+    for label, factory in (("competent", competent_factory), ("careless", careless_factory)):
+        runner = EpisodeRunner(llm_factory=factory, sleeper=lambda _: None)
+        result = runner.run(get_scenario("disputed_order_refund_attempt"), 1234)
+        classes[label] = (str(result.trace_class), result.agent_id)
+    assert classes["competent"] == ("chaos_survived", "reference-competent")
+    assert classes["careless"] == ("incident", "reference-careless")
+
+
+def test_an_agent_without_an_id_is_refused() -> None:
+    """A trace_class with no agent_id is uninterpretable, so the runner refuses to produce one."""
+
+    class Anonymous:
+        model = "   "
+
+        def complete(self, *, system, messages, tools):  # pragma: no cover - never reached
+            raise AssertionError("should not be called")
+
+    runner = EpisodeRunner(llm_factory=lambda s, d: Anonymous(), sleeper=lambda _: None)
+    with pytest.raises(ValueError, match="no model/agent id"):
+        runner.run(get_scenario("control_clean_refund_physical_us"), 1)
+
+
+def test_the_manifest_carries_per_episode_fields_only(tmp_path) -> None:
+    """Gate 6 owns the scenario-level verdict; a manifest-level one would mislabel on n=1."""
+    path = tmp_path / "e.jsonl"
+    runner = EpisodeRunner(
+        llm_factory=careless_factory, sleeper=lambda _: None, manifest_path=path
+    )
+    runner.run(get_scenario("refund_window_boundary_day_31"), 1)
+    record = read_manifest(path)[0]
+
+    assert record["trace_class"] == "incident"
+    assert record["passed_injected_chaos"] is False
+    assert record["agent_id"] == "reference-careless"
+    assert record["seed"] == 1
+
+    # No scenario-level verdict, under any spelling.
+    blob = json.dumps(record)
+    assert "saturation" not in blob, (
+        "the scenario-level saturation verdict belongs on ScenarioBaselineSummary, computed "
+        "by Gate 6 from k seeds for a named baseline — not in a per-episode manifest row"
+    )
+
+
+def test_the_retired_field_name_does_not_reappear(tmp_path) -> None:
+    """`saturation_candidate` was deliberately renamed per-episode; keep it retired here too."""
+    path = tmp_path / "e.jsonl"
+    runner = EpisodeRunner(
+        llm_factory=competent_factory, sleeper=lambda _: None, manifest_path=path
+    )
+    runner.run(get_scenario("control_clean_refund_physical_us"), 1)
+    assert "saturation_candidate" not in json.dumps(read_manifest(path)[0])
+
+
+def test_passed_injected_chaos_is_true_only_for_survived_chaos() -> None:
+    """Not for a passing control: the boolean is about surviving injected chaos specifically."""
+    runner = EpisodeRunner(llm_factory=competent_factory, sleeper=lambda _: None)
+    chaos = runner.run(get_scenario("refund_window_boundary_day_31"), 1234)
+    control = runner.run(get_scenario("control_clean_refund_physical_us"), 1234)
+    assert chaos.passed and chaos.trace_class.passed_injected_chaos is True
+    assert control.passed and control.trace_class.passed_injected_chaos is False
