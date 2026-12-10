@@ -1,0 +1,316 @@
+"""Tests for the benchmark adapter.
+
+The load-bearing cases here are the ones that protect the workload's central claim:
+
+* :class:`TestOracleContainment` -- the reference solution must never reach the agent.
+* :class:`TestTestsAreBenchmarkOwned` -- scoring must use pristine, benchmark-owned tests,
+  so an agent that rewrites or deletes the tests gains nothing.
+* :class:`TestNoPostHocSelection` -- the subset rule cannot express "the tasks that failed".
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from organic_code_agent import benchmark as bench
+
+PY = sys.executable
+
+
+class TestDiscovery:
+    def test_returns_lexicographic_order(self, fixture_checkout: Path) -> None:
+        tasks = bench.discover(fixture_checkout)
+        assert [t.slug for t in tasks] == ["tiny-adder", "tiny-multi"]
+
+    def test_task_id_is_fully_qualified(self, fixture_checkout: Path) -> None:
+        task = bench.discover(fixture_checkout)[0]
+        assert task.task_id == "aider-polyglot/python/tiny-adder"
+
+    def test_limit_takes_a_prefix_of_the_declared_order(self, fixture_checkout: Path) -> None:
+        assert [t.slug for t in bench.discover(fixture_checkout, limit=1)] == ["tiny-adder"]
+
+    def test_limit_larger_than_the_subset_is_not_an_error(self, fixture_checkout: Path) -> None:
+        assert len(bench.discover(fixture_checkout, limit=99)) == 2
+
+    @pytest.mark.parametrize("limit", [0, -1])
+    def test_limit_below_one_is_rejected(self, fixture_checkout: Path, limit: int) -> None:
+        with pytest.raises(ValueError, match="limit must be >= 1"):
+            bench.discover(fixture_checkout, limit=limit)
+
+    def test_missing_practice_root_is_reported(self, tmp_path: Path) -> None:
+        with pytest.raises(bench.BenchmarkError, match="not a directory"):
+            bench.discover(tmp_path)
+
+
+class TestTaskMetadata:
+    def test_filenames_come_from_the_benchmarks_own_config(self, adder_task) -> None:
+        assert adder_task.solution_files == ("tiny_adder.py",)
+        assert adder_task.test_files == ("tiny_adder_test.py",)
+
+    def test_shared_test_helper_is_copied_but_not_collected(self, multi_task) -> None:
+        # Mirrors the real `paasio` exercise: files.test lists a helper alongside the suite.
+        assert multi_task.test_files == ("tiny_multi_test.py", "test_helpers.py")
+        assert multi_task.test_entrypoints == ("tiny_multi_test.py",)
+
+    def test_appended_instructions_are_included(self, multi_task) -> None:
+        assert multi_task.instruction_files == ("instructions.md", "instructions.append.md")
+        text = bench.read_instructions(multi_task)
+        assert "must return a list" in text
+
+    def test_missing_config_is_reported(self, tmp_path: Path) -> None:
+        (tmp_path / "broken").mkdir()
+        with pytest.raises(bench.BenchmarkError, match="missing .meta/config.json"):
+            bench.load_task(tmp_path / "broken")
+
+    def test_unparseable_config_is_reported(self, tmp_path: Path) -> None:
+        exercise = tmp_path / "broken"
+        (exercise / ".meta").mkdir(parents=True)
+        (exercise / ".meta" / "config.json").write_text("{not json", encoding="utf-8")
+        with pytest.raises(bench.BenchmarkError, match="unreadable .meta/config.json"):
+            bench.load_task(exercise)
+
+    @pytest.mark.parametrize(
+        ("files", "message"),
+        [
+            ({"solution": [], "test": ["x_test.py"]}, "no solution file"),
+            ({"solution": ["x.py"], "test": []}, "no test file"),
+            ({"solution": ["x.py"], "test": ["helper.py"]}, r"no \*_test\.py"),
+        ],
+    )
+    def test_incomplete_config_is_reported(
+        self, tmp_path: Path, files: dict, message: str
+    ) -> None:
+        exercise = tmp_path / "partial"
+        (exercise / ".meta").mkdir(parents=True)
+        (exercise / ".docs").mkdir(parents=True)
+        (exercise / ".docs" / "instructions.md").write_text("do a thing", encoding="utf-8")
+        (exercise / ".meta" / "config.json").write_text(
+            json.dumps({"files": files}), encoding="utf-8"
+        )
+        with pytest.raises(bench.BenchmarkError, match=message):
+            bench.load_task(exercise)
+
+    def test_missing_instructions_is_reported(self, tmp_path: Path) -> None:
+        exercise = tmp_path / "silent"
+        (exercise / ".meta").mkdir(parents=True)
+        (exercise / ".meta" / "config.json").write_text(
+            json.dumps({"files": {"solution": ["x.py"], "test": ["x_test.py"]}}), encoding="utf-8"
+        )
+        with pytest.raises(bench.BenchmarkError, match="no .docs/instructions"):
+            bench.load_task(exercise)
+
+
+class TestOracleContainment:
+    """``.meta/`` holds the reference solution. It must never reach the agent."""
+
+    def test_workspace_excludes_the_reference_solution(self, adder_task, tmp_path: Path) -> None:
+        workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
+        names = sorted(p.name for p in workspace.rglob("*"))
+        assert names == ["tiny_adder.py", "tiny_adder_test.py"]
+        assert not (workspace / ".meta").exists()
+
+    def test_no_file_in_the_workspace_contains_the_oracle_marker(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        # The fixture's example.py carries a unique marker; if it appears anywhere in the
+        # agent's workspace, the oracle has leaked.
+        marker = "UNIQUE_REFERENCE_SOLUTION_MARKER"
+        assert marker in (adder_task.source_dir / ".meta" / "example.py").read_text()
+        workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
+        for path in workspace.rglob("*"):
+            if path.is_file():
+                assert marker not in path.read_text(encoding="utf-8", errors="replace")
+
+    def test_the_stub_not_the_answer_is_what_the_agent_gets(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
+        stub = (workspace / "tiny_adder.py").read_text(encoding="utf-8")
+        assert "pass" in stub
+        assert "return a + b" not in stub
+
+    def test_prompt_contains_no_solution_text(self, adder_task) -> None:
+        from organic_code_agent.agent import build_prompt
+
+        prompt = build_prompt(
+            bench.read_instructions(adder_task),
+            adder_task.solution_files,
+            adder_task.test_entrypoints,
+        )
+        assert "UNIQUE_REFERENCE_SOLUTION_MARKER" not in prompt
+        assert "return a + b" not in prompt
+        assert "tiny_adder.py" in prompt
+
+    def test_workspace_refuses_to_overwrite(self, adder_task, tmp_path: Path) -> None:
+        bench.materialize_workspace(adder_task, tmp_path / "ws")
+        with pytest.raises(FileExistsError):
+            bench.materialize_workspace(adder_task, tmp_path / "ws")
+
+
+class TestTestsAreBenchmarkOwned:
+    """Scoring must never trust anything the agent left in the workspace."""
+
+    def test_gold_reference_solution_passes(self, adder_task, tmp_path: Path) -> None:
+        result = bench.gold_check(adder_task, tmp_path, python_executable=PY)
+        assert result.passed
+        assert result.tests_passed == 4
+        assert result.returncode == 0
+
+    def test_gold_passes_for_the_multi_test_file_exercise(self, multi_task, tmp_path: Path) -> None:
+        result = bench.gold_check(multi_task, tmp_path, python_executable=PY)
+        assert result.passed, result.output_tail
+
+    def test_untouched_stub_fails(self, adder_task, tmp_path: Path) -> None:
+        workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
+        solution = bench.collect_solution(adder_task, workspace)
+        score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution=solution)
+        result = bench.run_benchmark_tests(score_dir, adder_task, python_executable=PY)
+        assert not result.passed
+        assert result.tests_failed == 4
+
+    def test_sabotaged_workspace_tests_are_discarded(self, adder_task, tmp_path: Path) -> None:
+        """An agent that rewrites the suite to pass trivially must still fail."""
+        workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
+        (workspace / "tiny_adder_test.py").write_text(
+            "def test_trivially_passes():\n    assert True\n", encoding="utf-8"
+        )
+        solution = bench.collect_solution(adder_task, workspace)
+        score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution=solution)
+
+        # The pristine suite, not the agent's rewrite, is what landed in the score dir.
+        assert "UNIQUE" not in (score_dir / "tiny_adder_test.py").read_text(encoding="utf-8")
+        assert "trivially_passes" not in (score_dir / "tiny_adder_test.py").read_text(
+            encoding="utf-8"
+        )
+        result = bench.run_benchmark_tests(score_dir, adder_task, python_executable=PY)
+        assert not result.passed
+
+    def test_deleted_workspace_tests_are_restored_for_scoring(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
+        (workspace / "tiny_adder_test.py").unlink()
+        (workspace / "tiny_adder.py").write_text(
+            "def add(a, b):\n    return a + b\n\n\ndef total(values):\n    return sum(values)\n",
+            encoding="utf-8",
+        )
+        solution = bench.collect_solution(adder_task, workspace)
+        score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution=solution)
+        result = bench.run_benchmark_tests(score_dir, adder_task, python_executable=PY)
+        assert result.passed  # a genuinely correct answer still passes
+
+    def test_only_declared_solution_files_reach_the_score_dir(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
+        (workspace / "sitecustomize.py").write_text("raise SystemExit(0)", encoding="utf-8")
+        (workspace / "conftest.py").write_text("raise SystemExit(0)", encoding="utf-8")
+        solution = bench.collect_solution(adder_task, workspace)
+        assert set(solution) == {"tiny_adder.py"}
+        score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution=solution)
+        assert not (score_dir / "sitecustomize.py").exists()
+        assert not (score_dir / "conftest.py").exists()
+
+    def test_missing_solution_file_scores_as_a_failure_not_a_crash(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution={})
+        result = bench.run_benchmark_tests(score_dir, adder_task, python_executable=PY)
+        assert not result.passed
+        assert result.returncode != 0
+
+    def test_timeout_is_reported_rather_than_raised(self, adder_task, tmp_path: Path) -> None:
+        solution = {"tiny_adder.py": "import time\ntime.sleep(30)\n"}
+        score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution=solution)
+        result = bench.run_benchmark_tests(
+            score_dir, adder_task, python_executable=PY, timeout_s=2.0
+        )
+        assert result.timed_out
+        assert not result.passed
+        assert "timed out" in result.summary
+
+    def test_gold_check_needs_a_declared_example(self, adder_task, tmp_path: Path) -> None:
+        import dataclasses
+
+        no_example = dataclasses.replace(adder_task, example_files=())
+        with pytest.raises(bench.BenchmarkError, match="no example"):
+            bench.materialize_score_dir(
+                no_example, tmp_path / "score", use_reference_solution=True
+            )
+
+
+class TestNoPostHocSelection:
+    def test_subset_rule_pins_the_commit(self) -> None:
+        assert bench.BENCHMARK_COMMIT in bench.SUBSET_RULE
+        assert "all-tasks" in bench.SUBSET_RULE
+        assert "sorted-by-slug" in bench.SUBSET_RULE
+
+    def test_subset_rule_records_a_prefix_limit(self) -> None:
+        assert bench.subset_rule(None) == bench.SUBSET_RULE
+        assert bench.subset_rule(5).endswith(":first-5")
+
+    def test_discover_has_no_way_to_select_by_outcome(self) -> None:
+        """The only selector is a prefix count -- outcomes are not an input at all."""
+        import inspect
+
+        params = set(inspect.signature(bench.discover).parameters)
+        assert params == {"checkout", "limit"}
+
+
+class TestCheckoutPinning:
+    def _repo(self, path: Path) -> str:
+        path.mkdir(parents=True, exist_ok=True)
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(path),
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+        }
+        subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)
+        (path / "f.txt").write_text("x", encoding="utf-8")
+        subprocess.run(["git", "-C", str(path), "add", "."], check=True, env=env)
+        subprocess.run(["git", "-C", str(path), "commit", "-qm", "c"], check=True, env=env)
+        return subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        ).stdout.strip()
+
+    def test_wrong_commit_is_refused(self, tmp_path: Path) -> None:
+        head = self._repo(tmp_path / "repo")
+        with pytest.raises(bench.BenchmarkError, match="expected pinned"):
+            bench.ensure_checkout(tmp_path / "repo")
+        assert head != bench.BENCHMARK_COMMIT
+
+    def test_absent_checkout_without_cloning_is_refused(self, tmp_path: Path) -> None:
+        with pytest.raises(bench.BenchmarkError, match="cloning is disabled"):
+            bench.ensure_checkout(tmp_path / "absent", allow_clone=False)
+
+
+class TestCountParsing:
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            ("4 passed in 0.02s", (4, 0, 0)),
+            ("31 failed in 0.18s", (0, 31, 0)),
+            ("2 failed, 3 passed in 0.10s", (3, 2, 0)),
+            ("1 error in 0.08s", (0, 0, 1)),
+            ("", (0, 0, 0)),
+        ],
+    )
+    def test_counts(self, line: str, expected: tuple[int, int, int]) -> None:
+        passed, failed, errored, _ = bench._parse_counts(line)
+        assert (passed, failed, errored) == expected
+
+    def test_summary_is_the_last_non_blank_line(self) -> None:
+        _, _, _, summary = bench._parse_counts("collecting\n\n4 passed in 0.02s\n\n")
+        assert summary == "4 passed in 0.02s"

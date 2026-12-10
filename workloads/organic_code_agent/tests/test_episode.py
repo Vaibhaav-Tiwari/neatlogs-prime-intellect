@@ -1,0 +1,293 @@
+"""Tests for the episode record, the append-only manifest and the integrity checks.
+
+:class:`TestIntegrityProblems` is the important one: it asserts that a one-sided episode
+set is reported as a *broken deliverable*. A run with no passing episodes has no controls,
+and a run with no failing episodes has nothing organic to compile -- and the correct
+response to the latter is to widen the subset or weaken the model, never to make the tasks
+harder.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
+from organic_code_agent.episode import (
+    EpisodeManifest,
+    EpisodeRecord,
+    new_episode_id,
+    summarize,
+    write_episode_artifact,
+)
+
+
+def make_record(
+    slug: str = "tiny-adder",
+    outcome: str = "passed",
+    *,
+    trace_id: str | None = "t-1",
+    trace_verified: bool = True,
+    trace_verification_attempted: bool | None = None,
+    episode_id: str | None = None,
+    cost: float = 0.01,
+    prompt_tokens: int = 10,
+    completion_tokens: int = 20,
+) -> EpisodeRecord:
+    return EpisodeRecord(
+        episode_id=episode_id or f"20261210T120000Z-{slug}",
+        task_id=f"aider-polyglot/python/{slug}",
+        task_slug=slug,
+        benchmark_id="aider-polyglot",
+        benchmark_commit="7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f",
+        subset_rule="rule",
+        agent_id="claude-code",
+        agent_version="2.1.322",
+        model="claude-haiku-4-5-20251001",
+        outcome=outcome,  # type: ignore[arg-type]
+        trace_id=trace_id,
+        trace_verified=trace_verified,
+        trace_verification_attempted=(
+            trace_verified if trace_verification_attempted is None else trace_verification_attempted
+        ),
+        started_at=datetime.now(UTC).isoformat(),
+        wall_clock_s=1.0,
+        agent_duration_s=0.8,
+        scoring_duration_s=0.2,
+        cost_usd=cost,
+        tokens=TokenUsage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens),
+    )
+
+
+class TestEpisodeRecord:
+    def test_uses_the_shared_workload_id(self) -> None:
+        assert make_record().workload_id == WorkloadId.ORGANIC_CODE_AGENT
+
+    def test_uses_the_shared_schema_version(self) -> None:
+        assert make_record().schema_version == SCHEMA_VERSION
+
+    def test_total_tokens_comes_from_the_shared_contract(self) -> None:
+        assert make_record(prompt_tokens=41, completion_tokens=288).total_tokens == 329
+
+    def test_unknown_fields_are_refused(self) -> None:
+        with pytest.raises(ValidationError):
+            make_record().model_copy(update={}).model_validate(
+                {**make_record().model_dump(), "not_a_field": 1}
+            )
+
+    @pytest.mark.parametrize(
+        ("outcome", "organic"),
+        [("failed", True), ("passed", False), ("error", False)],
+    )
+    def test_only_a_benchmark_failure_is_an_organic_failure(
+        self, outcome: str, organic: bool
+    ) -> None:
+        """A harness error is never counted as a model failure."""
+        assert make_record(outcome=outcome).is_organic_failure is organic
+
+    def test_invalid_outcome_is_refused(self) -> None:
+        with pytest.raises(ValidationError):
+            make_record(outcome="probably-fine")
+
+    def test_new_episode_id_is_sortable_and_names_the_task(self) -> None:
+        stamp = datetime(2026, 12, 10, 12, 0, 0, tzinfo=UTC)
+        assert new_episode_id("bowling", stamp) == "20261210T120000Z-bowling"
+
+
+class TestManifestAppendOnly:
+    def test_appends_without_rewriting_earlier_rows(self, tmp_path: Path) -> None:
+        manifest = EpisodeManifest(tmp_path / "episodes.jsonl")
+        manifest.append(make_record("a"))
+        first = (tmp_path / "episodes.jsonl").read_text(encoding="utf-8")
+        manifest.append(make_record("b"))
+        after = (tmp_path / "episodes.jsonl").read_text(encoding="utf-8")
+        assert after.startswith(first)
+        assert len(after.splitlines()) == 2
+
+    def test_round_trips_through_the_contract_model(self, tmp_path: Path) -> None:
+        manifest = EpisodeManifest(tmp_path / "e.jsonl")
+        manifest.append(make_record("a", prompt_tokens=7, completion_tokens=9))
+        (loaded,) = manifest.read()
+        assert loaded.task_slug == "a"
+        assert loaded.tokens.prompt_tokens == 7
+        assert loaded.total_tokens == 16
+
+    def test_each_row_is_one_json_object(self, tmp_path: Path) -> None:
+        manifest = EpisodeManifest(tmp_path / "e.jsonl")
+        manifest.append(make_record("a"))
+        manifest.append(make_record("b"))
+        for line in (tmp_path / "e.jsonl").read_text(encoding="utf-8").splitlines():
+            assert json.loads(line)["workload_id"] == "organic_code_agent"
+
+    def test_missing_file_reads_as_empty(self, tmp_path: Path) -> None:
+        assert EpisodeManifest(tmp_path / "absent.jsonl").read() == []
+
+    def test_blank_lines_are_tolerated(self, tmp_path: Path) -> None:
+        path = tmp_path / "e.jsonl"
+        manifest = EpisodeManifest(path)
+        manifest.append(make_record("a"))
+        path.write_text(path.read_text(encoding="utf-8") + "\n\n", encoding="utf-8")
+        assert len(manifest.read()) == 1
+
+    def test_corrupt_row_names_the_line_number(self, tmp_path: Path) -> None:
+        path = tmp_path / "e.jsonl"
+        manifest = EpisodeManifest(path)
+        manifest.append(make_record("a"))
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("{not json}\n")
+        with pytest.raises(ValueError, match=r":2: unreadable manifest row"):
+            manifest.read()
+
+    def test_parent_directory_is_created(self, tmp_path: Path) -> None:
+        manifest = EpisodeManifest(tmp_path / "deep" / "nested" / "e.jsonl")
+        manifest.append(make_record("a"))
+        assert manifest.path.is_file()
+
+
+class TestIntegrityProblems:
+    def _manifest(self, tmp_path: Path, records: list[EpisodeRecord]) -> EpisodeManifest:
+        manifest = EpisodeManifest(tmp_path / "e.jsonl")
+        for record in records:
+            manifest.append(record)
+        return manifest
+
+    def test_empty_manifest_is_a_problem(self, tmp_path: Path) -> None:
+        problems = EpisodeManifest(tmp_path / "e.jsonl").integrity_problems()
+        assert any("empty" in p for p in problems)
+
+    def test_a_healthy_mixed_set_has_no_problems(self, tmp_path: Path) -> None:
+        manifest = self._manifest(
+            tmp_path,
+            [make_record("a", "passed"), make_record("b", "failed")],
+        )
+        assert manifest.integrity_problems() == []
+
+    def test_no_passing_episodes_is_reported_as_missing_controls(self, tmp_path: Path) -> None:
+        manifest = self._manifest(
+            tmp_path, [make_record("a", "failed"), make_record("b", "failed")]
+        )
+        (problem,) = manifest.integrity_problems()
+        assert "controls are missing" in problem
+
+    def test_no_failing_episodes_recommends_widening_not_hardening(self, tmp_path: Path) -> None:
+        manifest = self._manifest(
+            tmp_path, [make_record("a", "passed"), make_record("b", "passed")]
+        )
+        (problem,) = manifest.integrity_problems()
+        assert "Do NOT make the tasks harder" in problem
+        assert "cheaper/weaker model" in problem
+
+    def test_all_errored_is_reported(self, tmp_path: Path) -> None:
+        manifest = self._manifest(tmp_path, [make_record("a", "error")])
+        problems = manifest.integrity_problems()
+        assert any("no episode reached a benchmark verdict" in p for p in problems)
+
+    def test_failed_verification_is_reported(self, tmp_path: Path) -> None:
+        manifest = self._manifest(
+            tmp_path,
+            [
+                make_record(
+                    "a", "passed", trace_verified=False, trace_verification_attempted=True
+                ),
+                make_record("b", "failed"),
+            ],
+        )
+        (problem,) = manifest.integrity_problems()
+        assert "could not be read back" in problem
+
+    def test_unattempted_verification_is_reported_separately(self, tmp_path: Path) -> None:
+        """"Verification was off" must never read as "verification failed", or vice versa."""
+        manifest = self._manifest(
+            tmp_path,
+            [
+                make_record(
+                    "a", "passed", trace_verified=False, trace_verification_attempted=False
+                ),
+                make_record("b", "failed"),
+            ],
+        )
+        (problem,) = manifest.integrity_problems()
+        assert "delivery is unproven" in problem
+        assert "could not be read back" not in problem
+
+    def test_missing_trace_id_is_reported(self, tmp_path: Path) -> None:
+        manifest = self._manifest(
+            tmp_path,
+            [
+                make_record("a", "passed", trace_id=None, trace_verified=False),
+                make_record("b", "failed"),
+            ],
+        )
+        assert any("recorded no trace id" in p for p in manifest.integrity_problems())
+
+    def test_duplicate_episode_ids_are_reported(self, tmp_path: Path) -> None:
+        manifest = self._manifest(
+            tmp_path,
+            [
+                make_record("a", "passed", episode_id="dup"),
+                make_record("b", "failed", episode_id="dup"),
+            ],
+        )
+        assert any("duplicate episode ids" in p for p in manifest.integrity_problems())
+
+
+class TestSummarize:
+    def test_counts_and_pass_rate(self) -> None:
+        stats = summarize(
+            [
+                make_record("a", "passed", cost=0.10, prompt_tokens=10, completion_tokens=1),
+                make_record("b", "failed", cost=0.20, prompt_tokens=20, completion_tokens=2),
+                make_record("c", "failed", cost=0.30, prompt_tokens=30, completion_tokens=3),
+                make_record("d", "error", cost=0.00),
+            ]
+        )
+        assert stats["episodes"] == 4
+        assert stats["scored"] == 3
+        assert stats["passed"] == 1
+        assert stats["failed"] == 2
+        assert stats["errored"] == 1
+        assert stats["pass_rate"] == pytest.approx(1 / 3, abs=1e-4)
+        assert stats["total_cost_usd"] == pytest.approx(0.60)
+        assert stats["failed_tasks"] == ["b", "c"]
+        assert stats["passed_tasks"] == ["a"]
+        assert stats["errored_tasks"] == ["d"]
+
+    def test_errors_are_excluded_from_the_pass_rate_denominator(self) -> None:
+        """An infrastructure error must not be scored as a model failure."""
+        stats = summarize([make_record("a", "passed"), make_record("b", "error")])
+        assert stats["pass_rate"] == 1.0
+
+    def test_pass_rate_is_none_when_nothing_was_scored(self) -> None:
+        assert summarize([make_record("a", "error")])["pass_rate"] is None
+
+    def test_empty_input(self) -> None:
+        stats = summarize([])
+        assert stats["episodes"] == 0
+        assert stats["pass_rate"] is None
+
+    def test_token_totals_use_the_shared_contract_fields(self) -> None:
+        stats = summarize([make_record("a", prompt_tokens=41, completion_tokens=288)])
+        assert stats["total_prompt_tokens"] == 41
+        assert stats["total_completion_tokens"] == 288
+
+
+class TestEpisodeArtifact:
+    def test_writes_record_plus_extra_detail(self, tmp_path: Path) -> None:
+        record = make_record("a")
+        path = write_episode_artifact(tmp_path, record, {"score": {"passed": True}})
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        assert payload["record"]["task_slug"] == "a"
+        assert payload["score"] == {"passed": True}
+
+    def test_leaves_no_temporary_files_behind(self, tmp_path: Path) -> None:
+        write_episode_artifact(tmp_path, make_record("a"), {})
+        assert sorted(p.suffix for p in tmp_path.iterdir()) == [".json"]
+
+    def test_unserializable_extra_does_not_leave_a_partial_file(self, tmp_path: Path) -> None:
+        with pytest.raises(TypeError):
+            write_episode_artifact(tmp_path, make_record("a"), {"bad": object()})
+        assert list(tmp_path.iterdir()) == []

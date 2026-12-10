@@ -10,3 +10,13 @@ vendor/
 *.egg-info/
 build/
 dist/
+
+# Workload 2: external benchmark checkouts and episode run outputs are never committed.
+# The subproject lock is omitted too: it becomes redundant once the root pyproject
+# declares this directory as a uv workspace member (PR #1).
+.benchmarks/
+workloads/organic_code_agent/uv.lock
+# Episode outputs: the append-only manifest IS a deliverable and is committed; the bulky
+# per-episode artifacts and the agent workspaces are working material and are not.
+workloads/organic_code_agent/runs/*
+!workloads/organic_code_agent/runs/episodes.jsonl

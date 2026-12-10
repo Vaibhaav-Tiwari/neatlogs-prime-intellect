@@ -1,0 +1,235 @@
+"""The per-episode record and the append-only manifest.
+
+Every episode is recorded -- passes as well as failures. The passing episodes are the
+**control** traces downstream tasksets need to measure over-refusal and silent
+regressions, so an episode set containing only failures is a broken deliverable, not a
+successful run. :func:`summarize` therefore reports both arms and
+:meth:`EpisodeManifest.integrity_problems` flags a one-sided set.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from collections import Counter
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
+
+Outcome = Literal["passed", "failed", "error"]
+"""``passed``/``failed`` are the *benchmark's* verdict. ``error`` means the harness or the
+agent broke before a verdict existed, and is never counted as an organic failure."""
+
+
+class EpisodeRecord(BaseModel):
+    """One episode: one task, one unscripted agent run, one benchmark verdict."""
+
+    model_config = ConfigDict(extra="forbid", validate_assignment=True)
+
+    schema_version: str = SCHEMA_VERSION
+    workload_id: WorkloadId = WorkloadId.ORGANIC_CODE_AGENT
+
+    episode_id: str
+    task_id: str
+    task_slug: str
+
+    benchmark_id: str
+    benchmark_commit: str
+    subset_rule: str
+
+    agent_id: str
+    agent_version: str
+    model: str
+
+    outcome: Outcome
+    tests_passed: int = 0
+    tests_failed: int = 0
+    tests_errored: int = 0
+    test_summary: str = ""
+    failed_tests: list[str] = Field(default_factory=list)
+
+    trace_id: str | None = None
+    trace_verification_attempted: bool = False
+    """Whether we actually tried to read the trace back.
+
+    Kept separate from :attr:`trace_verified` so "verification was switched off" can never
+    be mistaken for "verification passed" -- nor reported as if it had failed.
+    """
+    trace_verified: bool = False
+    trace_span_count: int | None = None
+    trace_verification_error: str | None = None
+
+    started_at: str
+    wall_clock_s: float
+    agent_duration_s: float
+    scoring_duration_s: float
+    cost_usd: float = 0.0
+
+    tokens: TokenUsage = Field(
+        default_factory=lambda: TokenUsage(prompt_tokens=0, completion_tokens=0),
+        description="Shared token accounting from nl2vf.contracts.",
+    )
+    # Not expressible in TokenUsage, and far from negligible for a coding agent: a single
+    # Claude Code turn cached ~21.5k prompt tokens in measurement. Reported as a gap in
+    # the contract surface rather than worked around by redefining TokenUsage.
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+
+    harness_spec_version: int | None = Field(
+        default=None,
+        description=(
+            "Revision of the repo's shared harness_spec.yaml current when this episode ran. "
+            "Provenance only: Workload 2 does NOT consume it -- see the README on invariant 1."
+        ),
+    )
+
+    agent_turns: int = 0
+    agent_tool_calls: int = 0
+    agent_tool_counts: dict[str, int] = Field(default_factory=dict)
+    agent_stop_reason: str | None = None
+    agent_error: str | None = None
+    harness_error: str | None = None
+
+    @property
+    def total_tokens(self) -> int:
+        return self.tokens.total_tokens or 0
+
+    @property
+    def is_organic_failure(self) -> bool:
+        """A real model failure: the benchmark's own tests ran and said no."""
+        return self.outcome == "failed"
+
+
+def new_episode_id(task_slug: str, started: datetime | None = None) -> str:
+    stamp = (started or datetime.now(UTC)).strftime("%Y%m%dT%H%M%SZ")
+    return f"{stamp}-{task_slug}"
+
+
+class EpisodeManifest:
+    """Strictly append-only JSONL. Rows are never rewritten, reordered or deleted."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def append(self, record: EpisodeRecord) -> None:
+        """Append one row, durably. Opened ``"a"`` only -- there is no write/truncate path."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(record.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+
+    def read(self) -> list[EpisodeRecord]:
+        if not self.path.is_file():
+            return []
+        records = []
+        for number, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                records.append(EpisodeRecord.model_validate_json(line))
+            except Exception as exc:  # noqa: BLE001 - surfaced with the offending line number
+                raise ValueError(f"{self.path}:{number}: unreadable manifest row: {exc}") from exc
+        return records
+
+    def integrity_problems(self) -> list[str]:
+        """Reasons this episode set is not a usable deliverable."""
+        records = self.read()
+        problems = []
+        if not records:
+            return ["manifest is empty: no episodes were recorded"]
+
+        scored = [r for r in records if r.outcome in ("passed", "failed")]
+        if not scored:
+            problems.append("no episode reached a benchmark verdict (all errored)")
+        elif not any(r.outcome == "passed" for r in scored):
+            problems.append(
+                "no passing episodes: controls are missing, so downstream tasksets cannot "
+                "measure over-refusal or silent regressions"
+            )
+        elif not any(r.outcome == "failed" for r in scored):
+            problems.append(
+                "no failing episodes: nothing organic to compile. Do NOT make the tasks "
+                "harder -- widen the subset or use a cheaper/weaker model."
+            )
+
+        failed_verification = [
+            r.episode_id
+            for r in records
+            if r.trace_id and r.trace_verification_attempted and not r.trace_verified
+        ]
+        if failed_verification:
+            problems.append(
+                f"{len(failed_verification)} episode(s) have a trace id that could not be "
+                f"read back: " + ", ".join(failed_verification[:5])
+            )
+        unchecked = [
+            r.episode_id for r in records if r.trace_id and not r.trace_verification_attempted
+        ]
+        if unchecked:
+            problems.append(
+                f"{len(unchecked)} episode(s) were never verified against Neatlogs (trace "
+                f"verification was disabled), so their delivery is unproven -- a green "
+                f"flush() is not evidence: " + ", ".join(unchecked[:5])
+            )
+        missing = [r.episode_id for r in records if r.trace_id is None]
+        if missing:
+            problems.append(
+                f"{len(missing)} episode(s) recorded no trace id: " + ", ".join(missing[:5])
+            )
+
+        seen = Counter(r.episode_id for r in records)
+        duplicates = [eid for eid, n in seen.items() if n > 1]
+        if duplicates:
+            problems.append(f"duplicate episode ids: {', '.join(sorted(duplicates)[:5])}")
+        return problems
+
+
+def summarize(records: list[EpisodeRecord]) -> dict[str, Any]:
+    """Aggregate an episode set. Reports both arms; never hides the control count."""
+    scored = [r for r in records if r.outcome in ("passed", "failed")]
+    passed = [r for r in scored if r.outcome == "passed"]
+    failed = [r for r in scored if r.outcome == "failed"]
+    errored = [r for r in records if r.outcome == "error"]
+    return {
+        "episodes": len(records),
+        "scored": len(scored),
+        "passed": len(passed),
+        "failed": len(failed),
+        "errored": len(errored),
+        "pass_rate": round(len(passed) / len(scored), 4) if scored else None,
+        "traces_verified": sum(1 for r in records if r.trace_verified),
+        "total_cost_usd": round(sum(r.cost_usd for r in records), 6),
+        "total_prompt_tokens": sum(r.tokens.prompt_tokens for r in records),
+        "total_completion_tokens": sum(r.tokens.completion_tokens for r in records),
+        "total_cache_read_tokens": sum(r.cache_read_tokens for r in records),
+        "total_wall_clock_s": round(sum(r.wall_clock_s for r in records), 2),
+        "failed_tasks": sorted(r.task_slug for r in failed),
+        "passed_tasks": sorted(r.task_slug for r in passed),
+        "errored_tasks": sorted(r.task_slug for r in errored),
+    }
+
+
+def write_episode_artifact(directory: Path, record: EpisodeRecord, extra: dict[str, Any]) -> Path:
+    """Write the full per-episode detail (tool timings, test output) atomically."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / f"{record.episode_id}.json"
+    payload = {"record": record.model_dump(mode="json"), **extra}
+    handle = tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=directory, delete=False, suffix=".tmp"
+    )
+    try:
+        with handle:
+            json.dump(payload, handle, indent=2, sort_keys=True, ensure_ascii=False)
+        os.replace(handle.name, target)
+    except BaseException:
+        Path(handle.name).unlink(missing_ok=True)
+        raise
+    return target
