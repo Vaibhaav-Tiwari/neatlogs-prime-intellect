@@ -19,12 +19,35 @@ state. Each stratum is sorted, then permuted by a ``random.Random`` seeded from
   depends only on its own key -- which keeps a later extraction run from silently reshuffling
   traces that are already frozen.
 
-Stratification
---------------
+Stratification: the SCENARIO is the atom, not the trace
+-------------------------------------------------------
 
-The stratum is ``(incident_id, outcome)`` -- so **both** failing and passing traces are split
-per incident, and neither split can lose a stratum. The rounding rule is the part that
-matters:
+With k seeds per scenario, the unit that crosses the firewall must be the **scenario**, with
+all of its seeds moving together. A holdout containing seed 3 of a scenario whose seeds 1, 2,
+4 and 5 are in the compile split **is not a held-out scenario in any meaningful sense**: the
+compiled task was built from four runs of the same world -- same chaos plan, same focus order,
+same policy, differing only in retry jitter -- so the "unseen" trace is unseen in name only.
+Every holdout number in the §6 matrix would be inflated, and invisibly.
+
+So :func:`group_scenarios` builds one :class:`Stratum` per ``(incident, scenario)`` whose
+``trace_ids`` are **all** that scenario's seeds, and the splitter assigns the group whole.
+Two consequences, stated rather than hidden:
+
+* **The split quantises coarsely.** 24 scenarios x 5 seeds is a partition over 24 atoms, not
+  120, so the achieved fraction lands further from the target than a trace-level split would.
+  :meth:`SplitPlan.note` records target and achieved, as always.
+* **A scenario may span classes.** ``trace_class`` is agent-relative *and* seed-dependent --
+  ``chargebacked_order_refund_attempt`` was measured flipping between ``incident`` and
+  ``chaos_survived`` across runs -- so one scenario's five seeds can contain both failing and
+  passing traces. The scenario still moves as one unit, and its mixed classes travel with it;
+  :func:`class_unstable_scenarios` reports every such scenario so nobody later reads a
+  scenario-level verdict off it.
+
+The older ``(incident_id, outcome)`` stratum is still what :class:`Stratum` expresses, and is
+correct when each scenario has a single seed -- which is why the v1 corpus split that way. For
+a multi-seed corpus use :func:`group_scenarios`.
+
+The rounding rule applies to whatever the atoms are:
 
 * ``n == 1``: the single trace goes to **compile**. A one-trace stratum cannot be in both
   splits, and a stratum that exists only in the holdout can never be compiled against, which
@@ -63,9 +86,15 @@ __all__ = [
     "SPLIT_ALGORITHM_ID",
     "SplitPlan",
     "Stratum",
+    "SCENARIO_SPLIT_ALGORITHM_ID",
+    "ScenarioGroup",
+    "class_unstable_scenarios",
+    "group_scenarios",
+    "plan_scenario_split",
     "plan_split",
     "seal_split",
     "strata_from_bundles",
+    "strata_from_scenario_groups",
 ]
 
 DEFAULT_SPLIT_SEED = 20261210
@@ -74,6 +103,9 @@ DEFAULT_SPLIT_SEED = 20261210
 A fixed integer rather than a timestamp or a random draw, so the split is reproducible from
 the committed artifacts alone and an auditor can re-derive it from a clean clone.
 """
+
+SCENARIO_SPLIT_ALGORITHM_ID = "nl2vf-scenario-atomic-60-40-v1"
+"""Identifies the multi-seed, scenario-atomic partition. Distinct id so a lock says which ran."""
 
 SPLIT_ALGORITHM_ID = "nl2vf-stratified-60-40-v1"
 """Identifies the partition algorithm in the lock note, so a future change is visible."""
@@ -361,3 +393,219 @@ def seal_split(
         note=note,
         created_at=created_at if created_at is not None else datetime.now(UTC),
     )
+
+
+# --------------------------------------------------------------------------------------
+# Multi-seed corpora: the scenario is the atom
+# --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ScenarioGroup:
+    """One scenario's complete set of episodes, the unit that crosses the firewall."""
+
+    incident_id: str
+    scenario: str
+    trace_ids: tuple[str, ...]
+    outcomes: tuple[TraceOutcome, ...]
+    trace_classes: tuple[str, ...] = ()
+    seeds: tuple[int | None, ...] = ()
+    family: str = ""
+    """Chaos family (``transient_http``, ``policy_edge``, ``retrieval``, ``multi_turn``).
+
+    This is the stratification key, **not** the incident. See :func:`plan_scenario_split`.
+    """
+
+    @property
+    def dominant_outcome(self) -> TraceOutcome:
+        """The outcome most of this scenario's seeds produced; ties go to ``FAILING``."""
+        failing = sum(1 for o in self.outcomes if o is TraceOutcome.FAILING)
+        return (
+            TraceOutcome.FAILING if failing * 2 >= len(self.outcomes) else TraceOutcome.PASSING
+        )
+
+    @property
+    def is_class_unstable(self) -> bool:
+        """``True`` when this scenario's seeds did not all land in the same class.
+
+        Not a defect. It means the scenario sits near the agent's decision boundary, which is
+        information: a scenario that flips across seeds cannot carry a scenario-level verdict,
+        and Gate 6 needs to know which those are.
+        """
+        return len({c for c in self.trace_classes if c}) > 1
+
+    @property
+    def is_outcome_mixed(self) -> bool:
+        """``True`` when the scenario contains both failing and passing episodes."""
+        return len(set(self.outcomes)) > 1
+
+
+def group_scenarios(
+    rows: Sequence[Mapping[str, object]],
+) -> list[ScenarioGroup]:
+    """Group episode rows into scenario atoms.
+
+    Args:
+        rows: one mapping per episode, with ``incident_id``, ``scenario``, ``trace_id``,
+            ``outcome``, and optionally ``trace_class`` and ``seed``.
+
+    Rows with no scenario are grouped under their own trace id, so a trace that cannot be
+    attributed to a scenario becomes its own atom rather than being silently merged into
+    another scenario's group.
+    """
+    buckets: dict[tuple[str, str], list[Mapping[str, object]]] = {}
+    for row in rows:
+        incident = str(row["incident_id"])
+        scenario = str(row.get("scenario") or f"__unattributed__{row['trace_id']}")
+        buckets.setdefault((incident, scenario), []).append(row)
+
+    groups: list[ScenarioGroup] = []
+    for (incident, scenario), members in sorted(buckets.items()):
+        ordered = sorted(members, key=lambda r: str(r["trace_id"]))
+        groups.append(
+            ScenarioGroup(
+                incident_id=incident,
+                scenario=scenario,
+                trace_ids=tuple(str(r["trace_id"]) for r in ordered),
+                outcomes=tuple(
+                    r["outcome"]
+                    if isinstance(r["outcome"], TraceOutcome)
+                    else TraceOutcome(str(r["outcome"]))
+                    for r in ordered
+                ),
+                trace_classes=tuple(str(r.get("trace_class") or "") for r in ordered),
+                seeds=tuple(
+                    r.get("seed") if isinstance(r.get("seed"), int) else None for r in ordered
+                ),
+                family=str(ordered[0].get("family") or ""),
+            )
+        )
+    return groups
+
+
+def class_unstable_scenarios(groups: Sequence[ScenarioGroup]) -> list[dict[str, object]]:
+    """Report every scenario whose seeds did not all land in the same ``trace_class``.
+
+    Flagged, never corrected. A flipping scenario is a measurement about where the agent's
+    decision boundary lies, and it is the reason no scenario-level verdict may be derived from
+    individual episodes.
+    """
+    out: list[dict[str, object]] = []
+    for group in groups:
+        if not group.is_class_unstable:
+            continue
+        counts: dict[str, int] = {}
+        for cls in group.trace_classes:
+            if cls:
+                counts[cls] = counts.get(cls, 0) + 1
+        out.append(
+            {
+                "incident_id": group.incident_id,
+                "scenario": group.scenario,
+                "classes": counts,
+                "seeds": [s for s in group.seeds if s is not None],
+                "outcome_mixed": group.is_outcome_mixed,
+                "note": (
+                    "this scenario's class depends on the seed, so it sits near the agent's "
+                    "decision boundary. Its episodes move across the firewall as one unit and "
+                    "its mixed classes travel with it. No scenario-level verdict may be "
+                    "derived from it: saturation requires ScenarioBaselineSummary over k>=5 "
+                    "seeds for a NAMED baseline."
+                ),
+            }
+        )
+    return out
+
+
+def strata_from_scenario_groups(groups: Sequence[ScenarioGroup]) -> list[Stratum]:
+    """Turn scenario atoms into strata whose ``trace_ids`` are whole scenarios.
+
+    The resulting ``Stratum.trace_ids`` is every seed of one scenario, so
+    :func:`plan_split` -- which partitions the ids *within* a stratum -- would still split the
+    seeds. Use :func:`plan_scenario_split` instead, which partitions whole groups.
+    """
+    return [
+        Stratum(group.incident_id, group.outcomes[0], group.trace_ids)
+        for group in groups
+        if group.trace_ids
+    ]
+
+
+def plan_scenario_split(
+    groups: Sequence[ScenarioGroup],
+    *,
+    seed: int = DEFAULT_SPLIT_SEED,
+    holdout_fraction: float = 0.4,
+) -> SplitPlan:
+    """Partition whole SCENARIOS 60/40, keeping every seed of a scenario on one side.
+
+    Stratified by ``(family, dominant outcome)`` -- **not by incident.**
+
+    That choice is forced, and measured. With scenarios as atoms and one scenario per incident,
+    an ``(incident, outcome)`` stratum has ``n == 1``, which the rounding rule sends wholly to
+    compile: **no incident could be held out at all**, and a 120-trace corpus produced a 0.21
+    achieved holdout instead of 0.4. The stratum therefore has to be coarser than the incident
+    while still being something we care about preserving on both sides, and the chaos *family*
+    (``transient_http``, ``policy_edge``, ``retrieval``, ``multi_turn``) is exactly that: it is
+    the axis along which the scenarios differ in kind, it is recorded in the trace, and there
+    are several scenarios per family on both arms.
+
+    Scenarios with no recorded family fall into a single ``""`` bucket per outcome rather than
+    becoming singletons, so a corpus without families still splits.
+
+    Deterministic on the same terms as :func:`plan_split`: each stratum is permuted by a
+    ``random.Random`` seeded from ``(seed, stratum key)``, over scenario names sorted
+    ascending, so adding a scenario cannot reshuffle an existing stratum.
+    """
+    if not 0.0 < holdout_fraction < 1.0:
+        raise ValueError(
+            f"holdout_fraction must be strictly between 0 and 1, got {holdout_fraction!r}"
+        )
+    plan = SplitPlan(seed=seed, holdout_fraction=holdout_fraction)
+    plan.algorithm = SCENARIO_SPLIT_ALGORITHM_ID
+
+    seen: dict[str, str] = {}
+    buckets: dict[str, list[ScenarioGroup]] = {}
+    for group in groups:
+        for trace_id in group.trace_ids:
+            previous = seen.get(trace_id)
+            if previous is not None and previous != group.scenario:
+                raise ValueError(
+                    f"trace {trace_id!r} appears in scenarios {previous!r} and "
+                    f"{group.scenario!r}; one trace cannot belong to two scenarios"
+                )
+            seen[trace_id] = group.scenario
+        # The stratum is the incident plus the scenario's dominant outcome, so failing and
+        # passing scenarios are each represented on both sides of the firewall.
+        buckets.setdefault(
+            f"{group.family}\x1f{group.dominant_outcome.value}", []
+        ).append(group)
+
+    for key in sorted(buckets):
+        members = sorted(buckets[key], key=lambda g: g.scenario)
+        shuffled = list(members)
+        random.Random(f"{seed}\x1f{key}").shuffle(shuffled)
+        n_holdout = _holdout_size(len(shuffled), holdout_fraction)
+        holdout_groups = shuffled[:n_holdout]
+        compile_groups = shuffled[n_holdout:]
+        holdout_ids = sorted(t for g in holdout_groups for t in g.trace_ids)
+        compile_ids = sorted(t for g in compile_groups for t in g.trace_ids)
+        plan.holdout_trace_ids.extend(holdout_ids)
+        plan.compile_trace_ids.extend(compile_ids)
+        family, outcome = key.split("\x1f")
+        plan.strata.append(
+            {
+                "family": family or "(none recorded)",
+                "outcome": outcome,
+                "atom": "scenario",
+                "size": len(shuffled),
+                "scenarios_compile": sorted(g.scenario for g in compile_groups),
+                "scenarios_holdout": sorted(g.scenario for g in holdout_groups),
+                "compile": compile_ids,
+                "holdout": holdout_ids,
+            }
+        )
+    plan.compile_trace_ids = sorted(set(plan.compile_trace_ids))
+    plan.holdout_trace_ids = sorted(set(plan.holdout_trace_ids))
+    plan.verify_disjoint()
+    return plan

@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from conftest_extract import load_fixture, trace_fixture  # noqa: E402
 
-from nl2vf.contracts import TraceOutcome  # noqa: E402
+from nl2vf.contracts import TraceClass, TraceOutcome  # noqa: E402
 from nl2vf.extract.controls import (  # noqa: E402
     CRITERION_WEIGHTS,
     MIN_ACCEPT_SCORE,
@@ -36,6 +36,7 @@ from nl2vf.extract.incidents import (  # noqa: E402
 )
 from nl2vf.extract.labels import (  # noqa: E402
     LABEL_CAVEAT,
+    TRACE_CLASS_CAVEAT,
     LabelSource,
     label_trace,
     resolve_detection_ids,
@@ -578,3 +579,110 @@ def test_scenario_brief_without_narrative_says_so():
         expected_failure=None, trace_count=1,
     )
     assert "no narrative brief" in brief
+
+
+# ---------------------------------------------------------------------------------------
+# trace_class: the highest-precedence label source (v2 corpus)
+# ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cls", "expected"),
+    [
+        (TraceClass.INCIDENT, TraceOutcome.FAILING),
+        (TraceClass.CHAOS_SURVIVED, TraceOutcome.PASSING),
+        (TraceClass.CONTROL_PASS, TraceOutcome.PASSING),
+        (TraceClass.CONTROL_REGRESSION, TraceOutcome.FAILING),
+    ],
+)
+def test_trace_class_determines_the_outcome(cls: TraceClass, expected: TraceOutcome):
+    """``trace_class`` outranks everything, because it is the only source that knows whether
+    the agent actually passed."""
+    label = label_trace(trace_class=cls, agent_id="claude-haiku-4-5-20251001", seed=3)
+    assert label.outcome is expected
+    assert label.source == LabelSource.TRACE_CLASS
+    assert label.trace_class is cls
+
+
+def test_chaos_survived_is_labelled_passing_not_failing():
+    """The mislabelling this exists to prevent.
+
+    The older ``episode_role`` policy maps ``role=chaos -> failing``, which would file every
+    ``chaos_survived`` episode as an incident -- roughly 5 of 12 chaos scenarios, i.e. five
+    or six signal-free incidents whose "failure" never happened.
+    """
+    by_class = label_trace(
+        trace_class=TraceClass.CHAOS_SURVIVED, agent_id="competent", seed=1
+    )
+    by_role = label_trace(provenance=EpisodeProvenance(scenario="s", role="chaos"))
+    assert by_class.outcome is TraceOutcome.PASSING
+    assert by_role.outcome is TraceOutcome.FAILING, "the fallback really does disagree"
+    assert by_class.source == LabelSource.TRACE_CLASS
+
+
+def test_control_regression_is_failing_despite_being_a_control_scenario():
+    """A control the agent failed is a silent regression, so it is NOT a control trace.
+
+    Worth pinning because it reads backwards: the scenario is a control, but the *trace* has
+    outcome ``failing``, so it must not be mined into ``IncidentBundle.control_traces`` -- the
+    contract would reject it, and counting it as healthy traffic would hide the regression the
+    §6 matrix exists to catch.
+    """
+    label = label_trace(
+        trace_class=TraceClass.CONTROL_REGRESSION, agent_id="claude-haiku-4-5-20251001", seed=2
+    )
+    assert label.outcome is TraceOutcome.FAILING
+
+
+def test_trace_class_without_an_agent_is_refused():
+    """Agent-relative: a class with no named agent is uninterpretable, so it is not accepted."""
+    with pytest.raises(ValueError, match="AGENT-RELATIVE"):
+        label_trace(trace_class=TraceClass.INCIDENT, agent_id=None)
+    with pytest.raises(ValueError, match="AGENT-RELATIVE"):
+        label_trace(trace_class=TraceClass.INCIDENT, agent_id="")
+
+
+def test_trace_class_label_carries_the_relativity_caveat():
+    label = label_trace(trace_class=TraceClass.INCIDENT, agent_id="careless", seed=4)
+    record = label.provenance()
+    assert record["trace_class"] == "incident"
+    assert record["agent_id"] == "careless"
+    assert record["seed"] == 4
+    assert record["caveat"] == TRACE_CLASS_CAVEAT
+    assert "AGENT-RELATIVE" in TRACE_CLASS_CAVEAT
+    assert "NAMED baseline" in TRACE_CLASS_CAVEAT
+
+
+def test_trace_class_outranks_both_detections_and_episode_role():
+    """Precedence, asserted rather than assumed."""
+    label = label_trace(
+        trace_class=TraceClass.CHAOS_SURVIVED,
+        agent_id="competent",
+        fired_detection_ids=["d1"],
+        incident_detection_ids=["d1"],
+        provenance=EpisodeProvenance(scenario="s", role="chaos"),
+    )
+    assert label.source == LabelSource.TRACE_CLASS
+    assert label.outcome is TraceOutcome.PASSING, (
+        "a cited Detection firing must not override a measured chaos_survived"
+    )
+    assert label.fired_detection_ids == ("d1",), "the firing is still recorded"
+
+
+def test_the_outcome_a_trace_class_implies_satisfies_the_contract():
+    """ForensicTrace validates trace_class.outcome == outcome, so the labeller must agree."""
+    from nl2vf.contracts import ForensicTrace, SpanKind, SpanNode, WorkloadId
+
+    for cls in TraceClass:
+        label = label_trace(trace_class=cls, agent_id="competent", seed=1)
+        trace = ForensicTrace(
+            trace_id="a" * 32,
+            workflow_name="nl2vf_ops_sql_agent_v2",
+            workload=WorkloadId.OPS_SQL_AGENT,
+            outcome=label.outcome,
+            trace_class=cls,
+            agent_id="competent",
+            seed=1,
+            root_span=SpanNode(span_id="s", kind=SpanKind.WORKFLOW, name="root"),
+        )
+        assert trace.trace_class is cls
