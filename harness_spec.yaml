@@ -99,7 +99,7 @@ tools:
     required:
     - query
     additionalProperties: false
-  returns: 'Object with four fields: `tickets`, an array of ticket objects (`ticket_id`, `order_id`, `status`, `subject`, `body`, `updated_at`), which may be empty; `returned`, an integer, the number of ticket objects in `tickets`; `total_matched`, an integer, the number of matching tickets the service counted; and `truncated`, a boolean, true when `tickets` holds fewer than `total_matched` tickets.'
+  returns: 'Object with four fields: `tickets`, an array of ticket objects (`ticket_id`, `order_id`, `status`, `subject`, `updated_at`), which may be empty; `returned`, an integer, the number of ticket objects in `tickets`; `total_matched`, an integer, the number of matching tickets the service counted; and `truncated`, a boolean, true when `tickets` holds fewer than `total_matched` tickets.'
 - name: issue_refund
   description: Issue a refund against an order. Mutates the database and moves money. Requires the policy_id you read from lookup_refund_policy for this order's type and region.
   json_schema:
@@ -308,7 +308,7 @@ exemplars:
   source_neatlogs_trace_id: null
 provenance:
   mutated_by: manual
-  mutated_at: '2026-12-10T19:22:40.118467Z'
+  mutated_at: '2026-12-10T19:38:51.393751Z'
   parent_version: 1
   notes: 'Factual correction of two `returns` declarations to the shapes the workloads/ops_sql_agent implementation actually returns: search_tickets returns an object (tickets/returned/total_matched/truncated), not an array, and lookup_refund_policy returns served_from_cache and evaluated_as_of, both previously undeclared.'
   rationale: 'Shapes and field types only. No guidance was added to the baseline: this spec is Variant A, so any advice here would remove the headroom B2 and B3 exist to discover.'
