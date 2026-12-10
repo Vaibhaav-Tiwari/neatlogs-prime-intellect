@@ -65,7 +65,7 @@ packages = ["nl2vf", "workloads"]
 # OTLP with zero export failures (a real trace was sent and read back) and both libraries
 # import in the same interpreter. If an AutoGen workload is ever added, this override has
 # to be revisited -- see docs/PREFLIGHT.md section 12.8.
-override-dependencies = ["protobuf>=6.31.1"]
+override-dependencies = ["protobuf>=6.31.1,<7"]
 
 [dependency-groups]
 dev = [

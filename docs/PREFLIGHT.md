@@ -606,6 +606,20 @@ sends `span.set_attribute("neatlogs.span.kind", openinference_kind.lower())` —
 `vector`, `mcp` appear nowhere in the SDK as span-kind values. The table above is
 measured, and is the only way to obtain it.
 
+> **This table is now machine-readable.** It was promoted into `nl2vf.contracts` by PR
+> #10 as `SPAN_KIND_ROWS`, `READ_PATH_SPELLING`, `SEARCH_PATH_SPELLING`,
+> `DECORATOR_ACCEPTED_KINDS`, `RECEIVABLE_KINDS` and `resolve_span_kind()`. **Import from
+> there rather than re-typing this table** — the prose here is the evidence, the contracts
+> are the source of truth, and `tests/test_span_kind_table_matches_measurement.py`
+> restates the measured values as literals and asserts them against the contracts so the
+> two cannot drift.
+>
+> One boundary worth keeping explicit: of the 15 read-path spellings in the contracts, 13
+> are probe-confirmed (the 12 accepted kinds plus `log`). `llm` and `task` are **inferred,
+> not measured** — neither can be authored through `@neatlogs.span`, so they only arrive
+> via auto-instrumentation and were never observed in this round-trip. They are almost
+> certainly right; they are simply not evidence yet.
+
 > **For the extractor's normalizer (Agent 2).** The two MCP read paths disagree on
 > **both casing and naming for the same span**, confirmed against one trace:
 > `get_trace_context` returns lowercase, renamed types; `search_traces` returns the
@@ -1918,3 +1932,105 @@ uv run vf-run <taskset> -n 1 -r 1 \
   -m claude-haiku-4-5-20251001 \
   --client.base_url "$ANTHROPIC_BASE_URL/v1" --client.api-key-var SOME_UNUSED_VAR
 ```
+
+### 12.7a Two checks CI cannot run yet (needs `workflows` permission)
+
+GitHub Actions CI is live at `.github/workflows/ci.yml`, but the GitHub App that pushes
+these branches holds no `workflows` permission, so a push that touches that file is
+rejected outright:
+
+```
+! [remote rejected] HEAD -> ao/<branch> (refusing to allow a GitHub App to create or
+  update workflow `.github/workflows/ci.yml` without `workflows` permission)
+```
+
+So the two checks below cannot be added to the workflow from an agent branch. Both are
+covered another way, and a maintainer can wire them in with one edit when convenient.
+
+**1. The harness id resolves from a non-editable install.** The regression this guards is
+described in §12.5: `nl2vf_harness.py` lives at the repo root, so an editable install
+puts it on `sys.path` and `import nl2vf_harness` succeeds *whether or not the wheel ships
+it* — which is exactly how the original `include` bug passed every local check while
+producing a wheel containing the shim zero times.
+
+- Covered in CI today by `tests/test_wheel_packaging.py`, which inspects the built
+  wheel's contents (the one thing an editable install cannot fake) and runs in the
+  default `uv run pytest -q` step with no extras and no network.
+- The heavier end-to-end form — build, install into a throwaway venv non-editably,
+  resolve the id from outside the repo — is `tools/check_wheel_install.sh`. It needs the
+  network, so it is a script rather than a default test. Verified to fail on the old
+  config and pass on the fixed one.
+
+**2. The `verifiers` glue tests.** `tests/test_harness_prompt_fidelity.py` and
+`tests/test_backend.py` skip without the optional extra, and the default CI sync does not
+install it — so the byte-identical-prompt guarantee (§12.5) and the honest-flag contract
+(§12.2.3) are *not* currently checked by CI. Run them with:
+
+```bash
+uv sync --locked --extra verifiers
+uv run pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py \
+  tests/test_wheel_packaging.py
+tools/check_wheel_install.sh
+```
+
+A maintainer adding these as workflow steps closes both gaps. Until then, treat a green
+CI run as *not* having checked the prompt-fidelity guarantee.
+
+### 12.8 The `protobuf` override, and why `neatlogs` + `verifiers` need one
+
+Declaring the optional `verifiers` extra alongside Workload 1's `neatlogs` dependency
+makes `uv lock` fail outright:
+
+```console
+$ uv lock
+error: No solution found when resolving dependencies
+  Because verifiers>=0.5.0 depends on prime-sandboxes>=0.5.20 and prime-sandboxes>=0.5.20
+  depends on protobuf>=6.31.1, we can conclude that verifiers>=0.5.0 depends on
+  protobuf>=6.31.1.
+  And because all of: autogen-core>=0.5.0,<=0.6.2 / autogen-core>=0.6.4 depend on
+  protobuf>=5.29.3,<5.30.dev0 ... and openinference-instrumentation-autogen-agentchat>=0.1.6
+  depends on autogen-core>=0.5.0 ... we can conclude that neatlogs>=1.4.32 and
+  nl2vf[verifiers] are incompatible.
+```
+
+The two libraries genuinely cannot share an environment under their declared ranges:
+`verifiers` needs `protobuf>=6.31.1`, and `neatlogs` transitively caps it below `5.30`.
+
+The cap does not come from `neatlogs` itself. It comes from `autogen-core`, pulled in by
+`openinference-instrumentation-autogen-agentchat` — a neatlogs *instrumentation* module
+for AutoGen, a framework this project never imports. So
+`[tool.uv] override-dependencies = ["protobuf>=6.31.1,<7"]` is a no-op for every code
+path nl2vf exercises, and it is the minimal fix: the alternative is dropping the extra,
+which would leave the `verifiers` glue unresolvable and its tests permanently skipped.
+The upper bound is deliberate — `>=6.31.1` alone floats to protobuf 7.x, whereas `<7`
+lands on 6.33.6, the lowest major `verifiers` will accept and the closest to what both
+ecosystems were built against. (Both were measured; 7.37.0 also worked.)
+
+Verified rather than assumed, because an override that broke OTLP export would be a
+silent failure of invariant 4:
+
+```console
+$ uv sync --locked                       # default: no extra
+protobuf: 6.33.6   neatlogs: 1.4.32   verifiers present: False
+$ uv sync --locked --extra verifiers
+protobuf: 6.33.6   neatlogs: 1.4.32   verifiers: 0.5.0
+
+$ # a real trace sent through the overridden protobuf, then read back
+protobuf = 6.33.6
+TRACE_ID = a362937bd3833d7bff224c52526fa608
+FLUSH = True
+EXPORT_FAILURES = {"span_export_failures": 0, "log_export_failures": 0,
+                   "span_queue_drops": 0, "log_queue_drops": 0, ...}
+```
+
+Zero export failures, so `neatlogs` ingest is unaffected (and per §6.3, the diagnostics
+are the thing to check — `flush()` alone would have returned `True` either way).
+
+For the record, the override's only effect on the lockfile is protobuf itself:
+`opentelemetry-sdk` and `opentelemetry-exporter-otlp-proto-common` resolve to 1.46.1
+both with and without it, so the OTel deprecation warnings the suite emits are
+pre-existing on `main` and not a consequence of this change.
+
+**Revisit this if an AutoGen workload is ever added**: at that point `autogen-core` would
+be imported for real and its `protobuf<5.30` cap would stop being decorative. The
+override is recorded in `pyproject.toml` with the same reasoning.
