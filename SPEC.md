@@ -613,12 +613,20 @@ resource scopes — `billing:read`, `configuration:write`, `context:read`, `dete
 **[unverified]** how many scopes a given live `whoami` reports — so do not assert on a count
 of 6, or on any count.
 
-**[verified — gateway agent]** An earlier revision of this paragraph listed ten scopes and
-**omitted `configuration:write`**, which is the **most-referenced scope in the Neatlogs CLI
-bundle** and the scope that **gates Detection authoring** — so it gates reward Layer 1
-Detection parity and Gate 2A, the two things the whole compiler is measured by. Omitting it
-was the difference between "we have a scope list" and "we have the scope that matters". See
-**§9.24** for the login that actually works and for the invariant-6 bypass that
+> **Edit disclosure — this paragraph was changed in place.** The list above previously read
+> "**10** resource scopes" and enumerated ten, **omitting `configuration:write`**. That count
+> and that enumeration are what a reader of an earlier revision saw. This is recorded as an
+> **incompleteness fix, not a retraction** (§9.0): the ten scopes it named were all real and
+> remain in the list, and nothing it asserted was false — the list was simply short by the one
+> entry that mattered most. No claim has been withdrawn, so nothing is struck through; if the
+> original claim had been *wrong* rather than *incomplete*, §9.0 would require it to stay
+> visible with a pointer to its retraction instead.
+
+**[verified — gateway agent]** `configuration:write` is the **most-referenced scope in the
+Neatlogs CLI bundle** and the scope that **gates Detection authoring** — so it gates reward
+Layer 1 Detection parity and Gate 2A, the two things the whole compiler is measured by.
+Omitting it was the difference between "we have a scope list" and "we have the scope that
+matters". See **§9.24** for the login that actually works and for the invariant-6 bypass that
 `configuration:write` opens.
 
 ---
@@ -1199,11 +1207,18 @@ SPEC.md §3 invariant 6 reads as though an authored Detection draft *cannot* sel
    endpoint approves "the exact reviewed actor-bound revision", but nothing makes the
    approving actor a *different* actor from the authoring one.
 
-**Mitigation, already in code:** the gateway agent's `api_guard.py` **refuses both calls**,
-and does so with an **allowlist of permitted mutations** rather than a denylist — so a write
-surface nobody has thought of yet **fails closed** instead of being permitted by omission.
-That is the right shape, and it is the same lesson as the trace-id allowlist in
-`nl2vf/firewall.py`: a denylist of known-bad loses to a platform that adds surfaces.
+**Mitigation — written, and pending in PR #9, not yet on `main`:** the gateway agent's
+`api_guard.py` **refuses both calls**, and does so with an **allowlist of permitted
+mutations** rather than a denylist — so a write surface nobody has thought of yet **fails
+closed** instead of being permitted by omission. That is the right shape, and it is the same
+lesson as the trace-id allowlist in `nl2vf/firewall.py`: a denylist of known-bad loses to a
+platform that adds surfaces.
+
+Stated with its location on purpose. Until PR #9 merges **the bypass is open on `main`**, and
+a reader who took "already in code" at face value would have checked `main`, found no
+`api_guard.py`, and had no way to tell whether the claim was stale or simply wrong. §9's
+entire value is that every claim is checkable, so a forward reference has to announce itself
+as one.
 
 **Record this plainly:** invariant 6 holds in this project **because an agent chose to forbid
 itself**, not because the API prevents it. Any new code path that can author or activate a
