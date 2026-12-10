@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from nl2vf.runtime.sandbox import (
+    IsolationSupport,
     IsolationUnavailable,
     Route,
     Sandbox,
@@ -31,6 +32,21 @@ from nl2vf.runtime.sandbox import (
 )
 
 SUPPORT = isolation_support()
+
+# Pure-policy tests must not depend on the host: GitHub runners have no user
+# namespaces, so a real `Sandbox(...)` raises there. This synthetic support lets those
+# tests construct one anywhere. It is never used by a test that actually executes
+# anything -- those are skip-marked on the real SUPPORT below.
+FULL_SUPPORT = IsolationSupport(
+    unshare=True,
+    socat=True,
+    user_namespace=True,
+    network_namespace=True,
+    mount_namespace=True,
+    pid_namespace=True,
+    pivot_root=True,
+    detail="synthetic (tests)",
+)
 
 needs_netns = pytest.mark.skipif(
     not SUPPORT.can_deny_egress,
@@ -447,13 +463,21 @@ def test_env_allowlist_drops_host_credentials() -> None:
 
 
 def test_child_env_applies_the_allowlist() -> None:
-    """Unit-level, so the policy is checked even where namespaces are unavailable."""
+    """Unit-level, and genuinely host-independent via ``FULL_SUPPORT``.
+
+    An earlier version claimed to be host-independent while still calling the real
+    constructor, so it passed locally and failed on a GitHub runner (no user namespaces).
+    """
     base = {"KEEP": "1", "NEATLOGS_PROJECT_AUTH_KEY": "secret", "PATH": "/bin"}
-    assert Sandbox(env_allowlist=("KEEP",)).child_env(base) == {"KEEP": "1", "PATH": "/bin"}
+
+    def sandbox(**kwargs: object) -> Sandbox:
+        return Sandbox(support=FULL_SUPPORT, **kwargs)  # type: ignore[arg-type]
+
+    assert sandbox(env_allowlist=("KEEP",)).child_env(base) == {"KEEP": "1", "PATH": "/bin"}
     # None means "inherit unchanged" -- the documented default, not a silent filter.
-    assert Sandbox().child_env(base) == base
+    assert sandbox().child_env(base) == base
     # An empty allowlist still keeps PATH, or the restricted root cannot exec anything.
-    assert Sandbox(env_allowlist=()).child_env(base) == {"PATH": "/bin"}
+    assert sandbox(env_allowlist=()).child_env(base) == {"PATH": "/bin"}
 
 
 def test_task_view_requires_pivot_root_support(task_dir: Path) -> None:
@@ -478,8 +502,17 @@ def test_pid_isolation_is_refused_when_unavailable() -> None:
 
 
 def test_relative_paths_are_rejected() -> None:
+    """A caller bug must raise the same way on every host, capable or not.
+
+    Checked without ``FULL_SUPPORT`` on purpose: argument validation runs before the
+    host-capability checks, so this is the assertion that pins that ordering.
+    """
     with pytest.raises(ValueError, match="must be absolute"):
         Sandbox(task_view=("relative/path",))
+    with pytest.raises(ValueError, match="requires isolate_filesystem"):
+        Sandbox(tmpfs_paths=("/tmp/x",))
+    with pytest.raises(ValueError, match="must be identifiers"):
+        Sandbox(env_allowlist=("BAD;rm -rf /",))
 
 
 @needs_netns
