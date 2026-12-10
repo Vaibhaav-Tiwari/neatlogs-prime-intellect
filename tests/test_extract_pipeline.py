@@ -543,3 +543,84 @@ def test_same_sealed_split_yields_the_same_idempotency_keys(tmp_path: Path):
     assert [b.idempotency_key for b in first.batches] == [
         b.idempotency_key for b in second.batches
     ]
+
+
+# ---------------------------------------------------------------------------------------
+# Pushed incidents (POST /incidents/external), scoped in nl2vf/extract/INCIDENT_PUSH.md
+# ---------------------------------------------------------------------------------------
+
+
+def pushed_incident_card(trace_ids: list[str]) -> dict:
+    """A triage card shaped the way a pushed `incident_loop` signal would surface.
+
+    Built from the field-level mapping between ``POST /incidents/external``'s payload and the
+    triage card shape measured on the 11 real cards. The distinguishing features versus an
+    agent-investigated card: ``source`` is ``incident_loop`` rather than ``neatlogs_agent``,
+    and there is **no ``thread_id``** -- the push payload carries no investigation thread --
+    so ``triage_get_investigation`` cannot be called and ``triage_list_steps`` is empty.
+    """
+    return {
+        "triage_id": "11111111-2222-3333-4444-555555555555",
+        "title": "Refund issued outside the applicable policy window",
+        "status": "draft",
+        "severity": "high",
+        "category": "prompt",
+        "triage_label": "guardrail_bypass",
+        "workflow_name": OPS,
+        "source": "incident_loop",
+        "thread_id": None,
+        "root_cause": "The agent refunded an order 31 days after delivery under a 30-day window.",
+        "linked_trace_ids": trace_ids,
+        "confidence": 0.7,
+        "confidence_factors": {"evidence_strength": 0.9, "detection_alignment": 0.8},
+        "created_at": "2026-12-10 18:00:00.000000+00:00",
+    }
+
+
+def test_pipeline_handles_a_pushed_incident_with_no_investigation_thread():
+    """Would the pipeline work unchanged against pushed incidents? For this shape, yes.
+
+    A pushed incident has no investigation thread, so the two investigation tools contribute
+    nothing. The bundle must still build from the card's own narrative and linked traces.
+    """
+    results, traces = recorded_population()
+    chaos_ids = [
+        t for t, p in traces.items()
+        if "role=chaos" in json.dumps(p) and "refund_window_boundary_day_31" in json.dumps(p)
+    ]
+    assert chaos_ids, "expected a chaos trace to cite"
+    card = pushed_incident_card(chaos_ids)
+    server = build_server(results=results, traces=traces, triage_cards=[card])
+    # Make the investigation tools behave as they would for a card with no thread.
+    server.handlers["triage_get_investigation"] = lambda _a: rpc_error("no investigation thread")
+    server.handlers["triage_list_steps"] = lambda _a: {"steps": []}
+    result = run(server)
+
+    bundles = [b for b in result.bundles if b.incident_id.startswith("triage:")]
+    assert len(bundles) == 1, f"expected the pushed incident to extract: {result.unextractable}"
+    bundle = bundles[0]
+    assert bundle.workflow_name == OPS
+    assert bundle.failing_traces, "linked_trace_ids must become failing traces"
+    assert bundle.investigation_steps == [], "a pushed incident has no reasoning trail"
+    assert "31 days" in bundle.brief, "the card's own root_cause must carry the brief"
+    # No thread id, so the investigation tool must never have been called with one.
+    assert server.tool_calls("triage_get_investigation") == []
+
+
+def test_pushed_incident_still_gets_controls_mined():
+    """The control miner keys off the traces, not the incident's provenance."""
+    results, traces = recorded_population()
+    chaos_ids = [
+        t for t, p in traces.items()
+        if "role=chaos" in json.dumps(p) and "refund_window_boundary_day_31" in json.dumps(p)
+    ]
+    card = pushed_incident_card(chaos_ids)
+    server = build_server(results=results, traces=traces, triage_cards=[card])
+    server.handlers["triage_get_investigation"] = lambda _a: rpc_error("none")
+    server.handlers["triage_list_steps"] = lambda _a: {"steps": []}
+    result = run(server)
+    bundle = next(b for b in result.bundles if b.incident_id.startswith("triage:"))
+    assert bundle.control_traces, "a pushed incident must still pair with matched controls"
+    mining = next(m for m in result.control_mining if m.incident_id == bundle.incident_id)
+    accepted = {m["scenario"] for m in mining.as_record()["matches"] if m["accepted"]}
+    assert accepted == {ORACLE_PAIRS["refund_window_boundary_day_31"]}
