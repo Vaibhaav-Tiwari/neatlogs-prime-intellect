@@ -58,6 +58,7 @@ from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH, write_holdout_lock
 
 __all__ = [
     "DEFAULT_SPLIT_SEED",
+    "LABEL_PROVENANCE_CAVEAT",
     "HoldoutLockExistsError",
     "SPLIT_ALGORITHM_ID",
     "SplitPlan",
@@ -76,6 +77,23 @@ the committed artifacts alone and an auditor can re-derive it from a clean clone
 
 SPLIT_ALGORITHM_ID = "nl2vf-stratified-60-40-v1"
 """Identifies the partition algorithm in the lock note, so a future change is visible."""
+
+LABEL_PROVENANCE_CAVEAT = (
+    "LABEL PROVENANCE: outcome labels in this split are ARM labels, not production verdicts. "
+    "'failing' means the trace is a run of the scenario under which the incident's failure "
+    "mode is reachable; 'passing' means it is the matched healthy run. No Neatlogs Detection "
+    "discriminates agent failure on this workflow (the only one that fires, 'Execution "
+    "Failed', marks an injected HTTP fault), and the traces carry no pass/fail verdict, so a "
+    "true verdict must come from reward Layer 2 at grading time. Measured on the 55-trace "
+    "live corpus: the arm labels are wrong in BOTH directions -- most 'failing' chaos traces "
+    "contain correct agent behaviour, and at least one 'passing' control trace contains a "
+    "genuine over-refusal. Do not read this split as 27 observed failures."
+)
+"""The caveat written into the lock so it travels with the frozen split.
+
+This exists because ``holdout_lock.json`` is the artifact later readers will trust absolutely,
+and the labels under it are weaker than they look. See ``nl2vf/extract/DETECTIONS.md``.
+"""
 
 
 class HoldoutLockExistsError(RuntimeError):
@@ -123,6 +141,8 @@ class SplitPlan:
     holdout_trace_ids: list[str] = field(default_factory=list)
     strata: list[dict[str, object]] = field(default_factory=list)
     algorithm: str = SPLIT_ALGORITHM_ID
+    label_caveat: str = LABEL_PROVENANCE_CAVEAT
+    """Written into the lock's ``note``. Set to ``""`` only if labels become real verdicts."""
 
     @property
     def total(self) -> int:
@@ -146,8 +166,14 @@ class SplitPlan:
         Records the achieved fraction alongside the target so the lock's own
         ``holdout_fraction`` field -- which is the *parameter*, and is what the digest covers
         -- is never mistaken for a measurement of the split.
+
+        It also carries :data:`LABEL_PROVENANCE_CAVEAT` when the splitter was given one.
+        Whoever opens ``holdout_lock.json`` months from now will treat it as ground truth, so
+        the limits of the labels underneath it have to be written into the file rather than
+        living in a report nobody reads again. ``note`` is explicitly *not* covered by the
+        digest (see :data:`nl2vf.firewall.CANONICALIZATION`), so carrying it costs nothing.
         """
-        return (
+        line = (
             f"{self.algorithm}; seed={self.seed}; "
             f"holdout_fraction_target={self.holdout_fraction}; "
             f"holdout_fraction_achieved={self.achieved_holdout_fraction:.4f} "
@@ -156,6 +182,9 @@ class SplitPlan:
             f"{len(self.strata)} stratum/strata; {len(self.compile_trace_ids)} compile / "
             f"{len(self.holdout_trace_ids)} holdout"
         )
+        if self.label_caveat:
+            line = f"{line}. {self.label_caveat}"
+        return line
 
     def as_record(self) -> dict[str, object]:
         return {

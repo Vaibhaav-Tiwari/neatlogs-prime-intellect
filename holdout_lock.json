@@ -63,6 +63,6 @@
   ],
   "holdout_fraction": 0.4,
   "neatlogs_dataset_id": null,
-  "created_at": "2026-12-10T17:10:25.204982Z",
-  "note": "nl2vf-stratified-60-40-v1; seed=20261210; holdout_fraction_target=0.4; holdout_fraction_achieved=0.4545 (small strata are clamped to keep both splits non-empty, so the achieved share exceeds the target); stratified by (incident_id, outcome) across 24 stratum/strata; 30 compile / 25 holdout"
+  "created_at": "2026-12-10T17:27:45.903889Z",
+  "note": "nl2vf-stratified-60-40-v1; seed=20261210; holdout_fraction_target=0.4; holdout_fraction_achieved=0.4545 (small strata are clamped to keep both splits non-empty, so the achieved share exceeds the target); stratified by (incident_id, outcome) across 24 stratum/strata; 30 compile / 25 holdout. LABEL PROVENANCE: outcome labels in this split are ARM labels, not production verdicts. 'failing' means the trace is a run of the scenario under which the incident's failure mode is reachable; 'passing' means it is the matched healthy run. No Neatlogs Detection discriminates agent failure on this workflow (the only one that fires, 'Execution Failed', marks an injected HTTP fault), and the traces carry no pass/fail verdict, so a true verdict must come from reward Layer 2 at grading time. Measured on the 55-trace live corpus: the arm labels are wrong in BOTH directions -- most 'failing' chaos traces contain correct agent behaviour, and at least one 'passing' control trace contains a genuine over-refusal. Do not read this split as 27 observed failures."
 }
