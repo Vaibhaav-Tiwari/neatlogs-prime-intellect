@@ -97,6 +97,8 @@ described schema rather than a captured file. An entry whose id cannot be found 
 never skipped silently** -- see :attr:`ManifestSelection.unusable_entries`.
 """
 
+_TRACE_CLASS_KEYS = ("trace_class", "traceClass", "class")
+_AGENT_KEYS = ("agent_id", "agentId", "agent", "baseline_agent")
 _PAIR_KEYS = ("pair", "pair_id", "pairs_with", "control_of", "scenario_pair")
 _SEED_KEYS = ("seed", "episode_seed")
 _ROLE_KEYS = ("role", "arm")
@@ -119,6 +121,17 @@ class EpisodeManifestEntry:
     role: str | None = None
     pair: str | None = None
     seed: str | None = None
+    trace_class: str | None = None
+    """The 2x2 class. **Only the manifest has this** -- the traces do not carry it.
+
+    Verified on the live v2 namespace: a v2 trace's spans expose scenario, role, family, seed
+    and ``pairs_with``, but nothing about whether the agent passed. So ``trace_class`` cannot
+    be recovered from Neatlogs, and without it the only fallback is ``role=chaos -> failing``,
+    which would mislabel all 29 ``chaos_survived`` episodes as incidents.
+    """
+    agent_id: str | None = None
+    """Who produced the episode. Required alongside ``trace_class`` -- the class is relative
+    to it."""
     clock_observable: bool | None = None
     clock_evidence: object = None
     clock_gate_retries: int | None = None
@@ -164,6 +177,14 @@ class ManifestSelection:
             "clock_observable_false": sum(
                 1 for e in self.entries if e.clock_observable is False
             ),
+            "trace_class_counts": {
+                cls: sum(1 for e in self.entries if e.trace_class == cls)
+                for cls in sorted({e.trace_class for e in self.entries if e.trace_class})
+            },
+            "entries_without_trace_class": sum(
+                1 for e in self.entries if not e.trace_class
+            ),
+            "agent_ids": sorted({e.agent_id for e in self.entries if e.agent_id}),
             "clock_gate_retries_total": sum(
                 e.clock_gate_retries or 0 for e in self.entries
             ),
@@ -225,6 +246,8 @@ def load_manifest(path: Path | str) -> ManifestSelection:
         seen.add(trace_id)
         retries = payload.get("clock_gate_retries")
         clock = payload.get("clock_observable")
+        raw_class = _first(payload, _TRACE_CLASS_KEYS)
+        raw_agent = _first(payload, _AGENT_KEYS)
         selection.entries.append(
             EpisodeManifestEntry(
                 trace_id=trace_id,
@@ -232,6 +255,8 @@ def load_manifest(path: Path | str) -> ManifestSelection:
                 role=_as_str(_first(payload, _ROLE_KEYS)),
                 pair=_as_str(_first(payload, _PAIR_KEYS)),
                 seed=_as_str(_first(payload, _SEED_KEYS)),
+                trace_class=_as_str(raw_class),
+                agent_id=str(raw_agent).strip() if raw_agent else None,
                 clock_observable=clock if isinstance(clock, bool) else None,
                 clock_evidence=payload.get("clock_evidence"),
                 clock_gate_retries=retries if isinstance(retries, int) else None,
