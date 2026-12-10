@@ -216,6 +216,51 @@ def summarize(records: list[EpisodeRecord]) -> dict[str, Any]:
     }
 
 
+ORACLE_MARKERS = (
+    ".meta",
+    "example.py",
+    ".benchmarks",
+    "polyglot",
+)
+"""Substrings that, in a recorded tool input, would mean the agent reached outside its
+workspace toward the benchmark checkout -- where the reference solutions live."""
+
+
+def oracle_access_findings(episodes_dir: Path) -> list[dict[str, Any]]:
+    """Audit recorded tool calls for any reach toward the reference solutions.
+
+    The agent's workspace never contains ``.meta/``, but without a container runtime its
+    ``Bash`` tool is not jailed to that directory, so in principle it could go looking for
+    ``example.py`` in the pinned checkout. A pass obtained that way would not be organic.
+    This reads what the agent actually did and reports every suspicious tool input.
+
+    An empty result is evidence; it is not a guarantee, since a sufficiently indirect
+    command would not match a substring. It is the strongest check available without a
+    sandbox, and it is run over every episode.
+    """
+    findings: list[dict[str, Any]] = []
+    for path in sorted(Path(episodes_dir).glob("*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            findings.append({"episode": path.stem, "problem": f"unreadable artifact: {exc}"})
+            continue
+        run = payload.get("agent_run") or {}
+        for call in run.get("tool_calls") or []:
+            blob = json.dumps(call.get("input") or {})
+            for marker in ORACLE_MARKERS:
+                if marker in blob:
+                    findings.append(
+                        {
+                            "episode": path.stem,
+                            "tool": call.get("name"),
+                            "marker": marker,
+                            "input": blob[:300],
+                        }
+                    )
+    return findings
+
+
 def write_episode_artifact(directory: Path, record: EpisodeRecord, extra: dict[str, Any]) -> Path:
     """Write the full per-episode detail (tool timings, test output) atomically."""
     directory = Path(directory)

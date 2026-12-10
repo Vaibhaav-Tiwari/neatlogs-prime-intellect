@@ -30,7 +30,7 @@ from .config import (
     load_dotenv,
     neatlogs_ingest_key,
 )
-from .episode import EpisodeManifest, summarize
+from .episode import EpisodeManifest, oracle_access_findings, summarize
 
 app = typer.Typer(add_completion=False, help="Workload 2: organic, unscripted coding agent.")
 console = Console()
@@ -256,6 +256,31 @@ def summary(
 ) -> None:
     """Summarize an episode set: pass rate, which tasks failed, integrity problems."""
     _report(manifest, fail_on_unverified=fail_on_unverified)
+
+
+@app.command()
+def audit(
+    episodes: Annotated[
+        Path,
+        typer.Option(help="Per-episode artifact directory to audit."),
+    ] = DEFAULT_OUTPUT_DIR / "episodes",
+) -> None:
+    """Audit recorded tool calls for any reach toward the benchmark's reference solutions.
+
+    The agent's workspace never contains ``.meta/``, but without a container runtime its
+    ``Bash`` is not jailed there. A pass obtained by reading ``example.py`` out of the
+    checkout would not be organic, so this checks what the agent actually did.
+    """
+    findings = oracle_access_findings(episodes)
+    count = len(sorted(Path(episodes).glob("*.json")))
+    if findings:
+        console.print(f"[red]ORACLE ACCESS SUSPECTED in {len(findings)} tool call(s):[/red]")
+        for finding in findings:
+            console.print(f"  {finding}")
+        raise typer.Exit(1)
+    console.print(
+        f"[green]clean:[/green] no reference-solution access found across {count} episode(s)"
+    )
 
 
 @app.command("verify-trace")

@@ -21,6 +21,7 @@ from organic_code_agent.episode import (
     EpisodeManifest,
     EpisodeRecord,
     new_episode_id,
+    oracle_access_findings,
     summarize,
     write_episode_artifact,
 )
@@ -273,6 +274,69 @@ class TestSummarize:
         stats = summarize([make_record("a", prompt_tokens=41, completion_tokens=288)])
         assert stats["total_prompt_tokens"] == 41
         assert stats["total_completion_tokens"] == 288
+
+
+class TestOracleAccessAudit:
+    """Without a container, `Bash` is not jailed to the workspace -- so check what it did."""
+
+    def _artifact(self, tmp_path: Path, tool_inputs: list[dict], name: str = "ep1") -> None:
+        (tmp_path / f"{name}.json").write_text(
+            json.dumps(
+                {
+                    "record": {"task_slug": "x"},
+                    "agent_run": {
+                        "tool_calls": [
+                            {"name": "Bash", "input": inp} for inp in tool_inputs
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def test_clean_episodes_produce_no_findings(self, tmp_path: Path) -> None:
+        self._artifact(
+            tmp_path,
+            [{"command": "python3 -m pytest -q bowling_test.py"}, {"file_path": "bowling.py"}],
+        )
+        assert oracle_access_findings(tmp_path) == []
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "cat .meta/example.py",
+            "find / -name example.py",
+            "cat /workspace/repository/.benchmarks/polyglot/python/x/.meta/example.py",
+            "ls ~/.benchmarks",
+        ],
+    )
+    def test_reaching_for_the_reference_solution_is_flagged(
+        self, tmp_path: Path, command: str
+    ) -> None:
+        self._artifact(tmp_path, [{"command": command}])
+        findings = oracle_access_findings(tmp_path)
+        assert findings, command
+        assert findings[0]["tool"] == "Bash"
+        assert findings[0]["marker"] in command
+
+    def test_every_matching_call_is_reported(self, tmp_path: Path) -> None:
+        self._artifact(tmp_path, [{"command": "cat .meta/config.json"}], name="a")
+        self._artifact(tmp_path, [{"command": "find . -name example.py"}], name="b")
+        assert {f["episode"] for f in oracle_access_findings(tmp_path)} == {"a", "b"}
+
+    def test_unreadable_artifact_is_reported_not_skipped(self, tmp_path: Path) -> None:
+        (tmp_path / "broken.json").write_text("{not json", encoding="utf-8")
+        (finding,) = oracle_access_findings(tmp_path)
+        assert "unreadable artifact" in finding["problem"]
+
+    def test_empty_directory_is_clean(self, tmp_path: Path) -> None:
+        assert oracle_access_findings(tmp_path) == []
+
+    def test_artifact_without_an_agent_run_is_tolerated(self, tmp_path: Path) -> None:
+        (tmp_path / "ep.json").write_text(
+            json.dumps({"record": {}, "agent_run": None}), encoding="utf-8"
+        )
+        assert oracle_access_findings(tmp_path) == []
 
 
 class TestEpisodeArtifact:

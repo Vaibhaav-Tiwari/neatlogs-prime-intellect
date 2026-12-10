@@ -63,7 +63,70 @@ kind of difficulty tuning this workload must not do.
 
 ## Results
 
-<!-- RESULTS -->
+Run of 2026-12-10, all 34 declared tasks, `claude-haiku-4-5-20251001`, Claude Code
+`2.1.337` (the SDK's bundled CLI). Manifest: [`runs/episodes.jsonl`](runs/episodes.jsonl).
+
+| | |
+| :-- | :-- |
+| Episodes | **34 / 34** attempted, 0 harness errors |
+| **Pass rate** | **34 passed, 0 failed → 100 %** |
+| Benchmark assertions | 584 passed, 0 failed |
+| Traces verified retrievable | **34 / 34** |
+| Spans recorded | 914 total; 22 / 26 / 50 per trace (min / median / max) |
+| Agent turns | 7 / 9 / 21 per episode |
+| Tool calls | 287 total (`Read` 123, `Bash` 111, `Edit` 53) |
+| Wall clock | 2 914 s total; 57 s median, 511 s max per episode |
+| Cost | **$3.35** total; $0.077 median per episode |
+| Stop reason | `end_turn` for every episode — nothing hit the 40-turn cap |
+
+### What the failures actually were: there were none
+
+**This is a negative result and it is reported as one.** The observed pass rate is 100 %,
+so **this run produced zero organic failures**. The 34 passing episodes are usable control
+traces; there is nothing here for the compiler to compile.
+
+`integrity_problems()` reports the episode set as a broken deliverable for exactly this
+reason, and the run exits non-zero.
+
+Everything checks out as a genuine result rather than a harness artefact:
+
+- `gold-check` passes on all 34 — the harness scores these exercises correctly.
+- The fixture-level tests prove a wrong answer *is* recorded as `failed` (an
+  intentionally-wrong recorded transcript produces `outcome=failed` from the real test
+  suite), so the harness can detect failure.
+- `audit` found **no** reference-solution access across all 287 recorded tool calls, so the
+  passes were not obtained by reading `example.py` out of the checkout.
+- Network tools were denied, so they were not obtained by looking anything up.
+- 584 real assertions from the benchmark's own suites ran and passed.
+
+### Recommendation — for the orchestrator to decide
+
+Per the hard constraint, **the tasks were not made harder and will not be.** The honest
+options, with what was actually measured about each:
+
+1. **Widen the subset to the other polyglot tracks.** This is the recommended path. The
+   same pinned repo ships **JavaScript (49)**, **Go (39)** and **C++ (26)** tracks — 114
+   more tasks — and the toolchains are present here (`node` v22.24.0, `go` 1.27.4,
+   `g++` 13.3). The **Rust (30)** and **Java (47)** tracks are *not* runnable: `cargo`,
+   `rustc`, `javac` and `java` are all missing. Adapting `benchmark.py` to a second track
+   mostly means replacing the pytest invocation with that track's test command.
+2. **A cheaper/weaker model is not available on this infrastructure.**
+   `claude-haiku-4-5-20251001` is already the oldest and weakest model the relay serves
+   (its model list runs from `claude-fable-5-2` down to exactly this id, and current-gen
+   ids are 429-throttled anyway). This option is closed unless a different provider or key
+   is supplied.
+3. **Accept that this benchmark is saturated for this model** and source a harder external
+   benchmark. The strong candidates — Terminal-Bench via Harbor, SWE-bench — are blocked on
+   the missing container runtime (SPEC.md §9.16), so this needs the container question
+   answered first.
+
+Option 1 is cheap, keeps the "external benchmark, zero injected traps, declared up front"
+property intact, and only needs a declared subset rule for the new tracks before any
+episode runs.
+
+> Note for Subsystem B: the 34 verified traces here are **controls**, not incidents. Until
+> failures exist, Workload 1's injected-chaos traces are the only source of failing
+> episodes, and the `nl2vf_organic_code_agent` workflow will contain passes only.
 
 ---
 
@@ -200,10 +263,19 @@ uv run organic-code-agent run --output workloads/organic_code_agent/runs
 # cheap smoke run (a prefix of the same fixed order)
 uv run organic-code-agent run --limit 2 --output /tmp/smoke
 
-# 4. summarize, and read one trace back
+# 4. summarize, audit for oracle access, and read one trace back
 uv run organic-code-agent summary --manifest workloads/organic_code_agent/runs/episodes.jsonl
+uv run organic-code-agent audit   --episodes workloads/organic_code_agent/runs/episodes
 uv run organic-code-agent verify-trace <trace_id>
 ```
+
+`audit` re-reads every recorded tool call and fails if the agent reached toward the
+benchmark checkout (`.meta/`, `example.py`, `.benchmarks/`, `polyglot`). The agent's
+workspace never contains the reference solution, but without a container runtime its
+`Bash` is not jailed to that directory, so a pass obtained that way would not be organic.
+An empty result is evidence rather than a proof — a sufficiently indirect command would
+not match a substring — but it is the strongest check available without a sandbox, and it
+runs over every episode.
 
 The benchmark is cloned to `.benchmarks/polyglot` (gitignored) and `ensure_checkout`
 refuses to proceed if HEAD is not the pinned commit, so a stale clone can never silently
@@ -282,6 +354,7 @@ What the suite deliberately covers beyond the happy path:
 | Message parsing | unmatched tool result, error result, tool with no result recorded exactly once, `ResultMessage.usage` superseding per-turn sums |
 | Manifest | append-only verified byte-wise; corrupt row names its line number; duplicate ids; one-sided sets; verification-off vs verification-failed kept distinct |
 | Episodes | agent crash → `error` not `failed`; errored episode still recorded and still names its task and rule |
+| Oracle audit | four distinct reach-for-`example.py` commands detected; unreadable artifact reported not skipped; artifact without an `agent_run` tolerated |
 
 ---
 
@@ -298,7 +371,7 @@ workloads/organic_code_agent/
 │   ├── episode.py     # EpisodeRecord + append-only manifest + integrity checks
 │   ├── runner.py      # episode orchestration and the span tree
 │   ├── config.py      # .env / credential resolution
-│   └── cli.py         # discover | gold-check | run | summary | verify-trace
+│   └── cli.py         # discover | gold-check | run | summary | audit | verify-trace
 └── tests/             # fully offline: fixture benchmark + recorded transcripts
 ```
 
