@@ -13,11 +13,12 @@ Fail-closed by design, at the trust boundary rather than only at the comparison:
 
 * A missing ``holdout_lock.json`` raises :class:`HoldoutLockMissingError`. "No lock file"
   never means "no holdout to protect".
-* Trace ids are **rejected, never repaired**. An id carrying whitespace or control
-  characters, or one that is not already Unicode NFC, raises instead of being quietly
-  trimmed or normalized -- a near-miss id that silently stops comparing equal to the
-  holdout id it represents is exactly how a holdout leaks (see
-  :func:`nl2vf.contracts.trace_id_violation`).
+* Trace ids are **rejected, never repaired**, and validated against a positive character
+  allowlist rather than a blacklist of bad characters. An id carrying whitespace, controls,
+  or invisible/confusable characters raises instead of being quietly trimmed or normalized
+  -- a near-miss id that silently stops comparing equal to the holdout id it represents is
+  exactly how a holdout leaks (see :func:`nl2vf.contracts.trace_id_violation` and
+  :data:`nl2vf.contracts.TRACE_ID_ALLOWED_CHARS`).
 * A lock whose ids are not already in canonical form on disk raises
   :class:`HoldoutLockIntegrityError`. Hand edits are reported, not silently normalized,
   because silent repair hides tampering.
@@ -69,11 +70,19 @@ Per-id rules (enforced by nl2vf.contracts.trace_id_violation; ids are REJECTED, 
 silently repaired):
 
  1. Every id is a non-empty str. A non-str id is rejected.
- 2. An id containing any whitespace character, or any character in Unicode category C*
-    (control, format, surrogate, private-use, unassigned), is rejected -- not trimmed.
- 3. An id not already in Unicode NFC form is rejected -- not normalized. Two distinct real
-    trace ids can collide under normalization, so a fail-closed raise is always safe where
-    a silent rewrite is not.
+ 2. Every character of an id is drawn from the positive allowlist
+    nl2vf.contracts.TRACE_ID_ALLOWED_CHARS -- currently [A-Za-z0-9._:-], verified against
+    the id shapes captured in docs/PREFLIGHT.md §7.2/§8.4. Anything else is rejected, not
+    trimmed: whitespace, controls, and invisible or confusable characters alike. This is an
+    allowlist rather than a blacklist because Unicode keeps adding invisible characters
+    that are not controls (variation selectors, the Hangul filler, tag characters), and
+    each one would be a near-miss id that stops comparing equal to the holdout id it
+    represents.
+ 3. Because every allowed character is ASCII, a well-formed id is trivially already in
+    Unicode NFC, so no normalization question can arise -- strictly stronger than checking
+    NFC. Widening the allowlist to non-ASCII would require reinstating an explicit NFC
+    rejection (ids must never be normalized: two distinct real trace ids can collide under
+    normalization, and a fail-closed raise is always safe where a silent rewrite is not).
 
 Per-list rules:
 

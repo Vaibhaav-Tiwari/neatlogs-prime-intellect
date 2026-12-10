@@ -22,6 +22,7 @@ bumping :data:`SCHEMA_VERSION`; they must not loosen the strictness settings abo
 from __future__ import annotations
 
 import enum
+import re
 import unicodedata
 from collections.abc import Sequence
 from datetime import datetime
@@ -56,6 +57,8 @@ __all__ = [
     "ARTIFACT_ROOT",
     "EXPERIMENTAL_VARIANTS",
     "SCHEMA_VERSION",
+    "TRACE_ID_ALLOWED_CHARS",
+    "TRACE_ID_PATTERN",
     "AdversaryId",
     "DetectionRule",
     "DetectionRuleType",
@@ -100,6 +103,54 @@ __all__ = [
 # --------------------------------------------------------------------------------------
 
 
+TRACE_ID_ALLOWED_CHARS = "A-Za-z0-9._:-"
+"""The only characters a trace id may contain, as a regex character-class body.
+
+Deliberately a **positive allowlist, not a blacklist**. A blacklist of "whitespace plus
+Unicode category ``C*``" leaks: Unicode keeps adding characters that are invisible or
+confusable without being controls -- variation selectors (U+FE0F), the Hangul filler
+(U+3164), tag characters, future additions -- and each one is a near-miss id that could
+stop comparing equal to the holdout id it represents. An allowlist cannot acquire new
+members behind our back, so it stays correct as Unicode grows.
+
+Verified sufficient against the id shapes actually captured in ``docs/PREFLIGHT.md``:
+
+* Neatlogs ``trace_id``: 32 lowercase hex, e.g. ``7c6827e5e4cff803401f0330187f1045``
+  (PREFLIGHT §7.2).
+* Neatlogs ``span_id`` / ``parent_span_id``: 16 lowercase hex, e.g. ``e34ec02cd24e4f86``
+  (PREFLIGHT §7.2).
+* UUID forms used for project ids and ``datasets from-traces --idempotency-key``, e.g.
+  ``4df87b45-4746-48ac-9663-a1c05ed7bcdd`` (PREFLIGHT §7.2, §8.2).
+* Opaque Public API path parameters (``{traceId}``, ``{spanId}``, ``{datasetId}``,
+  ``{detectionId}``, ``{draftId}``, ``{caseId}``, ``{jobId}``, ``{experimentId}``), which
+  are URL path segments and so cannot contain whitespace or delimiters anyway
+  (PREFLIGHT §8.4).
+* Credential/id prefixes that appear in the wild (``nlsa_``, ``nloa_``) and the ``-``/``_``
+  separated synthetic ids this repository uses in fixtures.
+
+Rejecting an id Neatlogs genuinely issues would be a worse bug than the one this closes --
+it fails closed on real data while looking like success. So if a real id form ever needs
+another character, widen this constant **deliberately**, with the captured evidence and a
+test for the new shape. Do not fall back to blacklisting.
+
+Note also that every permitted character is ASCII, which is why there is no separate
+Unicode NFC rule: an all-ASCII string is trivially already in NFC, so the "two distinct ids
+collide under normalization" hazard cannot arise at all. That is strictly stronger than
+checking NFC, but it depends on the allowlist staying ASCII-only -- there is a test pinning
+that, and widening the allowlist to non-ASCII means reinstating an explicit NFC rejection.
+"""
+
+TRACE_ID_PATTERN = re.compile(rf"\A[{TRACE_ID_ALLOWED_CHARS}]+\Z")
+"""Full-match pattern for a well-formed trace id.
+
+Anchored with ``\\A``/``\\Z`` rather than ``^``/``$`` on purpose: Python's ``$`` also matches
+just before a trailing newline, so ``^...$`` would accept ``"tr-001\\n"`` -- exactly the
+padded-id bypass this module exists to prevent.
+"""
+
+_TRACE_ID_CHAR_PATTERN = re.compile(rf"[{TRACE_ID_ALLOWED_CHARS}]")
+
+
 def trace_id_violation(trace_id: object) -> str | None:
     """Return why ``trace_id`` is not a well-formed trace id, or ``None`` if it is fine.
 
@@ -108,11 +159,10 @@ def trace_id_violation(trace_id: object) -> str | None:
     and **reject rather than repair**:
 
     * must be a non-empty :class:`str`;
-    * must contain no whitespace and no Unicode category ``C*`` character (control, format,
-      surrogate, private-use, unassigned) -- padding is rejected, never trimmed;
-    * must already be in Unicode NFC form -- a non-NFC id is rejected, never normalized,
-      because two distinct real trace ids can collide under normalization and a fail-closed
-      raise is always safe where a silent rewrite is not.
+    * must match :data:`TRACE_ID_PATTERN` -- every character drawn from the positive
+      allowlist :data:`TRACE_ID_ALLOWED_CHARS`. Padding, invisible characters and confusables
+      are rejected, never trimmed or normalized, because a fail-closed raise is always safe
+      where a silent rewrite is not.
 
     The canonicalization built on top of this primitive is documented in
     :data:`nl2vf.firewall.CANONICALIZATION`; this function lives here so that
@@ -122,20 +172,22 @@ def trace_id_violation(trace_id: object) -> str | None:
         return f"{trace_id!r}: must be a string, got {type(trace_id).__name__}"
     if not trace_id:
         return "'': must not be empty"
-    for char in trace_id:
-        if char.isspace():
-            return (
-                f"{trace_id!r}: must not contain whitespace (found U+{ord(char):04X}); "
-                f"ids are rejected rather than trimmed"
-            )
-        if unicodedata.category(char).startswith("C"):
-            return (
-                f"{trace_id!r}: must not contain control or format characters "
-                f"(found U+{ord(char):04X}, category {unicodedata.category(char)})"
-            )
-    if unicodedata.normalize("NFC", trace_id) != trace_id:
-        return f"{trace_id!r}: must already be in Unicode NFC form; ids are never normalized"
-    return None
+    if TRACE_ID_PATTERN.match(trace_id):
+        return None
+
+    offender = next((char for char in trace_id if not _TRACE_ID_CHAR_PATTERN.match(char)), None)
+    if offender is None:  # pragma: no cover - unreachable while the pattern is a char class
+        return f"{trace_id!r}: does not match {TRACE_ID_PATTERN.pattern}"
+    where = f"U+{ord(offender):04X} {unicodedata.name(offender, 'unnamed character')}"
+    if offender.isspace():
+        return (
+            f"{trace_id!r}: must not contain whitespace (found {where}); "
+            f"ids are rejected rather than trimmed"
+        )
+    return (
+        f"{trace_id!r}: contains {where} (category {unicodedata.category(offender)}), which is "
+        f"not in the allowed character set [{TRACE_ID_ALLOWED_CHARS}]"
+    )
 
 
 def canonical_id_list_violations(trace_ids: Sequence[object]) -> list[str]:

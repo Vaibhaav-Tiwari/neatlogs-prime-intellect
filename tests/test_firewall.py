@@ -16,7 +16,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from nl2vf.contracts import SCHEMA_VERSION, HoldoutLock
+from nl2vf.contracts import (
+    SCHEMA_VERSION,
+    TRACE_ID_ALLOWED_CHARS,
+    TRACE_ID_PATTERN,
+    HoldoutLock,
+    trace_id_violation,
+)
 from nl2vf.firewall import (
     DIGEST_FORMAT_ID,
     HoldoutLeakageError,
@@ -103,15 +109,121 @@ def test_whitespace_and_control_characters_are_rejected_not_trimmed(bad_id: str)
         canonical_trace_ids([bad_id])
 
 
-def test_non_nfc_ids_are_rejected_not_normalized() -> None:
-    decomposed = "tr-café-001"  # 'e' + combining acute
-    composed = "tr-café-001"  # precomposed 'é'
-    assert decomposed != composed
+# Written as escapes on purpose: a test file carrying literal invisible characters cannot be
+# reviewed, and an editor or a copy-paste could silently drop them.
+@pytest.mark.parametrize(
+    "bad_id",
+    [
+        "tr-h-001️",
+        "tr-h-001\U000e0001",
+        "tr-h-ㅤ001",
+        "tr-h-001­",
+        "tr-h-00１",
+        "tr-а-001",
+        "tr-café-001",
+        "tr-café-001",
+        "tr/h/001",
+        "tr+h+001",
+        "tr⁠h⁠001",
+    ],
+    ids=[
+        "variation-selector-fe0f",
+        "tag-character-e0001",
+        "hangul-filler-3164",
+        "soft-hyphen-00ad",
+        "fullwidth-digit-ff11",
+        "cyrillic-homoglyph-0430",
+        "combining-acute-non-nfc",
+        "precomposed-non-ascii",
+        "solidus",
+        "plus-sign",
+        "word-joiner-2060",
+    ],
+)
+def test_invisible_and_confusable_characters_are_rejected_by_the_allowlist(bad_id: str) -> None:
+    """Regression for the blacklist gap: these are invisible or confusable but not ``C*``.
 
-    with pytest.raises(ValueError, match="NFC"):
-        canonical_trace_ids([decomposed])
-    # The precomposed form is already NFC, so it is accepted unchanged.
-    assert canonical_trace_ids([composed]) == [composed]
+    A variation selector (Mn), the Hangul filler (Lo), a fullwidth digit (Nd) and a Cyrillic
+    homoglyph (Ll) all pass a "no whitespace, no Unicode category C*" blacklist while being
+    invisible or indistinguishable from a different id. The positive allowlist rejects every
+    one of them without having to enumerate them -- which is the whole point, since Unicode
+    will keep adding more.
+    """
+    assert trace_id_violation(bad_id) is not None
+    with pytest.raises(ValueError, match="not well formed"):
+        canonical_trace_ids([bad_id])
+
+
+def test_rejection_message_names_the_id_and_the_offending_character() -> None:
+    problem = trace_id_violation("tr-h-001️")
+    assert problem is not None
+    assert "tr-h-001" in problem
+    assert "U+FE0F" in problem
+    assert "VARIATION SELECTOR-16" in problem
+    assert "[A-Za-z0-9._:-]" in problem
+
+    padded = trace_id_violation("tr-h-001 ")
+    assert padded is not None
+    assert "must not contain whitespace" in padded
+    assert "U+0020" in padded
+    assert "rejected rather than trimmed" in padded
+
+
+@pytest.mark.parametrize(
+    "real_id",
+    [
+        "7c6827e5e4cff803401f0330187f1045",
+        "e34ec02cd24e4f86",
+        "aecb0d3de8a91203",
+        "4df87b45-4746-48ac-9663-a1c05ed7bcdd",
+        "ORD-PREFLIGHT-1",
+        "nl2vf_preflight_sdk_probe",
+        "tr-h-001",
+        "INC-0001::tr-fail-001",
+        "trace.v2.0012",
+        "nlsa_0123456789abcdef",
+    ],
+    ids=[
+        "neatlogs-trace-id-32-hex",
+        "neatlogs-span-id-16-hex",
+        "neatlogs-parent-span-id",
+        "uuid-project-id",
+        "uppercase-dashed",
+        "snake-case-workflow",
+        "repo-fixture-id",
+        "colon-namespaced",
+        "dotted-with-leading-zeros",
+        "prefixed-credential-style",
+    ],
+)
+def test_real_neatlogs_id_shapes_are_accepted(real_id: str) -> None:
+    """The allowlist must not reject ids Neatlogs genuinely issues.
+
+    Shapes taken from the captured live output in ``docs/PREFLIGHT.md`` §7.2 -- ``trace_id``
+    is 32 lowercase hex, ``span_id``/``parent_span_id`` 16 hex, project ids are UUIDs -- and
+    §8.4, where every id is an opaque Public API path parameter. Failing closed on real data
+    would be a worse bug than the invisible-character gap this allowlist closes, because it
+    would look like success.
+    """
+    assert trace_id_violation(real_id) is None
+    assert canonical_trace_ids([real_id]) == [real_id]
+
+
+def test_allowlist_is_ascii_only_so_normalization_cannot_arise() -> None:
+    """Tripwire: the ASCII-only allowlist is what makes a separate NFC rule unnecessary.
+
+    If someone widens TRACE_ID_ALLOWED_CHARS to non-ASCII this fails, and an explicit
+    "reject non-NFC ids" rule has to come back with it -- two distinct real trace ids can
+    collide under normalization, so ids must never be silently normalized.
+    """
+    assert TRACE_ID_ALLOWED_CHARS == "A-Za-z0-9._:-"
+    assert TRACE_ID_ALLOWED_CHARS.isascii()
+    assert TRACE_ID_PATTERN.pattern.isascii()
+    # Anchored \A..\Z, not ^..$: Python's $ also matches just before a trailing newline,
+    # which would readmit the padded-id bypass.
+    assert TRACE_ID_PATTERN.pattern.startswith("\\A")
+    assert TRACE_ID_PATTERN.pattern.endswith("\\Z")
+    assert TRACE_ID_PATTERN.match("tr-001\n") is None
 
 
 def test_non_string_ids_are_rejected() -> None:
