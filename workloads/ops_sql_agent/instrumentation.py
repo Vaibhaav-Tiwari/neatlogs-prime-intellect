@@ -61,8 +61,36 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-WORKFLOW_NAME: Final[str] = "nl2vf_ops_sql_agent"
-"""Stable, greppable workflow name so Agent 2's extractor can mine traces by workflow."""
+WORKFLOW_BASE: Final[str] = "nl2vf_ops_sql_agent"
+"""Stable, greppable workflow-name stem so Agent 2's extractor can mine traces by workflow."""
+
+WORKFLOW_NAME: Final[str] = WORKFLOW_BASE
+"""The unsuffixed (corpus v1) namespace. Retained for reading the legacy corpus only."""
+
+DEFAULT_CORPUS: Final[str] = "v2"
+"""The current corpus generation.
+
+Corpus v1 (the unsuffixed namespace) is **quarantined**: 31 of its 55 traces predate the
+observable-clock fix, so `evaluated_as_of` is absent from the policy read and the
+refund-window arithmetic those tasks turn on is not computable from tool output. The cut is
+clean in time but mid-namespace, so the namespace as a whole cannot be selected safely.
+
+Re-emission therefore goes to a *new* namespace rather than adding to the old one. Nothing is
+deleted from Neatlogs; v1 simply stops being selected.
+"""
+
+
+def workflow_name_for(corpus: str | None) -> str:
+    """The workflow name for a corpus generation. ``None`` selects the legacy v1 namespace."""
+    if corpus is None or not corpus.strip():
+        return WORKFLOW_BASE
+    suffix = corpus.strip()
+    if not suffix.replace("_", "").isalnum():
+        raise ValueError(
+            f"corpus id {corpus!r} must be alphanumeric (plus underscores) so the workflow "
+            f"name stays greppable"
+        )
+    return f"{WORKFLOW_BASE}_{suffix}"
 
 INGEST_KEY_ENV: Final[str] = "NEATLOGS_PROJECT_AUTH_KEY"
 """The only credential accepted by the ingest surface (``docs/PREFLIGHT.md`` §8.5)."""
@@ -96,8 +124,22 @@ SPAN_KINDS: Final[frozenset[str]] = frozenset(
     }
 )
 
+CLOCK_FIELD: Final[str] = "evaluated_as_of"
+"""The field a read tool must expose so an order's age against its window is computable."""
+
 REJECTED_SPAN_KINDS: Final[frozenset[str]] = frozenset({"LLM"})
 """Kinds the SDK genuinely rejects. ``LLM`` calls are traced via ``neatlogs.wrap`` instead."""
+
+
+class ClockNotObservableError(RuntimeError):
+    """An emitted trace does not expose the evaluation instant to a read tool.
+
+    The refund-versus-escalate decision in every compiled task depends on *now*, and the only
+    read tool that reveals it is ``lookup_refund_policy`` via ``evaluated_as_of``. A trace
+    without it cannot ground a window-dependent task, and the extractor measured that 31 of
+    the first 55 traces were in exactly that state. This is raised so the condition can never
+    again be discovered downstream by counting.
+    """
 
 
 class TraceDeliveryError(RuntimeError):
@@ -267,6 +309,12 @@ class TraceDelivery:
     verified_over: str | None = None
     note: str | None = None
 
+    clock_observable: bool | None = None
+    """Did a read tool in this trace expose ``evaluated_as_of``? ``None`` = not checked."""
+
+    clock_evidence: str | None = None
+    """Which span proved it, or why no span did."""
+
     def ok(self) -> bool:
         return (
             self.span_export_failures == 0 and self.log_export_failures == 0 and self.retrievable
@@ -284,6 +332,8 @@ class TraceDelivery:
             "span_payload_complete": self.span_payload_complete,
             "verified_over": self.verified_over,
             "note": self.note,
+            "clock_observable": self.clock_observable,
+            "clock_evidence": self.clock_evidence,
         }
 
 
@@ -497,6 +547,69 @@ class NeatlogsSession:
                 f"(SPEC.md §9.8)."
             )
 
+    def assert_clock_observable(self, delivery: TraceDelivery) -> TraceDelivery:
+        """Assert the emitted trace exposes ``evaluated_as_of`` to a read tool.
+
+        Checked against the trace **as the extractor reads it** — a paginated
+        ``get_trace_context`` span scan — not against local state. Local state would prove only
+        that this process computed the value; the corpus requirement is that the value survived
+        ingest and is visible downstream, which is a different claim.
+
+        Raises :class:`ClockNotObservableError` when no ``lookup_refund_policy`` tool span
+        carries the field.
+        """
+        if not self.active or not delivery.trace_id:
+            delivery.clock_observable = None
+            delivery.clock_evidence = "tracing disabled; nothing to check"
+            return delivery
+
+        from workloads.ops_sql_agent.neatlogs_mcp import NeatlogsMCPError, NeatlogsMCPReader
+
+        if self._reader is None:
+            self._reader = NeatlogsMCPReader()
+        if not self._reader.configured:
+            raise ClockNotObservableError(
+                f"trace {delivery.trace_id} cannot be checked for an observable clock: no MCP "
+                f"credential. Set {INGEST_KEY_ENV} in .env."
+            )
+        try:
+            spans = self._reader.iter_all_spans(delivery.trace_id)
+        except NeatlogsMCPError as exc:
+            raise ClockNotObservableError(
+                f"could not scan spans of trace {delivery.trace_id}: {exc}"
+            ) from exc
+
+        policy_spans = [
+            span
+            for span in spans
+            if span.get("name") == "lookup_refund_policy" and span.get("type") == "tool_call"
+        ]
+        for span in policy_spans:
+            if CLOCK_FIELD in str(span.get("output_value") or ""):
+                delivery.clock_observable = True
+                delivery.clock_evidence = (
+                    f"lookup_refund_policy span {span.get('span_id')} output carries "
+                    f"{CLOCK_FIELD}"
+                )
+                return delivery
+
+        delivery.clock_observable = False
+        if not policy_spans:
+            delivery.clock_evidence = (
+                "no successful lookup_refund_policy tool span in the trace, so no read tool "
+                "could expose the evaluation instant"
+            )
+        else:
+            delivery.clock_evidence = (
+                f"{len(policy_spans)} lookup_refund_policy span(s) present but none carried "
+                f"{CLOCK_FIELD}"
+            )
+        raise ClockNotObservableError(
+            f"trace {delivery.trace_id} has no read-tool-observable {CLOCK_FIELD}: "
+            f"{delivery.clock_evidence}. The refund-window decision is not computable from "
+            f"this trace, so it must not enter the corpus."
+        )
+
     def shutdown(self, *, timeout_millis: int = 30_000) -> None:
         """Flush and shut the SDK down. Safe to call more than once."""
         if not self.active:
@@ -517,11 +630,15 @@ _assert_span_kinds_supported()
 
 
 __all__ = [
+    "CLOCK_FIELD",
+    "DEFAULT_CORPUS",
     "INGEST_KEY_ENV",
     "REJECTED_SPAN_KINDS",
     "SPAN_KINDS",
     "SPEC_PERMITTED_SPAN_KINDS",
+    "WORKFLOW_BASE",
     "WORKFLOW_NAME",
+    "ClockNotObservableError",
     "NeatlogsSession",
     "SpanKinds",
     "TraceDelivery",
@@ -531,5 +648,6 @@ __all__ = [
     "log",
     "sdk_accepted_span_kinds",
     "span",
+    "workflow_name_for",
     "wrap_llm_client",
 ]

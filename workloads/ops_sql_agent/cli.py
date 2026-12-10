@@ -22,13 +22,18 @@ import typer
 from workloads.ops_sql_agent.episode import (
     DEFAULT_MANIFEST_PATH,
     EpisodeRunner,
+    preflight_clock_observable,
 )
 from workloads.ops_sql_agent.instrumentation import (
+    CLOCK_FIELD,
+    DEFAULT_CORPUS,
     INGEST_KEY_ENV,
     WORKFLOW_NAME,
+    ClockNotObservableError,
     NeatlogsSession,
     TraceDeliveryError,
     load_dotenv,
+    workflow_name_for,
 )
 from workloads.ops_sql_agent.llm import DEFAULT_MODEL, AnthropicLLMClient
 from workloads.ops_sql_agent.reference_agents import careless_factory, competent_factory
@@ -131,6 +136,27 @@ def run(
     trace: Annotated[
         bool, typer.Option("--trace/--no-trace", help="Emit Neatlogs traces.")
     ] = True,
+    corpus: Annotated[
+        str,
+        typer.Option(
+            "--corpus",
+            help=(
+                "Corpus generation. Emits to workflow name "
+                "'nl2vf_ops_sql_agent_<corpus>' so the extractor can select exactly this "
+                "set. Pass '' to emit to the legacy unsuffixed namespace (not recommended)."
+            ),
+        ),
+    ] = DEFAULT_CORPUS,
+    require_observable_clock: Annotated[
+        bool,
+        typer.Option(
+            "--require-observable-clock/--allow-unobservable-clock",
+            help=(
+                f"Refuse to record any episode whose trace lacks a read-tool-observable "
+                f"{CLOCK_FIELD}. Keep this on."
+            ),
+        ),
+    ] = True,
     verify_readback: Annotated[
         bool,
         typer.Option(
@@ -155,10 +181,22 @@ def run(
         )
 
     load_dotenv()
+
+    # Offline pre-flight: prove this build exposes the clock before spending anything.
+    if trace and require_observable_clock:
+        try:
+            observed = preflight_clock_observable()
+        except ClockNotObservableError as exc:
+            typer.secho(f"PRE-FLIGHT FAILED: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=4) from exc
+        typer.echo(f"pre-flight: {CLOCK_FIELD} observable offline ({observed})")
+
+    workflow = workflow_name_for(corpus or None)
     session: NeatlogsSession | None = None
     if trace:
+        typer.echo(f"emitting to workflow_name={workflow}")
         session = NeatlogsSession(
-            workflow_name=WORKFLOW_NAME, verify_readback=verify_readback
+            workflow_name=workflow, verify_readback=verify_readback
         ).start()
         if not session.enabled:
             typer.secho(
@@ -175,6 +213,8 @@ def run(
         session=session,
         manifest_path=manifest,
         verify_delivery=trace,
+        require_observable_clock=require_observable_clock,
+        workflow_name=workflow,
     )
 
     failures: list[str] = []
@@ -187,6 +227,9 @@ def run(
                 except TraceDeliveryError as exc:
                     typer.secho(f"TRACE DELIVERY FAILED: {exc}", fg=typer.colors.RED, err=True)
                     raise typer.Exit(code=3) from exc
+                except ClockNotObservableError as exc:
+                    typer.secho(f"CLOCK GATE FAILED: {exc}", fg=typer.colors.RED, err=True)
+                    raise typer.Exit(code=4) from exc
                 status = "pass" if result.passed else "FAIL"
                 typer.echo(
                     f"[{status}] {scenario.role.value:7s} {scenario.name} "
@@ -205,6 +248,25 @@ def run(
     total = len(runner.results)
     passed = sum(1 for r in runner.results if r.passed)
     typer.echo(f"\n{passed}/{total} episode(s) matched ground truth. Manifest: {manifest}")
+
+    if trace and require_observable_clock:
+        # Corpus-wide gate: not one episode slipped through without an observable clock.
+        unobservable = [
+            r.episode_id for r in runner.results if r.delivery.clock_observable is not True
+        ]
+        if unobservable:
+            typer.secho(
+                f"CORPUS GATE FAILED: {len(unobservable)} episode(s) lack a "
+                f"read-tool-observable {CLOCK_FIELD}: {unobservable}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(code=4)
+        typer.secho(
+            f"corpus gate: all {total} trace(s) expose {CLOCK_FIELD} to a read tool "
+            f"(workflow_name={workflow})",
+            fg=typer.colors.GREEN,
+        )
 
     if failures and fail_on_control_regression:
         typer.secho(

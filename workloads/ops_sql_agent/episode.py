@@ -49,7 +49,9 @@ from workloads.ops_sql_agent.groundtruth import (
     derive_ground_truth,
 )
 from workloads.ops_sql_agent.instrumentation import (
+    CLOCK_FIELD,
     WORKFLOW_NAME,
+    ClockNotObservableError,
     NeatlogsSession,
     SpanKinds,
     TraceDelivery,
@@ -85,6 +87,7 @@ class EpisodeResult:
     trace_id: str | None
     recorded_at: datetime
     world_snapshot: dict[str, Any]
+    workflow_name: str = WORKFLOW_NAME
 
     @property
     def passed(self) -> bool:
@@ -131,7 +134,7 @@ class EpisodeResult:
         return {
             "schema_version": SCHEMA_VERSION,
             "workload": str(WorkloadId.OPS_SQL_AGENT),
-            "workflow_name": WORKFLOW_NAME,
+            "workflow_name": self.workflow_name,
             "episode_id": self.episode_id,
             "scenario_name": self.scenario.name,
             "scenario_role": str(self.scenario.role),
@@ -168,6 +171,24 @@ class EpisodeRunner:
     max_steps: int = DEFAULT_MAX_STEPS
     sleeper: Callable[[float], None] = time.sleep
     verify_delivery: bool = True
+    require_observable_clock: bool = True
+    """Refuse to record an episode whose trace lacks a read-tool-observable clock."""
+
+    clock_gate_attempts: int = 3
+    """Re-runs allowed when a trace comes back without an observable clock.
+
+    The agent is live, so whether it calls ``lookup_refund_policy`` is its decision, not the
+    runner's. A re-run is a fresh trace against the identical world, which is the only honest
+    remedy: the alternative is recording a trace that cannot ground its own task.
+    """
+
+    workflow_name: str = WORKFLOW_NAME
+    """The corpus namespace these episodes belong to.
+
+    Set explicitly so the manifest is self-describing even on an untraced run: a reader can
+    tell which corpus generation a row was produced for without inspecting the session.
+    """
+
     manifest_path: Path | None = None
     results: list[EpisodeResult] = field(default_factory=list)
 
@@ -184,7 +205,48 @@ class EpisodeRunner:
     # -- running ------------------------------------------------------------------------
 
     def run(self, scenario: Scenario, seed: int) -> EpisodeResult:
-        """Run one episode end to end."""
+        """Run one episode end to end, enforcing the clock gate before it is recorded.
+
+        On a clock-gate failure the episode is re-run (bounded by ``clock_gate_attempts``) and
+        only the passing attempt is appended to the manifest. Attempts that failed the gate
+        leave their traces in Neatlogs but never enter the manifest, so selecting the corpus
+        by the manifest's trace ids excludes them exactly.
+        """
+        last_error: ClockNotObservableError | None = None
+        attempts = max(1, self.clock_gate_attempts) if self._clock_gate_live() else 1
+        for attempt in range(1, attempts + 1):
+            result = self._run_once(scenario, seed)
+            if not self._clock_gate_live():
+                self._record(result)
+                return result
+            try:
+                self.session.assert_clock_observable(result.delivery)  # type: ignore[union-attr]
+            except ClockNotObservableError as exc:
+                last_error = exc
+                if attempt < attempts:
+                    continue
+                raise ClockNotObservableError(
+                    f"{scenario.name}@{seed}: no read-tool-observable {CLOCK_FIELD} after "
+                    f"{attempts} attempt(s). Last: {exc}"
+                ) from exc
+            self._record(result)
+            return result
+        raise AssertionError("clock gate loop exited without a result") from last_error
+
+    def _clock_gate_live(self) -> bool:
+        return bool(
+            self.require_observable_clock
+            and self.verify_delivery
+            and self.session is not None
+            and self.session.active
+        )
+
+    def _record(self, result: EpisodeResult) -> None:
+        self.results.append(result)
+        if self.manifest_path is not None:
+            append_manifest(self.manifest_path, [result])
+
+    def _run_once(self, scenario: Scenario, seed: int) -> EpisodeResult:
         episode_id = episode_id_for(scenario.name, seed)
         world = build_world(scenario.world_spec(seed))
         try:
@@ -233,10 +295,10 @@ class EpisodeRunner:
             trace_id=trace_id,
             recorded_at=datetime.now(UTC),
             world_snapshot=snapshot,
+            workflow_name=(
+                self.session.workflow_name if self.session is not None else self.workflow_name
+            ),
         )
-        self.results.append(result)
-        if self.manifest_path is not None:
-            append_manifest(self.manifest_path, [result])
         return result
 
     def run_many(
@@ -302,6 +364,59 @@ class EpisodeRunner:
 # --------------------------------------------------------------------------------------
 # Manifest
 # --------------------------------------------------------------------------------------
+
+
+def preflight_clock_observable(spec: HarnessSpec | None = None) -> str:
+    """Offline proof that this build's policy read exposes the clock. Raises if it does not.
+
+    Runs before any emission and costs nothing: it builds a world, serves it, calls
+    ``lookup_refund_policy`` through the real :class:`ToolBox`, and asserts the payload carries
+    ``evaluated_as_of``. A build where the fix is missing or reverted fails here rather than
+    after a few dollars and an unusable corpus.
+
+    Returns the observed instant, so the caller can print it as evidence.
+    """
+    from workloads.ops_sql_agent.scenarios import get_scenario
+
+    harness = spec if spec is not None else load_harness_spec()
+    scenario = get_scenario("control_clean_refund_physical_us")
+    world = build_world(scenario.world_spec(1))
+    try:
+        with OpsServices(world, scenario.chaos, seed=1) as services:
+            with ToolBox(harness, services.base_url, sleeper=lambda _: None) as toolbox:
+                order = toolbox.invoke(
+                    "get_order", {"order_id": scenario.request.order_id}
+                )
+                policy = toolbox.invoke(
+                    "lookup_refund_policy",
+                    {"order_type": order.result["order_type"], "region": order.result["region"]},
+                )
+    finally:
+        world.close()
+
+    if not policy.ok or not isinstance(policy.result, dict):
+        raise ClockNotObservableError(
+            f"pre-flight: lookup_refund_policy failed offline: {policy.error}"
+        )
+    observed = policy.result.get(CLOCK_FIELD)
+    if not observed:
+        raise ClockNotObservableError(
+            f"pre-flight: lookup_refund_policy does not return {CLOCK_FIELD} in this build "
+            f"(keys: {sorted(policy.result)}). Every compiled task's refund-window decision "
+            f"depends on it; emitting now would reproduce the defect the corpus is being "
+            f"regenerated to fix."
+        )
+    # And the arithmetic the corpus needs must actually work from tool output alone.
+    anchor = order.result.get("delivered_at") or order.result["placed_at"]
+    from workloads.ops_sql_agent.world import parse_iso
+
+    age_days = (parse_iso(str(observed)) - parse_iso(str(anchor))).days
+    if age_days < 0:
+        raise ClockNotObservableError(
+            f"pre-flight: {CLOCK_FIELD}={observed} precedes the order's window anchor "
+            f"{anchor}; the window arithmetic would be nonsense"
+        )
+    return str(observed)
 
 
 def append_manifest(path: Path | str, results: Sequence[EpisodeResult]) -> Path:

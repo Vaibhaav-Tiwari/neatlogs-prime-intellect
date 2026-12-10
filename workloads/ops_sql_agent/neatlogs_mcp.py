@@ -137,6 +137,36 @@ class NeatlogsMCPReader:
             raise NeatlogsMCPError(f"get_trace_context returned a non-object: {payload!r}")
         return payload
 
+    def iter_all_spans(
+        self, trace_id: str, *, page_size: int = 200, max_pages: int = 50
+    ) -> list[dict[str, Any]]:
+        """Every span of ``trace_id``, following pagination to the end.
+
+        ``get_trace_context`` is paginated (``limit`` / ``offset`` / ``next_offset``, SPEC.md
+        §9.8). Scanning only the first page is the quiet way to conclude a span is absent when
+        it is merely on page two — which, for the clock-observability gate, would reject a
+        perfectly good trace. Bounded by ``max_pages`` so a server that always returns a
+        ``next_offset`` cannot loop forever.
+        """
+        spans: list[dict[str, Any]] = []
+        offset = 0
+        for _page in range(max_pages):
+            payload = self._call_tool(
+                "get_trace_context",
+                {"trace_id": trace_id, "limit": page_size, "offset": offset},
+            )
+            if not isinstance(payload, dict):
+                raise NeatlogsMCPError(f"get_trace_context returned a non-object: {payload!r}")
+            page = payload.get("spans") or []
+            spans.extend(span for span in page if isinstance(span, dict))
+            next_offset = payload.get("next_offset")
+            if not next_offset or not page or next_offset == offset:
+                return spans
+            offset = int(next_offset)
+        raise NeatlogsMCPError(
+            f"get_trace_context for {trace_id} did not terminate within {max_pages} pages"
+        )
+
     def whoami(self) -> dict[str, Any]:
         payload = self._call_tool("whoami", {})
         return payload if isinstance(payload, dict) else {"raw": payload}

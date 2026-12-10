@@ -67,6 +67,62 @@ pairing, the emitted Neatlogs trace id and its delivery verification, the exact 
 post-episode state, the actual post-episode state, the trajectory, which faults fired, and a
 `reproducible_digest`. The manifest is **append-only**.
 
+## Emitting a corpus
+
+```bash
+# Pre-flight runs automatically and fails before spending anything if this build's
+# policy read does not expose the clock.
+uv run nl2vf-ops-sql-agent run --all --corpus v2 --seed <SEED> \
+    --manifest artifacts/ops_sql_agent/episodes_v2.jsonl
+```
+
+That one command emits all 12 chaos scenarios and all 12 paired controls, verifies delivery
+per trace, and enforces the observable-clock gate. It exits non-zero on any silent loss
+(`3` = delivery, `4` = clock gate), so a partial or poisoned corpus cannot be mistaken for a
+good one.
+
+### Corpus generations
+
+Traces are namespaced by `workflow_name`:
+
+| Corpus | `workflow_name` | Status |
+| :-- | :-- | :-- |
+| v1 | `nl2vf_ops_sql_agent` | **Quarantined** — predates the observable-clock fix in part |
+| v2 | `nl2vf_ops_sql_agent_v2` | Current |
+
+Corpus v1 cannot be selected safely: the clock fix landed mid-namespace, so 31 of its 55
+traces lack `evaluated_as_of` on the policy read and cannot ground a window-dependent task.
+The cut is clean in time but not in namespace. **Nothing is deleted from Neatlogs** — v1 simply
+stops being selected.
+
+To select exactly a corpus, narrow by `workflow_name` and then take the **`neatlogs_trace_id`
+values from the manifest**. The manifest is the exact set; the workflow name only narrows.
+That distinction matters because a gated-out attempt (see below) leaves an orphan trace in the
+namespace that is deliberately absent from the manifest.
+
+### The observable-clock gate
+
+Every compiled task's refund-versus-escalate decision depends on *now*, and the only read tool
+that reveals it is `lookup_refund_policy` via `evaluated_as_of`. Three independent checks
+enforce that, none of them a manual inspection:
+
+1. **Offline pre-flight** (`preflight_clock_observable`) — before any emission, calls the real
+   tool through the real `ToolBox` and asserts the payload carries the field *and* that the
+   derived order age is sane. A build where the fix is missing or reverted fails here, for free.
+2. **Per-trace read-back assertion** (`NeatlogsSession.assert_clock_observable`) — scans the
+   emitted trace as the extractor reads it (a paginated `get_trace_context` span walk) and
+   requires a `lookup_refund_policy` **`tool_call`** span whose output carries the field. Local
+   state is not consulted: it would prove only that this process computed the value, not that
+   it survived ingest. A log line that merely mentions the field does not count.
+3. **Corpus-wide check** — after the batch, the CLI asserts that no recorded episode has
+   `clock_observable != True`.
+
+The agent is live, so whether it reads the policy is its decision. On a gate failure the
+episode is re-run against the identical world (bounded by `clock_gate_attempts`, default 3)
+and only the passing attempt enters the manifest; after that it raises
+`ClockNotObservableError`. Recording a trace that cannot ground its own task is never the
+fallback.
+
 ## The world
 
 A real SQLite schema (`schema.sql`) served over a genuine `127.0.0.1` HTTP listener, so tool
@@ -250,7 +306,7 @@ lost. If a future SDK really drops it, that test fails and the finding retires.
 ## Tests
 
 ```bash
-uv run pytest tests/ops_sql_agent -q    # 357 tests, no inference, no external network
+uv run pytest tests/ops_sql_agent -q    # 381 tests, no inference, no external network
 uv run ruff check .
 ```
 
