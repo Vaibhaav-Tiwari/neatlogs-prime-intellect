@@ -1,0 +1,51 @@
+Audit item 3 -- filesystem / env / PID isolation, measured
+
+isolation_support():
+  unshare              True
+  socat                True
+  user_namespace       True
+  network_namespace    True
+  mount_namespace      True
+  pid_namespace        True
+  pivot_root           True
+  can_deny_egress          True
+  can_allowlist_routes     True
+  can_isolate_filesystem   True
+  can_restrict_filesystem  True
+  can_isolate_pids         True
+
+default_system_paths(): ('/usr', '/lib', '/lib64', '/bin', '/sbin', '/etc', '/opt', '<REPO>/.venv')
+
+=== BEFORE: network-only seal (the shipped behaviour) ===
+{
+ "credential_shaped_env_names": [
+  "AO_CLOUD_WORKER_TOKEN_FILE",
+  "CLAUDE_CODE_MESSAGING_TOKEN",
+  "PROBE_SECRET_FILE"
+ ],
+ "env_var_count": 72,
+ "list_repo_root": 24,
+ "own_pid": 59036,
+ "probe_canary_visible": "canary",
+ "read_dotenv": "ALLOWED",
+ "read_withheld_file": "ASSERT: refunds==1 and audit_log==1",
+ "sees_other_processes": true,
+ "visible_pids": 154,
+ "write_to_host_fs": "ALLOWED"
+}
+
+=== AFTER: task_view + isolate_pids + env_allowlist ===
+{
+ "credential_shaped_env_names": [
+  "PROBE_SECRET_FILE"
+ ],
+ "env_var_count": 5,
+ "list_repo_root": 1,
+ "own_pid": 37,
+ "probe_canary_visible": "<absent>",
+ "read_dotenv": "EMPTY",
+ "read_withheld_file": "DENIED:FileNotFoundError",
+ "sees_other_processes": false,
+ "visible_pids": 2,
+ "write_to_host_fs": "DENIED:FileNotFoundError"
+}

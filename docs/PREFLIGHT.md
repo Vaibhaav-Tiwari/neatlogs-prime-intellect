@@ -2077,3 +2077,119 @@ pre-existing on `main` and not a consequence of this change.
 **Revisit this if an AutoGen workload is ever added**: at that point `autogen-core` would
 be imported for real and its `protobuf<5.30` cap would stop being decorative. The
 override is recorded in `pyproject.toml` with the same reasoning.
+
+### 12.9 Isolation was network-only; filesystem, env and PID isolation now work too
+
+The first revision of §12.2.3 sealed the network and nothing else, and §12 did not say
+so. An audit called that out, correctly, with two consequences — one a credential
+exposure, the other an anti-cheat hole. Both are reproduced and both are now closed.
+
+#### What a solver could reach
+
+Measured inside the shipped (network-only) sandbox, with a stand-in
+`private_tests.py` on the host and a canary in the environment:
+
+```json
+{
+ "read_withheld_file": "ASSERT: refunds==1 and audit_log==1",
+ "write_to_host_fs":   "ALLOWED",
+ "list_repo_root":     24,
+ "read_dotenv":        "ALLOWED",
+ "env_var_count":      72,
+ "credential_shaped_env_names": ["AO_CLOUD_WORKER_TOKEN_FILE",
+                                 "CLAUDE_CODE_MESSAGING_TOKEN", "..."],
+ "visible_pids":       148,
+ "sees_other_processes": true
+}
+```
+
+So: **Layer 2 withheld assertions were readable straight off the host filesystem**, the
+`.env` holding the only working Neatlogs credential was readable, the host environment
+passed through whole, and every host PID was visible. Sealing egress does nothing about
+any of it.
+
+#### What is enforced now
+
+Three new, independently-defaulted-off options on `Sandbox` (and on
+`RootlessRuntimeConfig`): `task_view`, `isolate_pids`, `env_allowlist`. Same probe, same
+host, with all three set:
+
+```json
+{
+ "read_withheld_file": "DENIED:FileNotFoundError",
+ "write_to_host_fs":   "DENIED:FileNotFoundError",
+ "env_var_count":      8,
+ "credential_shaped_env_names": [],
+ "visible_pids":       2,
+ "sees_other_processes": false
+}
+```
+
+and, checking the remaining surface explicitly:
+
+```json
+{
+ "repo_entries":        [".venv"],
+ "dotenv_exists":       false,
+ "verifier_dir_exists": false,
+ "venv_writable":       "DENIED:OSError",
+ "host_cred_vars":      [],
+ "env_names":           ["HOME", "LANG", "OLDPWD", "PATH", "PWD"]
+}
+```
+
+How each works, and what it cost to get right:
+
+- **Filesystem.** `pivot_root` into a fresh `tmpfs` holding only `system_paths`
+  (read-only) and `task_view` (read-write), then `umount -l` the old root so the host
+  tree is *absent* rather than merely unreadable — a `chroot` alone can be escaped by a
+  process holding a descriptor outside it. Three things had to be measured rather than
+  assumed: the restricted root cannot live at `/nl2vf-root` because `/` is not writable
+  even as the mapped root of a user namespace, so it is allocated with `mkdtemp`;
+  `/tmp` must be mounted *before* any `task_view` path beneath it, or the fresh `tmpfs`
+  shadows the bind; and the interpreter's prefix must be **derived**, because
+  `/usr/local/bin/python3` here is a shim for `/opt/freestyle/python/bin/python3` and a
+  hardcoded `/usr` list fails with `exec: .../python3: not found`.
+- **PIDs.** `--pid --fork` plus a fresh `/proc`. The namespace alone is not enough —
+  without remounting `/proc` the host's 147 PIDs stay visible; with it, 2.
+- **Environment.** Scrubbed with `env -i` **inside the shell**, not in Python. This is
+  the subtle one: `verifiers`' `SubprocessBackend.run` builds the child environment as
+  `os.environ` minus `*API_KEY*` and merges the caller's `env` over it, so filtering the
+  dict handed to it changes nothing — and `NEATLOGS_PROJECT_AUTH_KEY` does not match
+  `API_KEY`. Verified by driving the wrapped argv directly with the full host
+  environment, which is what that code path effectively does: the secret does not
+  survive.
+
+#### Honest remainders
+
+- `/workspace/repository/.venv` **is** visible, read-only, because the interpreter lives
+  there and `system_paths` is derived from `sys.prefix`. The repo directory therefore
+  exists in the restricted root containing only `.venv` — no `.env`, no source, no
+  verifier. A caller that wants it gone can pass `system_paths` explicitly; a compiled
+  task whose solver runs a `uv`-prepared script should.
+- `task_view` paths are bind-mounted read-write by design: the task needs its workspace.
+  Anything the grader must keep from the solver belongs outside every `task_view` path.
+- All three options default to **off**, so an existing config keeps the weaker,
+  network-only behaviour. That is deliberate — turning them on silently would change
+  what a task can see mid-project — but it does mean **the defaults are not the safe
+  ones**. A compiled task should set all three.
+- None of this changes `SUPPORTS_TASK_IMAGES`, which stays `False`: a restricted view is
+  not an OCI image, so `ScoringConfig(mode="isolated")` remains unavailable on this
+  backend (§12.2.1).
+
+#### The Gate 2B consequence, for the compiler agent
+
+Isolated grading is still unavailable, so Layer 2 runs in `mode="shared"` — the grader
+and the solver share one filesystem *view*. With `task_view` set, that view no longer
+contains the host, so the practical exposure is gone; but the guarantee is still
+**"withheld by placement"**, not "withheld by isolation". Two rules follow, and they
+hold regardless of how good the sandbox gets:
+
+1. **Never place withheld assertions, expected-state fixtures or gold answers inside a
+   `task_view` path.** Stage them with `Task.stage_verifier`, which exists to prepare
+   trusted verifier-only inputs after artifacts are restored.
+2. **Never declare them in `TaskData.artifacts`** — artifacts are collected and handed
+   onward, and §9.6 shows `best-of-n-judge` passing collected artifacts to a judge.
+
+With those two held, Gate 2B is sound on this backend. Without them it is not, and no
+amount of namespace work fixes it.

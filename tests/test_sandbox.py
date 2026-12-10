@@ -12,9 +12,13 @@ leakage"), which ``verifiers``' subprocess runtime cannot enforce at all
 from __future__ import annotations
 
 import http.server
+import json
+import os
 import socketserver
+import subprocess
 import threading
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -282,3 +286,238 @@ def test_sandbox_refuses_to_claim_filesystem_isolation_it_lacks() -> None:
     unsupported = replace(SUPPORT, mount_namespace=False)
     with pytest.raises(IsolationUnavailable, match="refusing to claim it"):
         Sandbox(isolate_filesystem=True, support=unsupported)
+
+
+# ------------------------------------------- filesystem / env / PID isolation
+
+needs_restricted_fs = pytest.mark.skipif(
+    not SUPPORT.can_restrict_filesystem,
+    reason=f"host cannot pivot_root into a restricted view: {SUPPORT}",
+)
+needs_pidns = pytest.mark.skipif(
+    not SUPPORT.can_isolate_pids,
+    reason=f"host cannot isolate PIDs rootlessly: {SUPPORT}",
+)
+
+# Probes the three leaks that a network-only sandbox leaves open, and the two
+# consequences that matter: a readable credential, and readable Layer 2 assertions.
+_LEAK_PROBE = """
+import json, os, pathlib
+out = {}
+secret = os.environ["PROBE_SECRET"]
+try:
+    out["withheld"] = pathlib.Path(secret).read_text().strip()
+except Exception as exc:
+    out["withheld"] = "DENIED"
+try:
+    pathlib.Path(secret).parent.joinpath("tamper").write_text("x")
+    out["write_host"] = "ALLOWED"
+except Exception:
+    out["write_host"] = "DENIED"
+out["pids"] = len([p for p in os.listdir("/proc") if p.isdigit()])
+out["canary"] = os.environ.get("PROBE_CANARY", "ABSENT")
+print(json.dumps(out))
+"""
+
+
+@pytest.fixture
+def withheld(tmp_path: Path) -> Path:
+    """A stand-in for a Layer 2 withheld assertion on the host filesystem."""
+    verifier = tmp_path / "verifier"
+    verifier.mkdir()
+    target = verifier / "private_tests.py"
+    target.write_text("ASSERT refunds == 1")
+    return target
+
+
+@pytest.fixture
+def task_dir(tmp_path: Path) -> Path:
+    workspace = tmp_path / "task"
+    workspace.mkdir()
+    (workspace / "workspace.txt").write_text("solver may see this")
+    return workspace
+
+
+def _probe(box: Sandbox, withheld: Path) -> dict:
+    import json
+
+    result = box.run(
+        ["python3", "-I", "-c", _LEAK_PROBE],
+        timeout=180,
+        env={"PROBE_SECRET": str(withheld), "PROBE_CANARY": "canary"},
+    )
+    assert result.returncode == 0, result.stderr[:400]
+    return json.loads(result.stdout.strip().splitlines()[-1])
+
+
+@needs_netns
+def test_network_only_sandbox_leaves_the_host_readable(withheld: Path) -> None:
+    """The baseline, recorded so the fix below has something to be measured against.
+
+    A network-only sandbox isolates egress and nothing else: the host filesystem is
+    readable *and writable*, so Layer 2 withheld assertions are reachable in practice.
+    """
+    with Sandbox() as box:
+        seen = _probe(box, withheld)
+    assert seen["withheld"] == "ASSERT refunds == 1"
+    assert seen["write_host"] == "ALLOWED"
+    assert seen["pids"] > 10
+
+
+@needs_restricted_fs
+@needs_pidns
+def test_restricted_view_hides_withheld_assertions_and_the_host(
+    withheld: Path, task_dir: Path
+) -> None:
+    """The anti-tampering property Gate 2B needs: the host is *absent*, not unreadable."""
+    with Sandbox(task_view=(str(task_dir),), isolate_pids=True) as box:
+        seen = _probe(box, withheld)
+    assert seen["withheld"] == "DENIED"
+    assert seen["write_host"] == "DENIED"
+    # A fresh /proc in a PID namespace: the command and its shell, nothing else.
+    assert seen["pids"] <= 4, seen
+
+
+@needs_restricted_fs
+def test_the_declared_task_view_is_readable_and_writable(task_dir: Path) -> None:
+    """Isolation is useless if the task cannot reach its own workspace."""
+    script = (
+        "import pathlib;"
+        f"p = pathlib.Path({str(task_dir)!r});"
+        "print(sorted(q.name for q in p.iterdir()));"
+        "(p / 'written').write_text('ok');"
+        "print((p / 'written').read_text())"
+    )
+    with Sandbox(task_view=(str(task_dir),)) as box:
+        result = box.run(["python3", "-I", "-c", script], timeout=180)
+    assert result.returncode == 0, result.stderr[:400]
+    assert "workspace.txt" in result.stdout
+    assert "ok" in result.stdout
+    # The write landed on the host path, so the task view is a real bind, not a copy.
+    assert (task_dir / "written").read_text() == "ok"
+
+
+@needs_restricted_fs
+def test_system_paths_are_bound_read_only(task_dir: Path) -> None:
+    script = (
+        "import pathlib\n"
+        "try:\n"
+        "    pathlib.Path('/usr/nl2vf-tamper').write_text('x'); print('WRITABLE')\n"
+        "except Exception as exc:\n"
+        "    print('READONLY', type(exc).__name__)\n"
+    )
+    with Sandbox(task_view=(str(task_dir),)) as box:
+        result = box.run(["python3", "-I", "-c", script], timeout=180)
+    assert result.returncode == 0, result.stderr[:400]
+    assert result.stdout.startswith("READONLY"), result.stdout
+
+
+@needs_netns
+def test_env_allowlist_drops_host_credentials() -> None:
+    """The namespace work does nothing for the environment; this does.
+
+    A shell-capable agent can read its own ``/proc/self/environ``, and the parent
+    environment is where this project's only working Neatlogs credential lives.
+    """
+    script = "import json, os; print(json.dumps(sorted(os.environ)))"
+    with Sandbox(env_allowlist=("HOME",)) as box:
+        result = box.run(["python3", "-I", "-c", script], timeout=180)
+    assert result.returncode == 0, result.stderr[:400]
+    names = set(json.loads(result.stdout.strip().splitlines()[-1]))
+
+    # The security property, which is what matters: nothing credential-shaped survives,
+    # and the host variables that really do hold secrets here are gone.
+    assert not any(
+        token in name.upper()
+        for name in names
+        for token in ("TOKEN", "KEY", "SECRET", "PASSWORD", "AUTH")
+    ), names
+    assert "AO_CLOUD_WORKER_TOKEN_FILE" not in names
+    assert "CLAUDE_CODE_MESSAGING_TOKEN" not in names
+
+    # Only the allowlist survives inheritance. `sh` then adds a few of its own
+    # (PWD/OLDPWD/SHLVL/_/LC_*), which were never inherited from the parent, so they
+    # are excluded rather than asserted against.
+    inherited = {
+        name
+        for name in names
+        if name not in {"PWD", "OLDPWD", "SHLVL", "_"} and not name.startswith("LC_")
+    }
+    assert inherited == {"HOME", "PATH"}, inherited
+
+
+def test_child_env_applies_the_allowlist() -> None:
+    """Unit-level, so the policy is checked even where namespaces are unavailable."""
+    base = {"KEEP": "1", "NEATLOGS_PROJECT_AUTH_KEY": "secret", "PATH": "/bin"}
+    assert Sandbox(env_allowlist=("KEEP",)).child_env(base) == {"KEEP": "1", "PATH": "/bin"}
+    # None means "inherit unchanged" -- the documented default, not a silent filter.
+    assert Sandbox().child_env(base) == base
+    # An empty allowlist still keeps PATH, or the restricted root cannot exec anything.
+    assert Sandbox(env_allowlist=()).child_env(base) == {"PATH": "/bin"}
+
+
+def test_task_view_requires_pivot_root_support(task_dir: Path) -> None:
+    """Honesty rule: refuse rather than silently run without the isolation claimed."""
+    from dataclasses import replace
+
+    if not SUPPORT.can_deny_egress:
+        pytest.skip("needs working network isolation to reach the filesystem check")
+    unsupported = replace(SUPPORT, pivot_root=False)
+    with pytest.raises(IsolationUnavailable, match="refusing to claim filesystem"):
+        Sandbox(task_view=(str(task_dir),), support=unsupported)
+
+
+def test_pid_isolation_is_refused_when_unavailable() -> None:
+    from dataclasses import replace
+
+    if not SUPPORT.can_deny_egress:
+        pytest.skip("needs working network isolation to reach the PID check")
+    unsupported = replace(SUPPORT, pid_namespace=False)
+    with pytest.raises(IsolationUnavailable, match="refusing to claim it"):
+        Sandbox(isolate_pids=True, support=unsupported)
+
+
+def test_relative_paths_are_rejected() -> None:
+    with pytest.raises(ValueError, match="must be absolute"):
+        Sandbox(task_view=("relative/path",))
+
+
+@needs_netns
+def test_env_scrub_survives_a_parent_that_passes_the_whole_host_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The scrub must hold in the shell, not just in :meth:`Sandbox.run`.
+
+    ``verifiers``' ``SubprocessBackend.run`` builds the child environment itself as
+    ``os.environ`` minus ``*API_KEY*`` and merges the caller's ``env`` over it, so
+    filtering the dict handed to it changes nothing -- and ``NEATLOGS_PROJECT_AUTH_KEY``
+    does not match ``API_KEY``. This drives the wrapped argv directly with the full host
+    environment, which is what that code path effectively does.
+    """
+    monkeypatch.setenv("NEATLOGS_PROJECT_AUTH_KEY", "SECRET-MUST-NOT-LEAK")
+    monkeypatch.setenv("AO_CLOUD_WORKER_TOKEN_FILE", "/run/secrets/token")
+
+    script = "import json, os; print(json.dumps(sorted(os.environ)))"
+    with Sandbox(env_allowlist=("HOME",)) as box:
+        argv = box.wrap(["python3", "-I", "-c", script])
+        result = subprocess.run(  # noqa: S603 - argv from wrap(), no shell
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=dict(os.environ),
+            check=False,
+        )
+    assert result.returncode == 0, result.stderr[:400]
+    names = set(json.loads(result.stdout.strip().splitlines()[-1]))
+    assert "NEATLOGS_PROJECT_AUTH_KEY" not in names, names
+    assert "AO_CLOUD_WORKER_TOKEN_FILE" not in names, names
+    assert "SECRET-MUST-NOT-LEAK" not in result.stdout
+
+
+def test_env_allowlist_rejects_non_identifier_names() -> None:
+    """The names are interpolated into shell, so they must be identifiers."""
+    box = Sandbox.__new__(Sandbox)  # no namespace work needed for this check
+    object.__setattr__(box, "env_allowlist", ("GOOD", "BAD;rm -rf /"))
+    with pytest.raises(ValueError, match="must be identifiers"):
+        Sandbox._command_line(box, ["echo", "hi"])

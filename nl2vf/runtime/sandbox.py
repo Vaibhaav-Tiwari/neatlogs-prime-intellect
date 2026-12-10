@@ -41,8 +41,9 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import mkdtemp
@@ -53,6 +54,7 @@ __all__ = [
     "IsolationUnavailable",
     "Route",
     "Sandbox",
+    "default_system_paths",
     "isolation_support",
     "parse_route",
 ]
@@ -79,6 +81,8 @@ class IsolationSupport:
     user_namespace: bool
     network_namespace: bool
     mount_namespace: bool
+    pid_namespace: bool = False
+    pivot_root: bool = False
     detail: str = ""
 
     @property
@@ -91,7 +95,23 @@ class IsolationSupport:
 
     @property
     def can_isolate_filesystem(self) -> bool:
+        """A mount namespace: enough for tmpfs/bind mounts that do not touch the host."""
         return self.unshare and self.user_namespace and self.mount_namespace
+
+    @property
+    def can_restrict_filesystem(self) -> bool:
+        """`pivot_root` into a declared task view, so the host filesystem is *absent*.
+
+        Stronger than :attr:`can_isolate_filesystem`, and the one that matters for
+        anti-tampering: without it a solver can read Layer 2 withheld assertions and
+        credentials straight off the host.
+        """
+        return self.can_isolate_filesystem and self.pivot_root
+
+    @property
+    def can_isolate_pids(self) -> bool:
+        """A PID namespace plus a fresh `/proc`, so host processes are invisible."""
+        return self.unshare and self.user_namespace and self.pid_namespace and self.mount_namespace
 
 
 def _probe(extra: Sequence[str]) -> bool:
@@ -125,12 +145,15 @@ def isolation_support() -> IsolationSupport:
             detail="unshare (util-linux) is not on PATH",
         )
     user_ns = _probe(())
+    mount_ns = user_ns and _probe(("--mount",))
     return IsolationSupport(
         unshare=True,
         socat=has_socat,
         user_namespace=user_ns,
         network_namespace=user_ns and _probe(("--net",)),
-        mount_namespace=user_ns and _probe(("--mount",)),
+        mount_namespace=mount_ns,
+        pid_namespace=user_ns and _probe(("--pid", "--fork")),
+        pivot_root=mount_ns and shutil.which("pivot_root") is not None,
         detail="probed via unshare",
     )
 
@@ -171,6 +194,30 @@ def parse_route(target: str) -> Route:
     return Route(host=host, port=int(port))
 
 
+_SYSTEM_CANDIDATES = ("/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/opt")
+
+
+def default_system_paths() -> tuple[str, ...]:
+    """Read-only host paths a restricted root needs in order to run an interpreter.
+
+    Derived, not hardcoded: the standard system directories that exist, plus the running
+    interpreter's own prefix and the real directory of its executable. On this host
+    ``/usr/local/bin/python3`` is a shim for ``/opt/freestyle/python/bin/python3``, so a
+    list that stopped at ``/usr`` produced ``exec: .../python3: not found`` -- the
+    interpreter's prefix has to be discovered rather than assumed.
+    """
+    paths: list[str] = [path for path in _SYSTEM_CANDIDATES if Path(path).exists()]
+    for extra in (sys.base_prefix, sys.prefix, str(Path(sys.executable).resolve().parent)):
+        root = Path(extra)
+        if not root.exists():
+            continue
+        # Skip anything already covered by a candidate above.
+        if any(root == Path(p) or Path(p) in root.parents for p in paths):
+            continue
+        paths.append(str(root))
+    return tuple(dict.fromkeys(paths))
+
+
 @dataclass
 class Sandbox:
     """Default-deny network isolation for child processes, with a route allowlist.
@@ -196,11 +243,37 @@ class Sandbox:
     """Also enter a mount namespace, so ``tmpfs``/bind mounts inside do not touch the host."""
     tmpfs_paths: tuple[str, ...] = ()
     """Absolute paths to mount a fresh empty ``tmpfs`` over (requires a mount namespace)."""
+
+    task_view: tuple[str, ...] = ()
+    """Host paths the command may see, read-write. Implies a restricted root.
+
+    With this set, the command runs after ``pivot_root`` into a fresh ``tmpfs`` holding
+    only :attr:`system_paths` (read-only) and these paths. **The rest of the host
+    filesystem is absent, not merely unreadable** -- which is what stops a shell-capable
+    solver reading Layer 2 withheld assertions or ``.env`` off the host (SPEC.md §5
+    Subsystem D; measured in ``docs/PREFLIGHT.md`` §12.9)."""
+
+    system_paths: tuple[str, ...] | None = None
+    """Read-only host paths bound into the restricted root. ``None`` derives them from
+    the running interpreter -- see :func:`default_system_paths`."""
+
+    isolate_pids: bool = False
+    """Enter a PID namespace with a fresh ``/proc``, so host processes are invisible."""
+
+    env_allowlist: tuple[str, ...] | None = None
+    """Environment variable names the command may inherit. ``None`` passes the parent
+    environment through unchanged.
+
+    The parent environment is where this project's only working Neatlogs credential
+    lives, so an agent with a shell can read it out of ``/proc/self/environ`` unless the
+    set handed to the child is an explicit allowlist. ``()`` passes nothing."""
+
     support: IsolationSupport = field(default_factory=isolation_support)
 
     _routes: dict[str, Route] = field(default_factory=dict, init=False, repr=False)
     _bridges: list[subprocess.Popen] = field(default_factory=list, init=False, repr=False)
     _socket_dir: Path | None = field(default=None, init=False, repr=False)
+    _root_dir: Path | None = field(default=None, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -218,6 +291,23 @@ class Sandbox:
             )
         if self.tmpfs_paths and not self.isolate_filesystem:
             raise ValueError("tmpfs_paths requires isolate_filesystem=True (a mount namespace)")
+        if self.task_view and not self.support.can_restrict_filesystem:
+            raise IsolationUnavailable(
+                "a restricted task view needs a mount namespace and pivot_root "
+                f"(mount_ns={self.support.mount_namespace}, "
+                f"pivot_root={self.support.pivot_root}); refusing to claim filesystem "
+                "isolation this host cannot provide. Drop task_view and keep withheld "
+                "assertions off any solver-reachable path, or use a container runtime."
+            )
+        for path in (*self.task_view, *self.tmpfs_paths):
+            if not path.startswith("/"):
+                raise ValueError(f"paths must be absolute, got {path!r}")
+        if self.isolate_pids and not self.support.can_isolate_pids:
+            raise IsolationUnavailable(
+                "PID isolation needs a PID namespace and a mount namespace for a fresh "
+                f"/proc (pid_ns={self.support.pid_namespace}, "
+                f"mount_ns={self.support.mount_namespace}); refusing to claim it."
+            )
 
     # ------------------------------------------------------------------ allowlist
 
@@ -281,6 +371,79 @@ class Sandbox:
 
     # ----------------------------------------------------------------- execution
 
+    def _restricted_root(self) -> Path:
+        """A unique, writable mountpoint for the restricted root.
+
+        Allocated with ``mkdtemp`` rather than a fixed path: ``/`` is not writable even
+        as the mapped root of a user namespace (``mkdir /nl2vf-root`` -> permission
+        denied), and a fixed name under ``/tmp`` would collide between concurrent
+        sandboxes.
+        """
+        if self._root_dir is None:
+            self._root_dir = Path(mkdtemp(prefix="nl2vf-root-"))
+        return self._root_dir
+
+    def _restricted_root_lines(self) -> list[str]:
+        """Shell that pivots into a fresh root holding only the declared task view.
+
+        Nothing runs here unless :attr:`task_view` is set. The order matters: ``/tmp`` is
+        a fresh ``tmpfs`` and would shadow any task-view path beneath it, so the task
+        view is bound *after* ``/tmp``. Found the hard way -- with the binds the other
+        way round the command failed with ``No such file or directory`` on a path that
+        had just been mounted.
+
+        ``pivot_root`` then ``umount -l`` on the old root is what makes the host
+        filesystem *absent* rather than merely unreadable; a chroot alone can be escaped
+        by a process holding a descriptor outside it.
+        """
+        if not self.task_view:
+            return []
+
+        root = str(self._restricted_root())
+        system = self.system_paths if self.system_paths is not None else default_system_paths()
+        lines = [
+            f"mkdir -p {root} || exit 125",
+            f"mount -t tmpfs tmpfs {root} || exit 125",
+        ]
+        for path in system:
+            if not Path(path).exists():
+                continue  # filtered here, so the generated shell stays straight-line
+            quoted = shlex.quote(path)
+            target = shlex.quote(f"{root}{path}")
+            lines += [
+                f"mkdir -p {target} 2>/dev/null || true",
+                # Read-only where the kernel allows it; a plain bind otherwise, so a
+                # host that rejects `-o ro` degrades to writable rather than failing.
+                f"mount --bind -o ro {quoted} {target} 2>/dev/null"
+                f" || mount --bind {quoted} {target} 2>/dev/null || true",
+            ]
+        # /proc before the task view: a fresh proc is what hides host PIDs.
+        lines += [
+            f"mkdir -p {root}/proc {root}/dev {root}/tmp {root}/old || exit 125",
+            f"mount -t proc proc {root}/proc 2>/dev/null || true",
+            f"mount -t tmpfs tmpfs {root}/tmp || exit 125",
+        ]
+        for node in ("null", "zero", "urandom", "random"):
+            lines.append(
+                f"touch {root}/dev/{node} 2>/dev/null; "
+                f"mount --bind /dev/{node} {root}/dev/{node} 2>/dev/null || true"
+            )
+        for path in self.task_view:
+            quoted = shlex.quote(path)
+            target = shlex.quote(f"{root}{path}")
+            lines += [
+                f"mkdir -p {target} || exit 125",
+                f"mount --bind {quoted} {target} || exit 125",
+            ]
+        lines += [
+            f"cd {root} || exit 125",
+            "pivot_root . old || exit 125",
+            # Detach the old root: without this the host tree stays reachable at /old.
+            "umount -l /old 2>/dev/null || true",
+            "rmdir /old 2>/dev/null || true",
+        ]
+        return lines
+
     def _inner_script(self, argv: Sequence[str]) -> str:
         """The shell run *inside* the namespace: loopback, mounts, relays, command, cleanup.
 
@@ -298,6 +461,7 @@ class Sandbox:
             quoted = shlex.quote(path)
             lines.append(f"mkdir -p {quoted} || exit 125")
             lines.append(f"mount -t tmpfs tmpfs {quoted} || exit 125")
+        lines += self._restricted_root_lines()
 
         relays = list(self._routes.values())
         if relays:
@@ -322,11 +486,37 @@ class Sandbox:
                 "done",
             ]
 
-        lines.append(shlex.join(argv))
+        lines.append(self._command_line(argv))
         lines.append("status=$?")
         if relays:
             lines.append("kill $relays 2>/dev/null || true")
         lines.append("exit $status")
+        return "\n".join(lines)
+
+    def _command_line(self, argv: Sequence[str]) -> str:
+        """The command, with the environment reduced to :attr:`env_allowlist`.
+
+        Scrubbed **in the shell**, not in Python, because that is the only place it
+        holds. ``verifiers``' ``SubprocessBackend.run`` builds the child environment as
+        ``os.environ`` minus ``*API_KEY*`` and then merges the caller's ``env`` over it,
+        so filtering the dict handed to it leaves the host environment intact --
+        including ``NEATLOGS_PROJECT_AUTH_KEY``, which does not match ``API_KEY``.
+        ``env -i`` inside the namespace discards whatever arrived and rebuilds the
+        environment from the allowlist alone.
+
+        Each name is guarded with ``${N+x}`` so an unset variable is omitted rather than
+        passed through as empty, which would mask a missing value as a set-but-blank one.
+        """
+        command = shlex.join(argv)
+        if self.env_allowlist is None:
+            return command
+        keep = list(dict.fromkeys((*self.env_allowlist, "PATH")))
+        lines = ["set --"]
+        for name in keep:
+            if not name.replace("_", "").isalnum():
+                raise ValueError(f"env_allowlist names must be identifiers, got {name!r}")
+            lines.append(f'if [ "${{{name}+x}}" = x ]; then set -- "$@" "{name}=${name}"; fi')
+        lines.append(f'env -i "$@" {command}')
         return "\n".join(lines)
 
     def wrap(self, argv: Sequence[str]) -> list[str]:
@@ -336,9 +526,32 @@ class Sandbox:
         if not argv:
             raise ValueError("argv must not be empty")
         namespaces = ["--net"]
-        if self.isolate_filesystem:
+        if self.isolate_filesystem or self.task_view or self.isolate_pids:
+            # A restricted root and a fresh /proc both need a mount namespace.
             namespaces.append("--mount")
+        if self.isolate_pids or self.task_view:
+            # --fork is required: unshare must not itself become PID 1.
+            namespaces += ["--pid", "--fork"]
         return [*_UNSHARE_BASE, *namespaces, "sh", "-c", self._inner_script(argv)]
+
+    def child_env(self, base: Mapping[str, str] | None = None) -> dict[str, str]:
+        """The environment to hand the command, reduced to :attr:`env_allowlist`.
+
+        ``env_allowlist=None`` passes ``base`` through unchanged. Otherwise only the
+        named variables survive, which is the only way to keep a shell-capable agent
+        from reading credentials out of its own ``/proc/self/environ``: the namespace
+        work above isolates the network, filesystem and PIDs, but a child inherits its
+        parent's environment regardless.
+
+        ``PATH`` is always kept when present -- without it the restricted root cannot
+        find an interpreter, and the failure looks like a packaging bug rather than a
+        policy decision.
+        """
+        source = dict(os.environ if base is None else base)
+        if self.env_allowlist is None:
+            return source
+        keep = {*self.env_allowlist, "PATH"}
+        return {name: value for name, value in source.items() if name in keep}
 
     def run(
         self,
@@ -353,7 +566,7 @@ class Sandbox:
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={**os.environ, **(env or {})},
+            env={**self.child_env(), **(env or {})},
             check=False,
         )
 
@@ -375,6 +588,11 @@ class Sandbox:
         if self._socket_dir is not None:
             shutil.rmtree(self._socket_dir, ignore_errors=True)
             self._socket_dir = None
+        if self._root_dir is not None:
+            # The mounts live in a namespace that is already gone; only the empty
+            # mountpoint remains on the host.
+            shutil.rmtree(self._root_dir, ignore_errors=True)
+            self._root_dir = None
 
     def __enter__(self) -> Sandbox:
         return self
