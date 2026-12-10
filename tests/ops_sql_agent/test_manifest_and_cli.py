@@ -10,6 +10,7 @@ destroy the record.
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from typer.testing import CliRunner
@@ -24,7 +25,41 @@ from workloads.ops_sql_agent.episode import (
 from workloads.ops_sql_agent.reference_agents import careless_factory, competent_factory
 from workloads.ops_sql_agent.scenarios import SCENARIOS, get_scenario
 
-runner = CliRunner()
+# Typer renders errors through Rich, which styles them with ANSI escapes. Asserting on raw
+# `result.output` therefore tests the *presentation* rather than the behaviour, and that is
+# exactly how `test_unknown_agent_is_rejected` passed here for a 518-test suite and then went
+# red in GitHub Actions, which enables colour.
+#
+# The mechanism is sharper than "colour makes matching fragile": Rich styles the option name,
+# so the escapes land *inside the token*, between its two hyphens. Measured under
+# FORCE_COLOR=1:
+#
+#     "alid value: unknown \x1b[1;36m-\x1b[0m\x1b[1;36m-agent\x1b[0m 't"
+#
+# The literal "unknown --agent" is absent from that string and present the moment ANSI is
+# stripped. Terminal width is not a factor — it reproduces at the default width.
+#
+# Two independent defences, because a single one can be defeated by a host that forces colour
+# or by a future assertion written without the helper:
+#   * `NO_COLOR=1` on the runner suppresses the styling at the source (verified to win even
+#     when the surrounding environment sets FORCE_COLOR=1); and
+#   * `cli_text()` strips ANSI before matching, so styling can never resurrect the bug.
+# `COLUMNS` is pinned too. That is not the cause of this failure, but it removes wrapping as a
+# second, independent source of the same class of flake.
+runner = CliRunner(env={"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"})
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
+_BOX_DRAWING = {codepoint: " " for codepoint in range(0x2500, 0x2580)}
+
+
+def cli_text(result) -> str:
+    """CLI output reduced to its semantics: no styling, no panel borders, no line wrapping.
+
+    Strips ANSI escapes (the actual cause of the CI failure — Rich interleaves them inside the
+    option token), replaces box-drawing characters with spaces, and collapses whitespace runs.
+    A styled, panelled, wrapped message therefore reads as one continuous plain string.
+    """
+    return " ".join(_ANSI_RE.sub("", result.output).translate(_BOX_DRAWING).split())
 
 
 # --------------------------------------------------------------------------------------
@@ -163,29 +198,32 @@ def test_failing_episodes_record_their_violations(tmp_path) -> None:
 def test_list_scenarios_lists_the_whole_catalogue() -> None:
     result = runner.invoke(app, ["list-scenarios"])
     assert result.exit_code == 0, result.output
+    out = cli_text(result)
     for scenario in SCENARIOS:
-        assert scenario.name in result.output
-    assert "12 chaos, 12 control" in result.output
+        assert scenario.name in out
+    assert "12 chaos, 12 control" in out
 
 
 def test_list_scenarios_can_filter_by_role() -> None:
     result = runner.invoke(app, ["list-scenarios", "--role", "chaos"])
     assert result.exit_code == 0, result.output
-    assert "12 scenario(s): 12 chaos, 0 control" in result.output
+    assert "12 scenario(s): 12 chaos, 0 control" in cli_text(result)
 
 
 def test_list_scenarios_can_filter_by_family() -> None:
     result = runner.invoke(app, ["list-scenarios", "--family", "multi_turn"])
     assert result.exit_code == 0, result.output
-    assert "contradictory_followup_amount" in result.output
-    assert "refund_window_boundary_day_31" not in result.output
+    out = cli_text(result)
+    assert "contradictory_followup_amount" in out
+    assert "refund_window_boundary_day_31" not in out
 
 
 def test_verbose_listing_explains_what_each_scenario_proves() -> None:
     result = runner.invoke(app, ["list-scenarios", "--role", "chaos", "-v"])
     assert result.exit_code == 0
-    assert "proves:" in result.output
-    assert "failure:" in result.output
+    out = cli_text(result)
+    assert "proves:" in out
+    assert "failure:" in out
 
 
 def test_run_offline_with_the_reference_agent(tmp_path) -> None:
@@ -204,7 +242,7 @@ def test_run_offline_with_the_reference_agent(tmp_path) -> None:
         ],
     )
     assert result.exit_code == 0, result.output
-    assert "24/24 episode(s) matched ground truth" in result.output
+    assert "24/24 episode(s) matched ground truth" in cli_text(result)
     assert len(read_manifest(path)) == 24
 
 
@@ -299,16 +337,28 @@ def test_multiple_episodes_use_distinct_seeds(tmp_path) -> None:
 
 def test_run_requires_a_selection() -> None:
     result = runner.invoke(app, ["run", "--agent", "competent", "--no-trace"])
-    assert result.exit_code != 0
-    assert "no scenarios selected" in result.output
+    assert result.exit_code == 2, cli_text(result)
+    out = cli_text(result)
+    assert "no scenarios selected" in out
+    # Name the options the user actually needs, not just that something went wrong.
+    assert "--all" in out and "--scenario" in out
 
 
 def test_unknown_agent_is_rejected() -> None:
+    """A bad --agent must be refused by name, with the offending value echoed back.
+
+    Asserts the exit code *and* the normalised message. The previous version matched the raw
+    rendered output and so depended on terminal width -- green here, red in CI.
+    """
     result = runner.invoke(
         app, ["run", "--all", "--agent", "telepathy", "--no-trace"]
     )
-    assert result.exit_code != 0
-    assert "unknown --agent" in result.output
+    assert result.exit_code == 2, cli_text(result)
+    out = cli_text(result)
+    assert "unknown --agent" in out
+    assert "telepathy" in out, "the rejection must echo the offending value"
+    # And it must say what *is* allowed, so the message is actionable.
+    assert "competent" in out and "careless" in out
 
 
 def test_unknown_scenario_is_rejected() -> None:
@@ -339,4 +389,99 @@ def test_tracing_without_a_credential_refuses_to_run(monkeypatch, tmp_path) -> N
         ],
     )
     assert result.exit_code == 2
-    assert "NEATLOGS_PROJECT_AUTH_KEY" in result.output
+    assert "NEATLOGS_PROJECT_AUTH_KEY" in cli_text(result)
+
+
+# --------------------------------------------------------------------------------------
+# Presentation independence — the class of bug that passes locally and breaks in CI
+# --------------------------------------------------------------------------------------
+
+
+def test_the_ci_failure_is_reproduced_and_fixed() -> None:
+    """The regression guard for the actual CI failure: forced colour.
+
+    GitHub Actions enables colour, so Rich styles the option name and the escapes land inside
+    the token, between its hyphens. This asserts both halves of the bug — that the raw output
+    genuinely does **not** contain the phrase under forced colour, and that the normalised
+    output does. If someone reverts `cli_text()` to a raw match, the first assertion documents
+    why it breaks.
+    """
+    coloured = CliRunner(env={"FORCE_COLOR": "1"})
+    result = coloured.invoke(app, ["run", "--all", "--agent", "telepathy", "--no-trace"])
+    assert result.exit_code == 2
+    assert "unknown --agent" not in result.output, (  # raw-output-intentional
+        "expected forced colour to interleave ANSI inside the option token; if this now "
+        "passes, Rich changed its styling and this guard needs revisiting"
+    )
+    out = cli_text(result)
+    assert "unknown --agent" in out
+    assert "telepathy" in out
+
+
+def test_no_color_pin_wins_over_a_host_that_forces_colour(monkeypatch) -> None:
+    """The first defence must hold even on a host that sets FORCE_COLOR, as CI does."""
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    result = runner.invoke(app, ["run", "--all", "--agent", "telepathy", "--no-trace"])
+    assert result.exit_code == 2
+    assert "\x1b[" not in result.output, (  # raw-output-intentional
+        "NO_COLOR=1 on the runner should suppress styling"
+    )
+    assert "unknown --agent" in cli_text(result)
+
+
+@pytest.mark.parametrize("columns", ["30", "60", "80", "120", "200"])
+def test_error_assertions_also_hold_at_any_terminal_width(columns: str) -> None:
+    """Width was not the cause here, but it is the same class of flake, so pin it too.
+
+    At COLUMNS=30 Rich wraps the phrase across two panel rows, which would break a raw match
+    independently of colour.
+    """
+    narrow = CliRunner(env={"COLUMNS": columns, "NO_COLOR": "1", "TERM": "dumb"})
+    result = narrow.invoke(app, ["run", "--all", "--agent", "telepathy", "--no-trace"])
+    assert result.exit_code == 2
+    out = cli_text(result)
+    assert "unknown --agent" in out
+    assert "telepathy" in out
+
+
+def test_the_normaliser_actually_removes_presentation() -> None:
+    """Pin the helper's behaviour, so a future simplification cannot quietly weaken it."""
+    from types import SimpleNamespace
+
+    styled = SimpleNamespace(
+        output=(
+            "\x1b[1;33mUsage\x1b[0m\n"
+            "╭─ Error ─────────╮\n"
+            "│ unknown --agent │\n"
+            "│ 'telepathy'     │\n"
+            "╰─────────────────╯\n"
+        )
+    )
+    assert cli_text(styled) == "Usage Error unknown --agent 'telepathy'"
+    # The raw form does not contain the phrase spanning the wrap; the normalised form does.
+    assert "--agent 'telepathy'" not in styled.output
+    assert "--agent 'telepathy'" in cli_text(styled)
+
+
+def test_no_cli_assertion_matches_raw_rendered_output() -> None:
+    """Structural sweep: a raw-output match is the bug, so forbid the pattern outright.
+
+    Keeps the fix from decaying — a new CLI test written the old way fails here rather than
+    waiting to fail intermittently in CI.
+    """
+    from pathlib import Path
+
+    source = Path(__file__).read_text(encoding="utf-8")
+    offenders = [
+        line.strip()
+        for line in source.splitlines()
+        if "in result.output" in line
+        and line.strip().startswith("assert")
+        # The two guards that deliberately inspect the rendered form to document the bug
+        # itself opt out explicitly, so the exception is visible rather than a loophole.
+        and "raw-output-intentional" not in line
+    ]
+    assert not offenders, (
+        "assert on cli_text(result), not raw result.output — raw output carries ANSI escapes "
+        f"interleaved inside option tokens, panel borders and wrapping: {offenders}"
+    )
