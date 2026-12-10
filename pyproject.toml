@@ -10,17 +10,25 @@ dependencies = [
     "typer",
     "httpx",
     "rich",
+    # Workload 1 (workloads/ops_sql_agent): Neatlogs instrumentation (invariant 4),
+    # JSON Schema enforcement of the harness tool schemas, and the real LLM backend.
+    "neatlogs>=1.4.32",
+    "jsonschema>=4",
+    # Pinned to the 2.x line: 2.x removed `temperature` from Messages.create(), so a
+    # resolver that picked 0.x or 3.x would change the call signature underneath us.
+    "anthropic>=2.19,<3",
 ]
 
 [project.scripts]
 nl2vf = "nl2vf.cli:app"
+nl2vf-ops-sql-agent = "workloads.ops_sql_agent.cli:app"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["nl2vf"]
+packages = ["nl2vf", "workloads"]
 
 [dependency-groups]
 dev = [
@@ -42,3 +50,6 @@ select = ["E", "F", "I", "UP", "B", "W"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+# `workloads` is a top-level package alongside `nl2vf`; put the repo root on sys.path so the
+# workload tests import it the same way the runner does.
+pythonpath = ["."]
