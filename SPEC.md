@@ -1224,3 +1224,66 @@ as one.
 itself**, not because the API prevents it. Any new code path that can author or activate a
 Detection MUST route through that guard, and any future agent reading invariant 6 should
 understand it as a property the codebase maintains rather than one it inherits.
+
+---
+
+### 9.25 Saturated chaos scenarios are excluded from the Incident Fix Rate denominator
+
+**[human decision, from a measured calibration]** This is a **methodology rule for §6 metric 1**
+and it has to survive into subsystems nobody has built yet: Gate 6 and `bench/` are unowned at
+the time of writing, and whoever picks them up will read §6's metric definitions and otherwise
+compute a denominator that quietly includes tasks that were never broken.
+
+#### The measurement that prompted it
+
+**[verified — Workload 1 agent, live across seeds]** Of the 12 chaos scenarios in the
+`ops_sql_agent` corpus, **5 are passed by the baseline model** (`claude-haiku-4-5-20251001`).
+So the corpus's real incident yield is **7 of 12**, not 12 of 12.
+
+This is a **calibration result about the model, not a defect in the scenarios.** The chaos was
+injected as designed and the agent handled it; see §9.21's framing of `chaos_survived` as a
+real experimental result. The human's ruling is that all 24 episodes are emitted with honest
+`trace_class` labels — the five are neither dropped nor re-authored to make them bite — and
+Gate 6 classifies saturation on aggregate evidence.
+
+#### The rule
+
+1. **A chaos scenario that genuinely saturates at `pass^5 = 1.0` on Baseline A is EXCLUDED
+   from the Incident Fix Rate denominator (§6 metric 1).** Including it would inflate every
+   variant's apparent fix rate with cases that were never broken — and, worse than adding
+   noise, it would inflate them **equally for A, B1, B2, B3 and B4**, compressing the very
+   differences between arms the experiment exists to measure. A metric that moves every arm
+   by the same amount does not add error bars; it hides signal.
+2. **It is recorded instead in Gate 6's saturated funnel bucket**, which is where §5 Subsystem E
+   routes it into `research_log/uncompilable_taxonomy.md` under `saturated-or-impossible`.
+   Excluded from one denominator is not excluded from the record.
+3. **Intended use: a chaos-resilience regression check.** The baseline *passes* these
+   scenarios, so an optimizer (B1/B2/B3) that **breaks** one has regressed. Tracked separately
+   they function as an additional control — the same role the paired passing controls play for
+   over-refusal — rather than as dead weight. A B3 harness that fixes seven incidents while
+   breaking a scenario the baseline already handled has not obviously improved anything, and
+   without this check that trade would be invisible.
+4. **The exclusion is a REPORTING decision, computed from the aggregate.** Specifically from
+   `nl2vf.contracts.ScenarioBaselineSummary.saturation_candidate`, over `k >= 5` seeds
+   (`MIN_SATURATION_SEEDS`) for a **named** baseline. It is:
+   - **never** a per-episode flag — `TraceClass` is agent-relative, and
+     `TraceClass.passed_injected_chaos` means only "this one run, by this one agent, passed"
+     (§9.21, and that property's own docstring);
+   - **never** stamped into a manifest, episode record or compiled task — a scenario is not
+     born saturated, and a stamp would freeze one baseline's result into the corpus;
+   - **never** derived from a single rollout. `saturation_candidate` returns **`None` rather
+     than `False`** below `MIN_SATURATION_SEEDS`, so a thin sample cannot be read as a measured
+     negative, and both values are falsy so the exclusion requires an explicit `True`.
+
+   The cross-references above are deliberate: a Gate 6 implementer should be able to find the
+   whole picture — the per-episode class, the aggregate, the k threshold and the tri-state —
+   from this one section.
+
+#### Why the denominator and not the scenario
+
+The saturated scenario stays in the corpus, stays emitted, stays labelled, and stays available
+as a regression check. What changes is one arithmetic choice in one metric. That asymmetry is
+the point: the honest response to "the baseline already handles this" is to stop counting it as
+a fix, **not** to delete the evidence that the baseline handles it (§7 rule 4, and §7 rule 3 —
+"5 of 12 chaos scenarios were survived by the baseline" is exactly the counterevidence an
+iteration is required to log).
