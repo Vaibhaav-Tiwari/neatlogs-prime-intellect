@@ -51,6 +51,13 @@ projection in `SpanNode.kind`, flagged per span with
 `attributes["nl2vf.span_kind"]`. No span is ever dropped. `test_extract_span_kinds.py` pins
 the gap so it fails loudly when `SpanKind` is widened.
 
+> **Incident push (additive, not a dependency).** `POST /incidents/external` would let `nl2vf`
+> act as the external `incident_loop` and restore SPEC §5.B's `triage_list` entry point. Scoped
+> in **[INCIDENT_PUSH.md](INCIDENT_PUSH.md)**, including the credential matrix for the
+> consolidated Public API ask (it needs **two** credential types, not one). The pipeline already
+> consumes pushed-incident-shaped cards unchanged — two tests prove it — but the path is
+> explicitly **not** a dependency: the scenario-cluster path stays load-bearing.
+
 > **The Detection gap.** No Neatlogs Detection discriminates agent failure on either of our
 > workflows, which is why labels fall back to the scenario arm. The full investigation — what
 > can author a Detection, what the human must confirm, that Detections **do** evaluate
