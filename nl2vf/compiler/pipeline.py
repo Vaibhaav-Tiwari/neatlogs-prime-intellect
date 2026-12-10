@@ -36,14 +36,11 @@ later reports.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from pathlib import Path
 
 from nl2vf import __version__ as nl2vf_version
 from nl2vf.compiler.emit import (
-    ARTIFACT_PATH_CONTRACT_BLOCKER,
     DEFAULT_PACKAGE_ROOT,
     GROUND_TRUTH_REACHABLE,
     ISOLATED_CONTAINER_CAVEATS,
@@ -76,6 +73,7 @@ from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH, load_harness_spec
 
 __all__ = [
     "DEFAULT_RESEARCH_LOG",
+    "GATE_FOR_REASON",
     "REPAIRS",
     "append_iteration",
     "append_note",
@@ -307,7 +305,7 @@ def compile_incident(
             repair_notes=repairs,
             holdout_lock=lock,
         )
-        _assert_harness_fidelity(plans)
+        fidelity_checked = _assert_harness_fidelity(plans)
         package_dir, manifest, specs = emit_package(
             plans,
             out_dir=out_dir,
@@ -345,11 +343,25 @@ def compile_incident(
             f"({manifest.grading_profile.value}, ScoringConfig(mode={manifest.scoring_mode!r}))"
         ),
         repairs_applied=repairs,
+        blocked_contract_fields=(
+            {}
+            if fidelity_checked
+            else {
+                "invariant_1_schema_fidelity": (
+                    "The advertised-MCP-schema fidelity check did NOT run: `verifiers` is "
+                    "not importable in this environment. It is transitively incompatible "
+                    "with `neatlogs` (protobuf), so it lives in a separate virtualenv -- "
+                    "run tools/verifiers_env.sh, or compile from that venv, to have "
+                    "invariant 1's advertised-vs-declared comparison actually performed. "
+                    "Recorded rather than skipped silently, because a check that quietly "
+                    "did not run looks exactly like one that passed."
+                )
+            }
+        ),
         degradations=degradations_for(
             profile,
             tool_surface_grants_file_access=plans[0].tool_surface_grants_file_access,
         ),
-        blocked_contract_fields={"TaskSpec.artifact_paths": ARTIFACT_PATH_CONTRACT_BLOCKER},
     )
     if research_log is not None:
         append_iteration(outcome, bundle=bundle, plans=plans, path=research_log)
@@ -361,7 +373,7 @@ def compile_incident(
 # --------------------------------------------------------------------------------------
 
 
-def _assert_harness_fidelity(plans: Sequence[TaskPlan]) -> None:
+def _assert_harness_fidelity(plans: Sequence[TaskPlan]) -> bool:
     """Refuse to emit a package whose advertised tool schemas diverge from the harness.
 
     The compiled toolset advertises its tools over MCP, where the schema is derived from a
@@ -372,14 +384,17 @@ def _assert_harness_fidelity(plans: Sequence[TaskPlan]) -> None:
     declares and what the compiled task shows the agent -- an invariant 1 violation -- so it
     fails here rather than becoming an unexplained score difference later.
 
-    Skipped when ``verifiers`` is not importable, with no silent pass: the check is a
-    property of the emitted MCP surface, and an environment that cannot build that surface
-    cannot run the taskset either.
+    Returns ``True`` when the check actually ran. It cannot run without ``verifiers``
+    (deriving the advertised schema needs the MCP tool machinery), and ``verifiers`` now
+    lives in a separate virtualenv because it is transitively incompatible with ``neatlogs``
+    -- see ``tools/verifiers_env.sh``. A skip is therefore normal in the base environment and
+    is **recorded** on the outcome rather than passing silently: an invariant-1 check that
+    quietly did not run is indistinguishable from one that passed.
     """
     try:
         from nl2vf.compiler.runtime_support import unexpected_schema_divergence
-    except ImportError:  # pragma: no cover - verifiers absent
-        return
+    except ImportError:
+        return False
     offenders: dict[str, list[str]] = {}
     for contract in plans[0].tools:
         divergence = unexpected_schema_divergence(contract)
@@ -393,6 +408,7 @@ def _assert_harness_fidelity(plans: Sequence[TaskPlan]) -> None:
             f"compiled Harness to consume one artifact with zero translation; a compiled task "
             f"whose tool contract differs from production's is measuring a different agent.",
         )
+    return True
 
 
 # --------------------------------------------------------------------------------------
@@ -504,6 +520,22 @@ def _generalize_call_ordering(recipe: IncidentRecipe) -> IncidentRecipe:
 # --------------------------------------------------------------------------------------
 # Uncompilable classification
 # --------------------------------------------------------------------------------------
+
+
+GATE_FOR_REASON: dict[UncompilableReason, GateId] = {
+    UncompilableReason.DETECTION_NOT_TRANSLATABLE: GateId.G2A_OFFLINE_RESCORE,
+    UncompilableReason.JUDGE_UNCALIBRATABLE: GateId.G5_DETERMINISM_CALIBRATION,
+    UncompilableReason.SATURATED_OR_IMPOSSIBLE: GateId.G6_SIGNAL_BAND,
+}
+"""Which gate a refusal belongs to, where the attribution is unambiguous.
+
+Deliberately partial. A ``judge``-typed Detection is a Gate 2A problem -- PREFLIGHT §9.11
+expects 2A to be the binding constraint for exactly those -- and the calibration and signal
+categories map cleanly too. ``NON_REPRODUCIBLE_WORLD`` and ``UNOBSERVABLE_GROUND_TRUTH`` are
+**not** in this table on purpose: the compiler refuses those *before* any gate runs, so
+attributing them to one would put a pre-gate refusal into a gate's survival funnel and
+misstate where the incident actually died.
+"""
 
 
 def _reason_for_gates(failed_gates: Sequence[GateId]) -> UncompilableReason:
@@ -629,49 +661,101 @@ def append_iteration(
     prior_gate_reports: Sequence[GateReport] = (),
     counterevidence: str | None = None,
 ) -> None:
-    """Append one compile attempt to the research log. **Strictly append-only.**
+    """Append one compile attempt to the research log as a canonical ``IterationRecord``.
 
-    Opened in ``"a"`` mode and never read, rewritten or truncated: the log is the experiment's
-    record, and a record that can be edited after the fact is not evidence of anything.
+    Writes through :func:`nl2vf.research_log.append_iteration`, the shared schema for this
+    file, rather than emitting a compiler-shaped row of its own. Two schemas in one shared
+    append-only file is what invariant 7 exists to prevent, and this subsystem had been the
+    one breaking it.
 
-    Every row carries counterevidence, per SPEC.md §7 rule 3 -- not as a field someone might
-    fill in, but computed: a refused incident records why it was refused, and a successful
-    compile records what its numbers still do not establish.
+    Everything the compiler knows that :class:`~nl2vf.contracts.IterationRecord` has no
+    first-class home for -- the incident id, the attempt, the status, the uncompilable
+    reason, the grading profile, the degradation names -- goes into ``details`` as
+    **queryable data**. Agent 4's repair loop reads ``status``/``uncompilable_reason`` and
+    Agent 6's gate funnel reads the degradations, so flattening them into prose would be a
+    real loss rather than a cosmetic one.
+
+    Strictly append-only: the log is never read, rewritten or truncated here.
+
+    Every record carries counterevidence, per SPEC.md §7 rule 3 -- computed rather than left
+    to be filled in: a refused incident records why it was refused, and a successful compile
+    records what its numbers still do not establish.
     """
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    row = {
-        "ts": datetime.now(UTC).isoformat(),
-        "agent": "agent-3",
-        "subsystem": ["C", "D"],
-        "event": "compile_attempt",
-        "incident_id": bundle.incident_id,
-        "workload": bundle.workload.value,
-        "attempt": outcome.attempt,
-        "status": outcome.status.value,
-        "repairs_applied": list(outcome.repairs_applied),
-        "prior_failed_gates": [
-            report.gate.value for report in prior_gate_reports if not report.passed
-        ],
-        "source_neatlogs_trace_ids": bundle.all_trace_ids(),
-        "tasks_emitted": len(plans),
-        "package_dir": outcome.package_dir,
-        "grading_profile": (
-            outcome.package.grading_profile.value if outcome.package is not None else None
+    from nl2vf.contracts import IterationRecord, Subsystem
+    from nl2vf.research_log import append_iteration as append_record
+
+    package = outcome.package
+    compiled = outcome.status is CompileStatus.COMPILED
+    append_record(
+        IterationRecord(
+            iteration_id=(
+                f"agent3-compile-{bundle.incident_id}-attempt-{outcome.attempt}"
+                f"-{outcome.status.value}"
+            ),
+            agent="Agent 3",
+            subsystems=[Subsystem.COMPILER, Subsystem.REWARDS],
+            event="compile_attempt",
+            workload=bundle.workload,
+            gate=(
+                GATE_FOR_REASON.get(outcome.uncompilable_reason)
+                if outcome.uncompilable_reason
+                else None
+            ),
+            bottleneck=(
+                f"Compile incident {bundle.incident_id} into a hermetic verifiers v1 taskset "
+                f"whose rewards cannot be gamed and whose tasks are solvable from observed "
+                f"state alone."
+            ),
+            baseline=(
+                f"attempt {outcome.attempt} of 3; "
+                + (
+                    "failed gates carried in: "
+                    + ", ".join(
+                        report.gate.value
+                        for report in prior_gate_reports
+                        if not report.passed
+                    )
+                    if any(not report.passed for report in prior_gate_reports)
+                    else "no prior gate failures"
+                )
+            ),
+            delta=outcome.detail,
+            delta_metrics={
+                "tasks_emitted": float(len(plans)),
+                "compile_attempt": float(outcome.attempt),
+                "compiled": 1.0 if compiled else 0.0,
+                **(
+                    {"layer1_cost_free": 1.0 if _layer1_cost_free(plans) else 0.0}
+                    if plans
+                    else {}
+                ),
+            },
+            source_neatlogs_trace_ids=bundle.all_trace_ids(),
+            counterevidence=counterevidence or _counterevidence(outcome, bundle),
+            details={
+                "incident_id": bundle.incident_id,
+                "status": outcome.status.value,
+                "attempt": outcome.attempt,
+                "uncompilable_reason": (
+                    outcome.uncompilable_reason.value
+                    if outcome.uncompilable_reason
+                    else None
+                ),
+                "package_dir": outcome.package_dir,
+                "grading_profile": package.grading_profile.value if package else None,
+                "scoring_mode": package.scoring_mode if package else None,
+                "degradations": [record.property_name for record in outcome.degradations],
+                "repairs_applied": list(outcome.repairs_applied),
+                "prior_failed_gates": [
+                    report.gate.value
+                    for report in prior_gate_reports
+                    if not report.passed
+                ],
+                "layer1_cost_free": _layer1_cost_free(plans),
+            },
         ),
-        "scoring_mode": (
-            outcome.package.scoring_mode if outcome.package is not None else None
-        ),
-        "degradations": [record.property_name for record in outcome.degradations],
-        "uncompilable_reason": (
-            outcome.uncompilable_reason.value if outcome.uncompilable_reason else None
-        ),
-        "detail": outcome.detail,
-        "layer1_cost_free": _layer1_cost_free(plans),
-        "counterevidence": counterevidence or _counterevidence(outcome, bundle),
-    }
-    with target.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
+        path,
+    )
 
 
 def append_note(
@@ -679,32 +763,42 @@ def append_note(
     event: str,
     detail: str,
     counterevidence: str,
+    bottleneck: str,
+    baseline: str,
     path: Path | str = DEFAULT_RESEARCH_LOG,
     measurements: dict[str, float] | None = None,
+    details: dict[str, object] | None = None,
     incident_id: str | None = None,
+    workload: object | None = None,
 ) -> None:
-    """Append a non-compile observation to the research log. **Strictly append-only.**
+    """Append a non-compile observation as a canonical ``IterationRecord``.
 
-    For the things a compile row cannot carry: a validation run's result, a measured
-    environment fact, a boundary the compiler hit. Same file, same append-only discipline,
-    and ``counterevidence`` is required rather than optional -- SPEC.md §7 rule 3 asks every
-    entry for at least one concrete thing that did not work, and a field that can be omitted
-    gets omitted.
+    For the things a compile record cannot carry: a validation run's result, a measured
+    environment fact, a boundary the compiler hit. ``counterevidence``, ``bottleneck`` and
+    ``baseline`` are all **required** -- the schema requires the first and SPEC.md §7 rules 1
+    and 2 require the others, and a field that can be omitted gets omitted.
     """
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    row = {
-        "ts": datetime.now(UTC).isoformat(),
-        "agent": "agent-3",
-        "subsystem": ["C", "D"],
-        "event": event,
-        "incident_id": incident_id,
-        "detail": detail,
-        "measurements": dict(measurements or {}),
-        "counterevidence": counterevidence,
-    }
-    with target.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
+    import uuid
+
+    from nl2vf.contracts import IterationRecord, Subsystem
+    from nl2vf.research_log import append_iteration as append_record
+
+    append_record(
+        IterationRecord(
+            iteration_id=f"agent3-{event}-{uuid.uuid4().hex[:8]}",
+            agent="Agent 3",
+            subsystems=[Subsystem.COMPILER, Subsystem.REWARDS],
+            event=event,
+            workload=workload,  # type: ignore[arg-type]
+            bottleneck=bottleneck,
+            baseline=baseline,
+            delta=detail,
+            delta_metrics=dict(measurements or {}),
+            counterevidence=counterevidence,
+            details={"incident_id": incident_id, **(details or {})},
+        ),
+        path,
+    )
 
 
 def _layer1_cost_free(plans: Sequence[TaskPlan]) -> bool | None:

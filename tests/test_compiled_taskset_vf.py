@@ -6,13 +6,20 @@ the composite reward behaves correctly under ``Task.rescore``, that ``stage_veri
 the withheld assertions where Layer 2 looks for them and nowhere else, and that the MCP
 schema the agent is shown matches ``harness_spec.yaml`` (invariant 1).
 
-Install the extra to run them::
+Run them with::
 
-    uv sync --extra verifiers
-    uv run --extra verifiers pytest -q
+    tools/verifiers_env.sh
 
-They **skip** rather than fail without it, and the skip reason says how to enable them --
-these are not optional coverage, they are the half of the suite that proves the compiled
+They need a **separate virtualenv**, and that is not a convenience. ``verifiers`` and
+``neatlogs`` -- a core dependency, Workload 1's instrumentation -- are transitively
+incompatible: ``neatlogs`` pulls ``autogen-core`` which pins ``protobuf<5.30``, while
+``verifiers`` pulls ``prime-sandboxes`` which requires ``protobuf>=6.31.1``. With both in one
+resolution ``uv lock`` has no solution at all, so the ``verifiers`` extra could not stay in
+``pyproject.toml``. ``tools/verifiers_env.sh`` builds the second venv and runs these tests
+in it.
+
+They **skip** rather than fail in the base environment, and the skip reason names the script
+-- these are not optional coverage, they are the half of the suite that proves the compiled
 package is a working ``verifiers`` taskset rather than a plausible-looking directory.
 """
 
@@ -29,8 +36,8 @@ import pytest
 vf = pytest.importorskip(
     "verifiers.v1",
     reason=(
-        "requires the `verifiers` extra: `uv sync --extra verifiers`, then "
-        "`uv run --extra verifiers pytest -q`"
+        "requires the separate verifiers virtualenv (verifiers and neatlogs are "
+        "transitively incompatible over protobuf): run `tools/verifiers_env.sh`"
     ),
 )
 

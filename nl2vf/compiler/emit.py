@@ -69,7 +69,7 @@ from nl2vf.contracts import ARTIFACT_ROOT, SCHEMA_VERSION, HoldoutLock, TaskSpec
 from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
 
 __all__ = [
-    "ARTIFACT_PATH_CONTRACT_BLOCKER",
+    "ARTIFACT_PATHS_BY_PROFILE",
     "DEFAULT_PACKAGE_ROOT",
     "GROUND_TRUTH_REACHABLE",
     "SHARED_WORKSPACE_DEGRADATIONS",
@@ -86,22 +86,23 @@ DEFAULT_PACKAGE_ROOT = Path("compiled_tasksets")
 PINNED_VERIFIERS_COMMIT = "613f98a0281d89d0538d2f6134cf004cd9c507a3"
 """The ``verifiers`` commit PREFLIGHT §1 pins, recorded in every emitted manifest."""
 
-ARTIFACT_PATH_CONTRACT_BLOCKER = (
-    "TaskSpec.artifact_paths is left empty deliberately. nl2vf.contracts.ARTIFACT_ROOT is "
-    f"{ARTIFACT_ROOT!r} and TaskSpec validates every artifact path against it, but "
-    "SPEC.md §9.2 (from PREFLIGHT §3.3) corrected invariant 5: the real directory is "
-    "vf.ARTIFACTS_DIR == '/logs/artifacts', and '/workspace/artifacts' appears nowhere in "
-    "the verifiers repository. Writing the real path into this field raises; writing the "
-    "wrong path would record a location no runtime uses. nl2vf/contracts.py is owned by "
-    "Agent 0 and is on this session's do-not-modify list, so the honest option is to leave "
-    "the field empty and say so here. SPEC.md §9.20 already lists the fix: derive "
-    "ARTIFACT_ROOT from vf.ARTIFACTS_DIR. The authoritative artifact paths for this package "
-    "are in nl2vf_manifest.json and in the emitted TaskData.artifacts."
-)
-"""Why :attr:`nl2vf.contracts.TaskSpec.artifact_paths` is empty in every emitted TaskSpec.
+ARTIFACT_PATHS_BY_PROFILE = {
+    GradingProfile.ISOLATED_CONTAINER: (f"{ARTIFACT_ROOT}/nl2vf",),
+    GradingProfile.SHARED_WORKSPACE: (),
+}
+"""Graded artifact paths per grading profile, derived from the contract constant.
 
-Surfaced on :attr:`nl2vf.compiler.plan.CompileOutcome.blocked_contract_fields` so an empty
-field is never mistaken for "this task declares no artifacts".
+Previously this module carried an ``ARTIFACT_PATH_CONTRACT_BLOCKER`` note, because
+``nl2vf.contracts.ARTIFACT_ROOT`` hardcoded ``/workspace/artifacts`` while SPEC.md §9.2 had
+corrected invariant 5 to ``vf.ARTIFACTS_DIR``. ``TaskSpec`` validated against the wrong
+root, so the real path raised and the field had to be left empty. PR #8 derives
+``ARTIFACT_ROOT`` from ``vf.ARTIFACTS_DIR``, so the blocker is gone and the paths are
+recorded for real.
+
+``SHARED_WORKSPACE`` is **legitimately empty**, and that is a statement about the profile
+rather than about the contract: the grader shares the solver's filesystem, so there is
+nothing to collect, and ``/logs`` is not creatable on a subprocess host anyway. An empty
+list here means "this profile collects nothing", not "we could not say".
 """
 
 SHARED_WORKSPACE_DEGRADATIONS: tuple[DegradationRecord, ...] = (
@@ -386,7 +387,8 @@ def emit_package(
 def _task_spec(plan: TaskPlan, profile: GradingProfile) -> TaskSpec:
     """The cross-subsystem :class:`~nl2vf.contracts.TaskSpec` for one compiled task.
 
-    ``artifact_paths`` is empty on purpose -- see :data:`ARTIFACT_PATH_CONTRACT_BLOCKER`.
+    ``artifact_paths`` comes from :data:`ARTIFACT_PATHS_BY_PROFILE`, so it is derived from
+    ``nl2vf.contracts.ARTIFACT_ROOT`` and never a hardcoded literal.
     ``private_test_paths`` names the staged assertion script relative to the package, which
     is a path and not the assertions themselves.
     """
@@ -416,7 +418,7 @@ def _task_spec(plan: TaskPlan, profile: GradingProfile) -> TaskSpec:
         reward_layers=layers,
         toolset_name="hermetic_world",
         tool_schemas={tool.name: dict(tool.json_schema) for tool in plan.tools},
-        artifact_paths=[],
+        artifact_paths=list(ARTIFACT_PATHS_BY_PROFILE[profile]),
         private_test_paths=["verifier/private_tests.py"],
         gold_trajectory_trace_id=plan.source_neatlogs_trace_id if plan.gold_trajectory else None,
         detection_ids=[s.detection_id for s in verifier.layer1_signatures],

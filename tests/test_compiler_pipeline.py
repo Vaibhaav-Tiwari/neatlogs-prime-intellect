@@ -140,13 +140,25 @@ def test_an_llm_evaluated_detection_makes_the_incident_uncompilable(tmp_path: Pa
 
 
 def test_a_refusal_is_written_into_the_research_log(tmp_path: Path) -> None:
+    """Written as a canonical IterationRecord, with the compiler fields queryable.
+
+    One shared schema for one shared append-only file (invariant 7); the compiler-specific
+    fields live in `details` as DATA rather than flattened into prose, because Agent 4's
+    repair loop reads `status`/`uncompilable_reason` programmatically.
+    """
+    from nl2vf.research_log import read_iterations
+
     log = tmp_path / "iterations.jsonl"
     _compile(judge_detection_bundle(), tmp_path, research_log=log)
-    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert len(rows) == 1
-    assert rows[0]["status"] == "uncompilable"
-    assert rows[0]["incident_id"] == JUDGE_INCIDENT_ID
-    assert "REFUSED" in rows[0]["counterevidence"]
+    records = read_iterations(log)
+    assert len(records) == 1
+    record = records[0]
+    assert record.event == "compile_attempt"
+    assert record.details["status"] == "uncompilable"
+    assert record.details["incident_id"] == JUDGE_INCIDENT_ID
+    assert record.details["uncompilable_reason"] == "detection-production-disagreement"
+    assert "REFUSED" in record.counterevidence
+    assert {s.value for s in record.subsystems} == {"compiler", "rewards"}
 
 
 def test_the_research_log_is_append_only(tmp_path: Path) -> None:
@@ -182,13 +194,16 @@ def test_taxonomy_entry_matches_the_documented_template(tmp_path: Path) -> None:
 
 def test_a_successful_compile_still_records_counterevidence(tmp_path: Path) -> None:
     """SPEC.md §7 rule 3 is satisfied by computation, not by a field someone may fill in."""
+    from nl2vf.research_log import read_iterations
+
     log = tmp_path / "iterations.jsonl"
     outcome = _compile(ops_sql_incident_bundle(), tmp_path, research_log=log)
     assert outcome.status is CompileStatus.COMPILED
-    row = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
-    assert "NOT enforced" in row["counterevidence"]
-    assert "hand-written fixture traces" in row["counterevidence"]
-    assert row["layer1_cost_free"] is True
+    record = read_iterations(log)[0]
+    assert "NOT enforced" in record.counterevidence
+    assert "hand-written fixture traces" in record.counterevidence
+    assert record.details["layer1_cost_free"] is True
+    assert record.delta_metrics["layer1_cost_free"] == 1.0
 
 
 # --------------------------------------------------------------------------------------
@@ -330,26 +345,60 @@ def test_naming_follows_the_loader_resolution_rules() -> None:
 # --------------------------------------------------------------------------------------
 
 
-def test_task_specs_are_valid_and_name_the_blocked_field(tmp_path: Path) -> None:
-    """``artifact_paths`` is empty *and* the reason travels with the outcome.
+def test_task_specs_record_the_real_artifact_paths(tmp_path: Path) -> None:
+    """``artifact_paths`` now records the real paths, derived from the contract constant.
 
-    ``nl2vf.contracts.ARTIFACT_ROOT`` is ``/workspace/artifacts``, which SPEC.md §9.2
-    corrected to ``vf.ARTIFACTS_DIR`` (``/logs/artifacts``). Writing the real path raises;
-    writing the wrong one would record a location no runtime uses. So the field is left
-    empty and the omission is declared, rather than looking like "no artifacts declared".
+    Before PR #8, ``ARTIFACT_ROOT`` hardcoded ``/workspace/artifacts`` while SPEC.md §9.2
+    had corrected invariant 5 to ``vf.ARTIFACTS_DIR``, so ``TaskSpec`` rejected the real
+    path and the field had to be left empty with the omission declared. That is resolved.
     """
     outcome = _compile(ops_sql_incident_bundle(), tmp_path)
     assert outcome.task_specs
+    from nl2vf.contracts import ARTIFACT_ROOT
+
+    assert ARTIFACT_ROOT == "/logs/artifacts", (
+        "PR #8 derives ARTIFACT_ROOT from vf.ARTIFACTS_DIR; if this regresses, the paths "
+        "below would record a location no runtime uses"
+    )
     for payload in outcome.task_specs:
         spec = TaskSpec.model_validate(payload)
+        # The shared-workspace profile collects nothing: the grader shares the solver's
+        # filesystem and /logs is not creatable on a subprocess host. Empty here is a
+        # statement about the PROFILE, not about the contract.
         assert spec.artifact_paths == []
         assert spec.private_test_paths == ["verifier/private_tests.py"]
         assert spec.source_neatlogs_trace_id
         assert spec.reward_layers
-    blocked = outcome.blocked_contract_fields
-    assert "TaskSpec.artifact_paths" in blocked
-    assert "vf.ARTIFACTS_DIR" in blocked["TaskSpec.artifact_paths"]
-    assert "§9.20" in blocked["TaskSpec.artifact_paths"]
+    # `artifact_paths` is no longer blocked: PR #8 removed the reason it had to be empty.
+    assert "TaskSpec.artifact_paths" not in outcome.blocked_contract_fields
+    # What may still be recorded here is the invariant-1 schema-fidelity check NOT having
+    # run, which happens in the base environment because deriving the advertised MCP schema
+    # needs `verifiers` -- and `verifiers` lives in a separate virtualenv (it is
+    # transitively incompatible with `neatlogs` over protobuf). Recorded rather than
+    # skipped silently: a check that quietly did not run looks exactly like one that passed.
+    try:
+        import verifiers.v1  # noqa: F401
+    except ImportError:
+        assert set(outcome.blocked_contract_fields) == {"invariant_1_schema_fidelity"}
+        assert "tools/verifiers_env.sh" in outcome.blocked_contract_fields[
+            "invariant_1_schema_fidelity"
+        ]
+    else:
+        assert outcome.blocked_contract_fields == {}
+
+    # And the isolated profile, where the world must cross into a fresh grader, records the
+    # real path -- derived from the contract constant, never a literal.
+    isolated = _compile(
+        ops_sql_incident_bundle(),
+        tmp_path,
+        out_dir=tmp_path / "iso",
+        profile=GradingProfile.ISOLATED_CONTAINER,
+    )
+    paths = {
+        path for payload in isolated.task_specs for path in payload["artifact_paths"]
+    }
+    assert paths == {f"{ARTIFACT_ROOT}/nl2vf"}
+    assert all(p.startswith("/logs/artifacts/") for p in paths)
 
 
 # --------------------------------------------------------------------------------------

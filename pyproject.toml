@@ -80,13 +80,6 @@ dev = [
     "ruff",
 ]
 
-[project.optional-dependencies]
-verifiers = [
-    "verifiers",
-]
-
-[tool.uv.sources]
-verifiers = { git = "https://github.com/PrimeIntellect-ai/verifiers.git", rev = "613f98a0281d89d0538d2f6134cf004cd9c507a3" }
 
 [tool.ruff]
 target-version = "py312"
