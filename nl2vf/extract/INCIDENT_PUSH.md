@@ -132,6 +132,44 @@ Given 2 and 3, the honest position is that this **restores the spec's shape with
 the spec's independence**. It is worth doing for pipeline fidelity; it is not worth claiming as
 "Neatlogs found our failures".
 
+### 2d. CONSEQUENCE FOR VARIANT B1 — the §6 matrix must say this plainly
+
+**Agent 6 / bench: this is the row that needs changing if we ever push incidents.**
+
+SPEC §6 defines **Variant B1** as giving a coding agent *only the Neatlogs Incident brief*,
+read via `triage_get` / `triage_get_investigation`. Its whole claim is that B1 is the honest
+"just read what the observability platform told you" baseline — the arm that the compiled
+taskset has to beat.
+
+A pushed incident has **no investigation thread**, so:
+
+- `triage_get_investigation` and `triage_list_steps` contribute **nothing** to B1's input;
+- the `root_cause` / `description` that B1 reads would be **text `nl2vf` wrote about its own
+  chaos scenario**, not a Neatlogs investigation of it.
+
+So if incidents are pushed, **B1 stops being an independent baseline and becomes a measurement
+of our own brief-writing.** That is still a legitimate arm — a brief-only baseline is a
+meaningful comparison — but it is a *different* arm from the one §6 describes, and reporting it
+as "the Neatlogs incident brief" would overstate it in exactly the direction that flatters the
+project.
+
+Required if the push path is adopted:
+
+1. **§6's B1 row must state the provenance of the brief**, e.g. "B1 (nl2vf-authored incident
+   brief; no Neatlogs investigation trail)" rather than "B1 (Neatlogs Incident brief)".
+2. **The three arms must not be mixed within one run.** B1 over an agent-investigated card and
+   B1 over a pushed card are not comparable, so a matrix containing both is not a matrix.
+   `IncidentBundle.incident_id`'s `triage:` versus `scenario:` prefix already distinguishes
+   provenance, and a pushed card is additionally identifiable by `source == "incident_loop"`
+   rather than `neatlogs_agent` — so the split is mechanically available, not a judgement call.
+3. **If B1's independence matters more than §5.B's entry point, do not push.** The two cannot
+   both be had: an incident we author cannot also be an incident the platform found. On the
+   current evidence that trade favours *not* pushing, which is the same conclusion as the
+   primary recommendation above, arrived at from a different direction.
+
+The same caveat applies, less sharply, to anything that reads `confidence` or
+`confidence_factors` off a pushed card: those are our assertions about our own chaos (§2c.3).
+
 ---
 
 ## 3. Can a pushed incident carry detection linkage? **Yes — and this is the best part**
