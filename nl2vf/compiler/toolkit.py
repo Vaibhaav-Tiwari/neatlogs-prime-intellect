@@ -30,7 +30,13 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from nl2vf.compiler.faults import FaultReplayer, apply_payload_fault
-from nl2vf.compiler.plan import ToolBinding, ToolBindingKind, ToolContract
+from nl2vf.compiler.guardrails import GuardrailChain
+from nl2vf.compiler.plan import (
+    DerivedResponseField,
+    ToolBinding,
+    ToolBindingKind,
+    ToolContract,
+)
 from nl2vf.compiler.schema_guard import apply_defaults, validate_arguments
 from nl2vf.compiler.world import AppendOnlyViolation, World, WorldError
 
@@ -55,6 +61,34 @@ class CallRecord(BaseModel):
     rejected_by_schema: bool = Field(
         default=False, description="True when the Tier 3 guard refused the arguments."
     )
+    blocked_by: str | None = Field(
+        default=None,
+        description=(
+            "Name of the declared pre-tool validator that refused this call before dispatch. "
+            "Part of the observable execution record because a blocked call is evidence of "
+            "what the agent ATTEMPTED: an agent stopped from refunding a disputed order still "
+            "tried to, which is the production failure, and Layer 2 must be able to see it."
+        ),
+    )
+    validator_warnings: list[str] = Field(
+        default_factory=list,
+        description=(
+            "`on_violation` text of NON-blocking validator violations, verbatim from "
+            "harness_spec.yaml. Production records these against the call and lets it "
+            "through; dropping them would quietly turn a declared non-blocking guard into no "
+            "guard at all."
+        ),
+    )
+    retry_attempts: int = Field(
+        default=1,
+        ge=1,
+        description=(
+            "Attempts the declared retry policy made for this call. 1 when the failure was "
+            "not retryable per the policy, `max_attempts` when it was -- so a B3 mutation to "
+            "`retry_on_http_status` or `max_attempts` changes this number, which is what "
+            "makes that mutation surface observable rather than inert."
+        ),
+    )
     latency_ms: float = Field(default=0.0, ge=0.0)
     result: JsonValue = Field(default=None, description="The payload returned to the agent.")
 
@@ -74,14 +108,30 @@ def dispatch(
     *,
     world: World,
     faults: FaultReplayer,
+    guardrails: GuardrailChain | None = None,
+    calls: list[CallRecord] | None = None,
 ) -> ToolResponse:
-    """Execute one tool call through Tiers 3, 1 and 2, in that order.
+    """Execute one tool call through Tiers 3, 1 and 2, with the declared guardrails.
+
+    Order is the production harness's order, which is also the only order that makes the
+    records mean anything: schema, then pre-tool validators, then the fault frontier under the
+    declared retry policy, then the world. A call the schema rejects never reaches a
+    validator; a call a blocking validator refuses never reaches the world and never burns a
+    fault attempt -- in production it would not have reached the upstream service either.
 
     Args:
         contract: the compiled tool, carrying its JSON Schema and world binding.
         arguments: the arguments the agent passed, exactly as received.
         world: the task's hermetic world.
         faults: the rollout's Tier 1 replayer, holding its attempt counters.
+        guardrails: the declared ``pre_tool_validators`` and ``retry_policy``, bound to the
+            workload's own implementations. ``None`` means a plan that declares neither --
+            :meth:`~nl2vf.compiler.guardrails.GuardrailChain.from_plan` raises rather than
+            returning an empty chain for a plan that declares them, so this cannot silently
+            become "guardrails skipped".
+        calls: the episode's call log so far. The validators reason over what the agent has
+            *observed*, so they need it; omitting it with validators declared would make
+            every trajectory-dependent guard vacuously pass, which is a guard failing open.
 
     Returns:
         A :class:`ToolResponse`. Errors are *returned*, never raised: an exception would
@@ -117,12 +167,56 @@ def dispatch(
             ),
         )
 
+    # --- Pre-tool validators (invariant 1, surface 3) --------------------------------
+    warnings: list[str] = []
+    if guardrails is not None and guardrails.validators:
+        rejection, warnings = guardrails.check(
+            contract.name, dict(with_defaults), list(calls or [])
+        )
+        if rejection is not None:
+            payload = {
+                "error": {
+                    "type": "ValidationError",
+                    "code": "pre_tool_validator_blocked",
+                    # Verbatim from harness_spec.yaml. The production agent is told exactly
+                    # this, so a compiled solver told anything else is facing a different
+                    # harness -- which is what invariant 1 forbids.
+                    "message": rejection.message,
+                    "validator": rejection.validator,
+                    "detail": rejection.detail,
+                    "transient": False,
+                }
+            }
+            return ToolResponse(
+                payload=payload,
+                record=CallRecord(
+                    tool=contract.name,
+                    arguments=_jsonable(with_defaults),
+                    ok=False,
+                    error_code="pre_tool_validator_blocked",
+                    blocked_by=rejection.validator,
+                    validator_warnings=warnings,
+                    result=payload,
+                ),
+            )
+
     # --- Tier 1 ---------------------------------------------------------------------
     outcome = faults.consume(contract.name, with_defaults)
     if outcome.is_error:
         payload = dict(outcome.error_payload())
         error = payload.get("error")
         code = error.get("code") if isinstance(error, dict) else None
+        status = error.get("http_status") if isinstance(error, dict) else None
+        error_type = error.get("type") if isinstance(error, dict) else None
+        # The declared retry policy (invariant 1, surface 4) governs this failure. Attempts
+        # are recorded rather than slept through, and the frontier is NOT advanced per
+        # attempt: see nl2vf.compiler.guardrails for why doing so would erase the incident.
+        attempts = 1
+        if guardrails is not None:
+            attempts = guardrails.exhaust_retries(
+                http_status=int(status) if isinstance(status, int) else None,
+                error_type=str(error_type) if error_type else None,
+            )
         return ToolResponse(
             payload=payload,
             record=CallRecord(
@@ -133,6 +227,8 @@ def dispatch(
                 attempt=outcome.attempt,
                 fault_kind=outcome.step.kind if outcome.step else None,
                 latency_ms=outcome.latency_ms,
+                retry_attempts=attempts,
+                validator_warnings=warnings,
                 result=payload,
             ),
         )
@@ -164,6 +260,7 @@ def dispatch(
             attempt=outcome.attempt,
             fault_kind=outcome.step.kind if outcome.applied and outcome.step else None,
             latency_ms=outcome.latency_ms,
+            validator_warnings=warnings,
             result=payload,
         ),
     )
@@ -213,17 +310,73 @@ def _read_one(
             extra={"searched": _jsonable(where)},
         )
     row = dict(rows[0])
+    embedded: dict[str, list[dict[str, Any]]] = {}
     for response_key, reference in binding.embed.items():
         table, _, foreign_column = reference.partition(":")
         key_column = next(iter(binding.key_columns), None)
         if not table or not foreign_column or key_column is None:
             continue
-        if _truthy(arguments.get(f"include_{response_key}"), default=True):
-            row[response_key] = world.select(table, where={foreign_column: row.get(key_column)})
-        else:
-            row[response_key] = None
+        if not _gate_open(binding.embed_conditions.get(response_key), arguments):
+            # Production OMITS the key. Setting it to null instead is a divergence the agent
+            # can see, and the dangerous reading of null here is "no refunds exist" -- which
+            # would make a suppressed response look like a confirmed empty history.
+            continue
+        embedded[response_key] = [
+            dict(related)
+            for related in world.select(table, where={foreign_column: row.get(key_column)})
+        ]
+        row[response_key] = embedded[response_key]
+    for response_key, derived in binding.derived_fields.items():
+        if not _gate_open(derived.gated_by, arguments):
+            continue
+        row[response_key] = _derive(derived, row, embedded)
     _attach_clock(binding, arguments, row, world)
     return _jsonable(row)
+
+
+def _gate_open(argument: str | None, arguments: dict[str, Any]) -> bool:
+    """Whether a conditional response field's gating argument is satisfied.
+
+    No declared gate means unconditionally present. The default for a declared gate is True
+    because that is what every production ``include_*`` flag defaults to; the Tier 3 guard
+    has already applied the schema's own default before this runs, so the fallback only
+    matters for a direct call that bypassed it.
+    """
+    if argument is None:
+        return True
+    return _truthy(arguments.get(argument), default=True)
+
+
+def _derive(
+    spec: DerivedResponseField, row: dict[str, Any], embedded: dict[str, list[dict[str, Any]]]
+) -> JsonValue:
+    """Compute one derived response field from the primary row and its embeds.
+
+    Two closed operations, no expression evaluation -- see
+    :class:`nl2vf.compiler.plan.DerivedResponseField` for why.
+    """
+    if spec.kind == "sum":
+        total = 0
+        for item in embedded.get(str(spec.over), []):
+            if any(
+                item.get(column) not in permitted for column, permitted in spec.where_in.items()
+            ):
+                continue
+            value = item.get(str(spec.column))
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, int | float):
+                total += value
+        return total
+    minuend = row.get(str(spec.minuend_column))
+    subtrahend = row.get(str(spec.subtrahend_field))
+    if isinstance(minuend, bool) or isinstance(subtrahend, bool):
+        return None
+    if not isinstance(minuend, int | float) or not isinstance(subtrahend, int | float):
+        # An unobserved column cannot be silently treated as zero: "the whole order total is
+        # still refundable" is a decision the agent would act on, and it would be a guess.
+        return None
+    return minuend - subtrahend
 
 
 def _search(binding: ToolBinding, arguments: dict[str, Any], world: World) -> dict[str, JsonValue]:

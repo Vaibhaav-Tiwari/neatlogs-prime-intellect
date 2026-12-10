@@ -6,6 +6,7 @@ something other than what it claims to. They run offline with no ``verifiers`` i
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
@@ -412,38 +413,232 @@ def test_no_module_on_the_tool_path_can_reach_the_network() -> None:
         )
 
 
-def test_neither_the_world_nor_any_reward_layer_reads_wall_time() -> None:
-    """Nothing on the task or scoring path may read the host clock.
+# --------------------------------------------------------------------------------------
+# The wall-clock guard
+# --------------------------------------------------------------------------------------
+
+#: Modules that can read the host clock at all.
+TIME_MODULES = frozenset({"time", "datetime", "calendar"})
+
+#: Canonical dotted paths that return "now". The guard resolves every call through the
+#: module's import aliases before testing membership, so spelling is irrelevant.
+CURRENT_TIME_CALLABLES = frozenset(
+    {
+        "time.time",
+        "time.time_ns",
+        "time.monotonic",
+        "time.monotonic_ns",
+        "time.perf_counter",
+        "time.perf_counter_ns",
+        "time.process_time",
+        "time.process_time_ns",
+        "time.clock_gettime",
+        "time.clock_gettime_ns",
+        "time.localtime",
+        "time.gmtime",
+        "time.ctime",
+        "time.asctime",
+        "datetime.datetime.now",
+        "datetime.datetime.utcnow",
+        "datetime.datetime.today",
+        "datetime.datetime.fromtimestamp",
+        "datetime.datetime.utcfromtimestamp",
+        "datetime.date.today",
+        "datetime.date.fromtimestamp",
+        "calendar.timegm",
+        "os.times",
+    }
+)
+
+#: Attribute names that return "now" whatever they are reached through. Used only for the
+#: ``getattr(x, "now")()`` escape, where no dotted path exists to resolve.
+CURRENT_TIME_ATTRIBUTES = frozenset(
+    {name.rsplit(".", 1)[-1] for name in CURRENT_TIME_CALLABLES} | {"utcnow", "today"}
+)
+
+#: Modules on the task and scoring path. ``world.py`` is the only one that may import a time
+#: module at all -- it does ISO arithmetic against the *pinned* clock -- so it is checked by
+#: resolved call target instead.
+HERMETIC_PATH_MODULES = (
+    "nl2vf/compiler/world.py",
+    "nl2vf/compiler/toolkit.py",
+    "nl2vf/compiler/guardrails.py",
+    "nl2vf/compiler/sufficiency.py",
+    "nl2vf/compiler/response_parity.py",
+    "nl2vf/rewards/withheld.py",
+    "nl2vf/rewards/layer1.py",
+    "nl2vf/rewards/layer2.py",
+    "nl2vf/rewards/layer3.py",
+    "nl2vf/rewards/scoring.py",
+    "nl2vf/rewards/trace_view.py",
+)
+
+MAY_IMPORT_A_TIME_MODULE = frozenset({"nl2vf/compiler/world.py"})
+
+
+def _time_aliases(tree: ast.AST) -> dict[str, str]:
+    """Local name -> canonical dotted path, for every time import in a module.
+
+    This is the half a substring scan does not have. ``from datetime import datetime as dt``
+    makes ``dt.now()`` a wall-clock read that the string ``"datetime.now"`` never appears in.
+    """
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in TIME_MODULES or root == "os":
+                    aliases[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            root = node.module.split(".")[0]
+            if root in TIME_MODULES or root == "os":
+                for alias in node.names:
+                    aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return aliases
+
+
+def _resolve(dotted: str, aliases: dict[str, str]) -> str:
+    """Rewrite a dotted call target through the module's import aliases."""
+    head, _, rest = dotted.partition(".")
+    if head not in aliases:
+        return dotted
+    return f"{aliases[head]}.{rest}" if rest else aliases[head]
+
+
+def wall_clock_reads(source: str) -> list[str]:
+    """Every host-clock read in ``source``, resolved through its import aliases.
+
+    AST-based rather than a substring scan, because the substring version was evadable by
+    import aliasing -- which is the same defect class as a colour-dependent assertion or a
+    blacklist where an allowlist belongs: it checks a *spelling* of the hazard instead of the
+    hazard. Three escapes it misses and this does not: ``import time as t; t.time()``,
+    ``from datetime import datetime as dt; dt.now()``, and ``getattr(datetime, "now")()``.
+    """
+    tree = ast.parse(source)
+    aliases = _time_aliases(tree)
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        target = ast.unparse(node.func)
+        resolved = _resolve(target, aliases)
+        if resolved in CURRENT_TIME_CALLABLES:
+            found.append(f"{target} -> {resolved}")
+            continue
+        # getattr(obj, "now")(): no dotted path to resolve, so match the attribute name.
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+            and len(node.args) >= 2
+            and isinstance(node.args[1], ast.Constant)
+            and isinstance(node.args[1].value, str)
+            and node.args[1].value in CURRENT_TIME_ATTRIBUTES
+        ):
+            found.append(f'getattr(..., "{node.args[1].value}")')
+    return found
+
+
+@pytest.mark.parametrize("relative", HERMETIC_PATH_MODULES)
+def test_no_module_on_the_task_path_imports_a_time_module(relative: str) -> None:
+    """The structural half: a module that cannot reach a clock cannot read one.
+
+    Stronger than checking call targets and immune to every aliasing trick, because it is
+    allowlist-shaped -- the question is "does this file import a time module at all", and the
+    answer does not depend on how any call is spelled. Only ``world.py`` is exempt, and only
+    because it does arithmetic against the task's *pinned* clock; its calls are checked
+    individually by the test below.
+    """
+    from nl2vf.compiler.engine import engine_root
+
+    source = (engine_root() / relative).read_text(encoding="utf-8")
+    imported = {
+        name
+        for node in ast.walk(ast.parse(source))
+        for name in (
+            [alias.name.split(".")[0] for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module.split(".")[0]]
+            if isinstance(node, ast.ImportFrom) and node.module
+            else []
+        )
+    }
+    present = imported & TIME_MODULES
+    # The exemption is ASSERTED, not skipped. `world.py` may hold `datetime` for arithmetic
+    # against the pinned clock, and nothing else -- so adding `import time` to it still fails
+    # here, and the exemption cannot quietly widen into "world.py is unchecked".
+    expected = {"datetime"} if relative in MAY_IMPORT_A_TIME_MODULE else set()
+    assert present == expected, (
+        f"{relative} imports {sorted(present)}, expected {sorted(expected)}. A reward layer "
+        f"that reads wall time makes a task's correctness depend on the date it is graded on, "
+        f"so a holdout evaluation months from now reports a calendar as a regression"
+    )
+
+
+@pytest.mark.parametrize("relative", HERMETIC_PATH_MODULES)
+def test_no_module_on_the_task_path_reads_wall_time(relative: str) -> None:
+    """And the call-target half, for the one module that may hold a clock library.
 
     Two distinct hazards, and the second cost a review cycle. A *world* that read wall time
     would drift out of a recorded policy window as the calendar advanced, failing Gate 5's
     determinism criterion intermittently. A *reward layer* that read it would make a task's
-    correctness depend on the date it is graded on -- so a holdout evaluation months from now
-    would report a calendar as a regression.
+    correctness depend on the date it is graded on.
 
     The world's pinned clock is reachable through a read tool
     (``lookup_refund_policy.evaluated_as_of``), which is what lets a policy-compliant agent
-    decide correctly at any real date. Everything here must take time from that, never from
-    the host.
+    decide correctly at any real date -- verified behaviourally by running the compiled tasks
+    at simulated wall clocks years apart. Everything here takes time from that, never the host.
     """
     from nl2vf.compiler.engine import engine_root
 
-    root = engine_root()
-    on_the_path = (
-        "nl2vf/compiler/world.py",
-        "nl2vf/compiler/toolkit.py",
-        "nl2vf/compiler/sufficiency.py",
-        "nl2vf/rewards/withheld.py",
-        "nl2vf/rewards/layer1.py",
-        "nl2vf/rewards/layer2.py",
-        "nl2vf/rewards/layer3.py",
-        "nl2vf/rewards/scoring.py",
-        "nl2vf/rewards/trace_view.py",
+    source = (engine_root() / relative).read_text(encoding="utf-8")
+    reads = wall_clock_reads(source)
+    assert not reads, (
+        f"{relative} reads the host clock: {reads}. A task or reward whose result depends on "
+        f"the date it runs on is not hermetic and decays silently"
     )
-    for relative in on_the_path:
-        source = (root / relative).read_text(encoding="utf-8")
-        for forbidden in ("datetime.now", "date.today", "time.time()", "utcnow"):
-            assert forbidden not in source, (
-                f"{relative} reads wall time via {forbidden!r}; a task or reward whose "
-                f"result depends on the date it runs on is not hermetic and decays silently"
-            )
+
+
+@pytest.mark.parametrize(
+    ("label", "snippet"),
+    [
+        ("plain", "import datetime\ndatetime.datetime.now()\n"),
+        ("module alias", "import time as t\nt.time()\n"),
+        ("class alias", "from datetime import datetime as dt\ndt.now()\n"),
+        ("function alias", "from time import time as _ticks\n_ticks()\n"),
+        ("bare from-import", "from datetime import datetime\ndatetime.utcnow()\n"),
+        ("getattr escape", 'import datetime\ngetattr(datetime.datetime, "now")()\n'),
+        ("date.today", "from datetime import date\ndate.today()\n"),
+        ("monotonic", "import time\ntime.monotonic()\n"),
+        ("perf_counter alias", "from time import perf_counter as pc\npc()\n"),
+        ("os.times", "import os\nos.times()\n"),
+    ],
+)
+def test_the_wall_clock_guard_catches_every_spelling(label: str, snippet: str) -> None:
+    """The guard, observed failing on each evasion it must catch.
+
+    The previous version of this check was a substring scan for four literal strings, and an
+    auditor pointed out that import aliasing walks straight past it. Every case here is one
+    the old check missed; a guard that has never been observed catching its own evasions is
+    not yet known to be a guard.
+    """
+    assert wall_clock_reads(snippet), f"the {label} spelling of a wall-clock read went undetected"
+
+
+@pytest.mark.parametrize(
+    ("label", "snippet"),
+    [
+        ("pinned clock parse", "from datetime import datetime\ndatetime.fromisoformat(pinned)\n"),
+        ("timedelta arithmetic", "from datetime import timedelta\nstart + timedelta(days=30)\n"),
+        ("named like a clock", "world.now_iso()\n"),
+        ("attribute of own object", "self.clock.pinned_instant()\n"),
+        ("isoformat", "from datetime import datetime\ndatetime.fromisoformat(s).isoformat()\n"),
+    ],
+)
+def test_the_wall_clock_guard_does_not_flag_pinned_time(label: str, snippet: str) -> None:
+    """Sensitivity in the other direction: a guard that flags everything measures nothing.
+
+    ``world.py`` must be able to parse and offset the task's pinned clock, and the project's
+    own accessor is *called* ``now_iso``. Flagging those would force the guard to be disabled
+    or weakened, which is how a real check becomes a decorative one.
+    """
+    assert not wall_clock_reads(snippet), f"the guard wrongly flagged {label}"

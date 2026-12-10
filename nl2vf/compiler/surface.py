@@ -48,11 +48,45 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from nl2vf.contracts import HarnessSpec
 
 __all__ = [
+    "INVARIANT1_SURFACES",
+    "enforced_surface",
+    "harness_enforced_surface",
+    "harness_invariant1_surface",
     "harness_model_facing_surface",
+    "invariant1_surface",
     "model_facing_surface",
     "surface_digest",
     "tool_description",
+    "uncarried_surfaces",
 ]
+
+INVARIANT1_SURFACES: tuple[str, ...] = (
+    "system_prompt",
+    "tool_schemas_and_descriptions",
+    "pre_tool_validators",
+    "retry_policy",
+    "exemplars",
+)
+"""The five surfaces SPEC.md §3 invariant 1 enumerates, verbatim and in its order.
+
+Written out as data because counting them was the failure. The guard in this module covered
+four of five -- everything the model is *shown* -- and the two it missed are the two the model
+is not shown but *subject to*, so nothing about the model-facing comparison could ever have
+revealed them. An auditor found ``pre_tool_validators`` and ``retry_policy`` reaching the
+compiled task not at all, with no test red and no disclosure anywhere.
+
+That is the exemplar bug a third time, and the cost is the same shape: production's five
+declared validators are deterministic guardrails, so a compiled task that does not enforce
+them hands Variant A a *weaker* baseline than production's. Worse, Variant B3 co-evolves
+"deterministic pre-tool runtime guardrails / retry logic" as one of its four mutation
+surfaces, so B3's mutations to those two would be silently inert on the compiled holdout --
+half its optimization space doing nothing, and B3 scoring as barely-better-than-B2 for a
+purely mechanical reason.
+
+:func:`uncarried_surfaces` exists so this can never again be true-and-undisclosed: a surface
+the compiled plan does not carry is reported, and the test asserting the list is empty goes
+red rather than the comparison quietly covering four things.
+"""
 
 
 def tool_description(contract: ToolContract) -> str:
@@ -118,6 +152,84 @@ def harness_model_facing_surface(
             for tool in spec.tools
         ],
     }
+
+
+def enforced_surface(plan: TaskPlan) -> dict[str, Any]:
+    """The invariant-1 surfaces the model is not *shown* but is *subject to*.
+
+    Pre-tool validators and the retry policy never appear in a prompt, which is exactly why a
+    model-facing comparison cannot see them and why they went uncarried. They are no less
+    shared for that: a validator decides whether a call dispatches at all, and the retry
+    policy decides whether a 429 is a recoverable blip or a terminal failure. An agent facing
+    different answers to those questions is facing a different harness.
+
+    Serialized straight from the plan's embedded contracts models, so the comparison against
+    ``harness_spec.yaml`` is on the declared objects rather than on a paraphrase of them.
+    """
+    return {
+        "pre_tool_validators": [
+            validator.model_dump(mode="json") for validator in plan.pre_tool_validators
+        ],
+        "retry_policy": (
+            plan.retry_policy.model_dump(mode="json") if plan.retry_policy else None
+        ),
+    }
+
+
+def harness_enforced_surface(spec: HarnessSpec) -> dict[str, Any]:
+    """The same two surfaces, straight from the harness artifact."""
+    return {
+        "pre_tool_validators": [
+            validator.model_dump(mode="json") for validator in spec.pre_tool_validators
+        ],
+        "retry_policy": spec.retry_policy.model_dump(mode="json") if spec.retry_policy else None,
+    }
+
+
+def invariant1_surface(plan: TaskPlan) -> dict[str, Any]:
+    """All five invariant-1 surfaces of a compiled task, shown and enforced together.
+
+    ``shown`` carries three of the five directly and a fourth transitively: production renders
+    the exemplars *into* the system text, so an exemplar edit moves ``shown["system"]`` --
+    which the sensitivity tests check rather than assume.
+    """
+    return {"shown": model_facing_surface(plan), "enforced": enforced_surface(plan)}
+
+
+def harness_invariant1_surface(
+    spec: HarnessSpec, *, render_system: Callable[[HarnessSpec], str] | None = None
+) -> dict[str, Any]:
+    """All five surfaces computed from a :class:`HarnessSpec`, for the equality comparison.
+
+    ``render_system`` must be the production workload's own renderer -- see
+    :func:`harness_model_facing_surface` for what the default costs.
+    """
+    return {
+        "shown": harness_model_facing_surface(spec, render_system=render_system),
+        "enforced": harness_enforced_surface(spec),
+    }
+
+
+def uncarried_surfaces(plan: TaskPlan) -> list[str]:
+    """Which of the five invariant-1 surfaces this compiled plan does not carry.
+
+    The disclosure mechanism. A surface that reaches the compiled task not at all is a real
+    asymmetry between compiled Variant A and production's, and the only unacceptable version
+    of it is the undisclosed one: it makes every §6 number measured on the compiled holdout
+    quietly incomparable with production, and it silently disables whichever B3 mutation
+    surface it corresponds to. Reported by name so a test can go red on it and a
+    ``GateReport`` can record it, rather than it being inferable only from absence.
+
+    Deliberately NOT "is the field non-empty" for the shown surfaces: those cannot be empty
+    for a validly compiled plan, and a vacuous check would report success for the wrong
+    reason. The two checked here are the two that were genuinely missing.
+    """
+    missing: list[str] = []
+    if not plan.pre_tool_validators:
+        missing.append("pre_tool_validators")
+    if plan.retry_policy is None:
+        missing.append("retry_policy")
+    return missing
 
 
 def surface_digest(surface: dict[str, Any]) -> str:

@@ -1,6 +1,6 @@
 {
   "compile_attempt": 1,
-  "created_at": "2026-12-10T20:20:43.303977+00:00",
+  "created_at": "2026-12-10T21:50:08.325107+00:00",
   "degradations": [
     {
       "evidence": "SPEC.md §9.16 Q3; verifiers/v1/grading.py:101; runtimes/backends/*.py",
@@ -17,7 +17,7 @@
       "tier_or_layer": "Tier 4"
     }
   ],
-  "engine_digest": "2005445c0c9b8534fe6b444044ecfa5040db49b55b0c438dca4ad4d4abcae564",
+  "engine_digest": "8f556604f776428a07b541f7759cc208fe71b915eb3421efc529aedef092b460",
   "grading_profile": "shared_workspace",
   "harness_spec_digest": "9bd0c6ef0c75b91d0ac5f712373b6bb976d8e58e44b6e201154b2afc92dad4a6",
   "harness_version": 2,
@@ -26,8 +26,20 @@
   "nl2vf_version": "0.1.0",
   "package_name": "nl2vf-inc-2026-0042",
   "plan_format_version": "1.0.0",
-  "schema_version": "1.2.0",
+  "schema_version": "1.3.0",
   "scoring_mode": "shared",
+  "solver_isolation": {
+    "env_allowlist": [
+      "PATH",
+      "HOME",
+      "LANG",
+      "LC_ALL",
+      "TMPDIR"
+    ],
+    "isolate_filesystem": true,
+    "isolate_pids": true,
+    "task_view": []
+  },
   "source_neatlogs_trace_ids": [
     "7c6827e5e4cff803401f0330187f1045",
     "b41f29ac55d0e7731c8a4e6f0920ad18",

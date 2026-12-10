@@ -25,9 +25,14 @@ from __future__ import annotations
 import pytest
 
 from nl2vf.compiler.surface import (
+    INVARIANT1_SURFACES,
+    enforced_surface,
+    harness_enforced_surface,
+    harness_invariant1_surface,
     harness_model_facing_surface,
     model_facing_surface,
     surface_digest,
+    uncarried_surfaces,
 )
 from nl2vf.harness import load_harness_spec
 from tests.conftest import REPO_ROOT
@@ -84,6 +89,50 @@ def test_editing_returns_does_not_change_the_model_facing_digest() -> None:
         "It must not: production's tool definition is {name, description, input_schema} "
         "and never carries `returns`, so a compiled Variant A that sees it is not the "
         "baseline §6 measures on the compiled holdout."
+    )
+
+
+def test_editing_returns_does_not_change_the_compiled_digest() -> None:
+    """The same property on the COMPILED side, which is where the bug actually lived.
+
+    The harness-side test above cannot catch the ``returns`` append, and finding that out was
+    worth more than the test itself. ``harness_model_facing_surface`` reads ``tool.description``
+    straight off the spec, so it never calls :func:`tool_description` -- the one function that
+    did the appending. Restoring the bug leaves that test green and fails only here.
+
+    So the guard for the exact divergence it was written for was not exercising the code path
+    that produced it: a test that passes for a reason unrelated to the property it names. This
+    one mutates ``returns`` on a compiled :class:`ToolContract` and digests the surface through
+    the compiled renderer, which is the path a solver's tool list is actually built from.
+    """
+    from nl2vf.compiler.plan import TaskPlan
+
+    paths = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
+    assert paths, "no compiled taskset is committed"
+    plan = TaskPlan.model_validate_json(paths[0].read_text(encoding="utf-8"))
+    baseline = surface_digest(model_facing_surface(plan))
+
+    edited_tools = [
+        contract.model_copy(
+            update={
+                "returns": (
+                    "COMPLETELY REWRITTEN: also returns served_from_cache and evaluated_as_of, "
+                    "plus remediation hints no production agent is ever shown."
+                )
+            }
+        )
+        if contract.name == "lookup_refund_policy"
+        else contract
+        for contract in plan.tools
+    ]
+    edited = plan.model_copy(update={"tools": edited_tools})
+
+    assert edited.tool("lookup_refund_policy").returns != plan.tool(
+        "lookup_refund_policy"
+    ).returns, "the fixture must actually change `returns`, or this test proves nothing"
+    assert surface_digest(model_facing_surface(edited)) == baseline, (
+        "editing a compiled tool's `returns` moved the model-facing digest, so the compiler "
+        "is putting it in front of the solver again"
     )
 
 
@@ -216,6 +265,115 @@ def test_the_compiled_surface_equals_what_production_renders() -> None:
         "same harness_spec.yaml (SPEC.md §3 invariant 1)"
     )
     assert surface_digest(compiled) == surface_digest(production)
+
+
+# --------------------------------------------------------------------------------------
+# All FIVE surfaces, not four
+# --------------------------------------------------------------------------------------
+
+
+def _compiled_plans():
+    from nl2vf.compiler.plan import TaskPlan
+
+    paths = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
+    assert paths, "no compiled taskset is committed"
+    return [
+        (path, TaskPlan.model_validate_json(path.read_text(encoding="utf-8")))
+        for path in paths
+    ]
+
+
+def test_the_guard_covers_every_surface_invariant_1_enumerates() -> None:
+    """The guard must be *about* five surfaces, not four plus an omission.
+
+    Meta-check on the test file itself, and it is here because the omission was invisible
+    exactly where it mattered: every assertion in this module compared what the model is
+    SHOWN, and the two missing surfaces are the two the model is never shown. A comparison
+    cannot fail on a field it does not read, so four-of-five looked identical to five-of-five
+    from inside the test.
+    """
+    assert set(INVARIANT1_SURFACES) == {
+        "system_prompt",
+        "tool_schemas_and_descriptions",
+        "pre_tool_validators",
+        "retry_policy",
+        "exemplars",
+    }, "the enumerated surfaces no longer match SPEC.md §3 invariant 1"
+
+
+@pytest.mark.parametrize("path_and_plan", _compiled_plans(), ids=lambda item: item[0].name)
+def test_every_compiled_task_carries_all_five_invariant_1_surfaces(path_and_plan) -> None:
+    """No invariant-1 surface may reach the compiled task not at all.
+
+    Written to FAIL first, and it did: both ``pre_tool_validators`` and ``retry_policy`` were
+    uncarried, so compiled Variant A ran without production's five deterministic guardrails
+    and without its declared retry behaviour. That is a weaker baseline than production's --
+    the third instance of the same defect after the exemplar omission -- and it silently
+    disables half of Variant B3's mutation space, since B3 co-evolves those two surfaces and
+    an inert mutation surface makes B3 look barely better than B2 for a mechanical reason.
+
+    Loud by construction: :func:`uncarried_surfaces` names what is missing, so an unsupported
+    surface is a red test rather than an undisclosed asymmetry.
+    """
+    path, plan = path_and_plan
+    missing = uncarried_surfaces(plan)
+    assert not missing, (
+        f"{path.name} carries {len(INVARIANT1_SURFACES) - len(missing)} of "
+        f"{len(INVARIANT1_SURFACES)} invariant-1 surfaces; missing: {missing}"
+    )
+
+
+@pytest.mark.parametrize("path_and_plan", _compiled_plans(), ids=lambda item: item[0].name)
+def test_the_enforced_surfaces_equal_the_harness_artifact(path_and_plan) -> None:
+    """And byte-for-byte, like the shown ones -- not merely present.
+
+    A carried-but-paraphrased validator is the ``returns`` bug again: it would look carried
+    and enforce something production does not. The comparison is on the serialized contracts
+    models, so a changed error string, a flipped ``blocking`` or a different ``max_attempts``
+    all fail.
+    """
+    path, plan = path_and_plan
+    assert enforced_surface(plan) == harness_enforced_surface(HARNESS), (
+        f"{path.name}'s enforced invariant-1 surfaces differ from harness_spec.yaml"
+    )
+
+
+@pytest.mark.parametrize("surface", ["pre_tool_validators", "retry_policy"])
+def test_editing_an_enforced_surface_changes_the_full_digest(surface: str) -> None:
+    """Sensitivity for the two new surfaces, in both directions.
+
+    Without this the five-surface digest could carry them and still not measure them, which
+    is the failure mode that let four-of-five pass as complete.
+    """
+    baseline = surface_digest(harness_invariant1_surface(HARNESS, render_system=_production_system))
+
+    if surface == "pre_tool_validators":
+        edited = HARNESS.model_copy(
+            update={
+                "pre_tool_validators": [
+                    validator.model_copy(update={"blocking": not validator.blocking})
+                    if index == 0
+                    else validator
+                    for index, validator in enumerate(HARNESS.pre_tool_validators)
+                ]
+            }
+        )
+    else:
+        edited = HARNESS.model_copy(
+            update={
+                "retry_policy": HARNESS.retry_policy.model_copy(
+                    update={"max_attempts": HARNESS.retry_policy.max_attempts + 1}
+                )
+            }
+        )
+
+    assert surface_digest(
+        harness_invariant1_surface(edited, render_system=_production_system)
+    ) != baseline, (
+        f"editing {surface} did not move the five-surface digest, so the digest is not "
+        f"covering a surface invariant 1 names as shared -- which is how two of them stayed "
+        f"uncarried with every test green"
+    )
 
 
 def test_the_emitted_package_carries_productions_surface_byte_for_byte() -> None:

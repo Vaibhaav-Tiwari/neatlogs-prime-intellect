@@ -31,7 +31,14 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from nl2vf.contracts import SCHEMA_VERSION, SplitName, TraceOutcome, WorkloadId
+from nl2vf.contracts import (
+    SCHEMA_VERSION,
+    PreToolValidator,
+    RetryPolicy,
+    SplitName,
+    TraceOutcome,
+    WorkloadId,
+)
 
 __all__ = [
     "PLAN_FORMAT_VERSION",
@@ -40,6 +47,7 @@ __all__ = [
     "CompileStatus",
     "DecisionInput",
     "DegradationRecord",
+    "DerivedResponseField",
     "FaultScript",
     "FaultStep",
     "GradingProfile",
@@ -49,7 +57,10 @@ __all__ = [
     "MutationEffect",
     "PackagePlan",
     "PlanModel",
+    "CREDENTIAL_SHAPED",
     "Predicate",
+    "ResponseSurface",
+    "SolverIsolation",
     "TableSpec",
     "TaskPlan",
     "ToolBinding",
@@ -122,6 +133,93 @@ class GradingProfile(enum.StrEnum):
     def enforces_anti_tampering(self) -> bool:
         """Whether the grader is unreachable from the solver under this profile."""
         return self is GradingProfile.ISOLATED_CONTAINER
+
+
+CREDENTIAL_SHAPED = ("key", "token", "secret", "password", "passwd", "credential", "auth")
+"""Substrings that make an environment variable name credential-shaped.
+
+Matched case-insensitively against anything a compiled task asks to pass through to the
+solver. This project's only working Neatlogs credential lives in the parent environment, and
+a solver with a shell reads ``/proc/self/environ``, so an allowlist that waved one of these
+through would hand it over -- and the leak would look exactly like a correctly-isolated run.
+"""
+
+
+class SolverIsolation(PlanModel):
+    """What the compiled task demands of the runtime that executes its solver.
+
+    **Every field here is required, deliberately.** The runtime's three isolation controls
+    all default to the *unsafe* value -- ``isolate_filesystem=False``, ``isolate_pids=False``,
+    and an ``env_allowlist`` of ``None`` meaning "pass the entire parent environment through".
+    A compiled task that simply did not mention them would run fully unisolated while being
+    byte-indistinguishable from one that had asked for isolation, which is the kind of footgun
+    that works in every test anyone writes and fails in the one run that matters.
+
+    Making the fields required moves that from a thing the compiler must remember to a thing
+    the type system will not let it forget: a :class:`TaskPlan` whose isolation is unstated
+    cannot be constructed, so there is no silent path. Defaults are the mechanism being
+    defended against, so this model has none -- with one deliberate exception.
+
+    ``task_view`` defaults to empty, and that asymmetry is the point rather than an
+    oversight. For the two booleans the unsafe direction is **omission**, so omission must be
+    impossible. For ``task_view`` the unsafe direction is **addition** -- every path added is
+    a path a shell-capable solver can read -- so the empty set is the safe default and each
+    entry has to be argued for. The paths are logical names the runtime resolves per episode,
+    not host paths, because the world root is created fresh per rollout and a compiled
+    artifact carrying absolute host paths would be both wrong and a disclosure.
+
+    Note what this does **not** claim. ``SUPPORTS_TASK_IMAGES`` is still False -- a namespace
+    view is not an OCI image -- so ``ScoringConfig(mode='isolated')`` remains unavailable and
+    Gate 2B anti-tampering is still not achieved by the runtime. Withheld Layer 2 material is
+    protected here by **placement**: it sits outside every ``task_view`` path and outside
+    ``TaskData.artifacts``. That is a property of what this compiler emits, not a guarantee
+    the sandbox provides, which is why ``tests/test_withheld_placement.py`` enumerates the
+    solver-visible path set and proves nothing withheld is reachable from any of it.
+    """
+
+    isolate_filesystem: bool = Field(
+        description=(
+            "Require a mount namespace and pivot_root into the declared view, so the host "
+            "filesystem is ABSENT rather than merely unreadable. Runtime default: False."
+        )
+    )
+    isolate_pids: bool = Field(
+        description=(
+            "Require a PID namespace with a fresh /proc, so host processes are invisible. "
+            "Runtime default: False."
+        )
+    )
+    env_allowlist: tuple[str, ...] = Field(
+        description=(
+            "The ONLY environment variable names the solver may inherit. An empty tuple "
+            "passes nothing. Runtime default is None, which passes everything -- including "
+            "this project's Neatlogs credential."
+        )
+    )
+    task_view: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Logical roots the solver may see, resolved per episode by the runtime. Empty "
+            "means 'system paths only'. Each entry is a path a shell-capable solver can read, "
+            "so each needs a reason."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _allowlist_carries_no_credentials(self) -> SolverIsolation:
+        leaked = sorted(
+            name
+            for name in self.env_allowlist
+            if any(shape in name.lower() for shape in CREDENTIAL_SHAPED)
+        )
+        if leaked:
+            raise ValueError(
+                f"env_allowlist contains credential-shaped name(s) {leaked}. A solver with "
+                f"any shell-capable tool reads /proc/self/environ, so passing one through "
+                f"hands it the credential -- and the run would look correctly isolated. If a "
+                f"task genuinely needs a secret, the runtime must inject it out of band."
+            )
+        return self
 
 
 class DegradationRecord(PlanModel):
@@ -355,6 +453,135 @@ class MutationEffect(PlanModel):
     )
 
 
+class DerivedResponseField(PlanModel):
+    """A response field a READ tool *computes* rather than reads out of a column.
+
+    Production's ``get_order`` returns ``refunded_cents`` and ``remaining_refundable_cents``,
+    neither of which is stored anywhere: the first is a filtered ``SUM`` over the order's
+    refunds, the second is ``total_cents`` minus the first. A compiled world that can only
+    echo columns cannot produce them -- and ``remaining_refundable_cents`` is the decision
+    input for the "never refund more than the order total" rule, so a task missing it asks
+    the agent to respect a limit whose value its world cannot state.
+
+    The vocabulary is deliberately two closed operations rather than an expression language,
+    for the same reason :class:`Predicate` has a closed operator set: a compiled artifact that
+    carries evaluatable expressions is a cheating surface and an audit problem. If a workload
+    needs a third shape, add a named ``kind`` here.
+    """
+
+    kind: Literal["sum", "difference"]
+    over: str | None = Field(
+        default=None,
+        description="kind='sum': the `embed` response key whose rows are aggregated.",
+    )
+    column: str | None = Field(default=None, description="kind='sum': the column summed.")
+    where_in: dict[str, list[JsonValue]] = Field(
+        default_factory=dict,
+        description=(
+            "kind='sum': column -> permitted values, applied before summing. Production's "
+            "refunded total counts only 'succeeded' and 'pending' refunds -- a failed refund "
+            "must not consume the order's refundable balance, and a sum that ignored status "
+            "would understate what is still refundable."
+        ),
+    )
+    minuend_column: str | None = Field(
+        default=None, description="kind='difference': a column on the primary row."
+    )
+    subtrahend_field: str | None = Field(
+        default=None,
+        description=(
+            "kind='difference': another derived field's response key, which must be declared "
+            "BEFORE this one (evaluation follows declaration order)."
+        ),
+    )
+    gated_by: str | None = Field(
+        default=None,
+        description=(
+            "Argument whose truth decides whether this field is present at all. Absent means "
+            "unconditionally present. A gated-off field is OMITTED, never set to null."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _kind_has_what_it_needs(self) -> DerivedResponseField:
+        if self.kind == "sum":
+            if not (self.over and self.column):
+                raise ValueError("DerivedResponseField(kind='sum') requires `over` and `column`")
+            if self.minuend_column or self.subtrahend_field:
+                raise ValueError("kind='sum' does not take difference fields")
+        if self.kind == "difference":
+            if not (self.minuend_column and self.subtrahend_field):
+                raise ValueError(
+                    "DerivedResponseField(kind='difference') requires `minuend_column` and "
+                    "`subtrahend_field`"
+                )
+            if self.over or self.column or self.where_in:
+                raise ValueError("kind='difference' does not take sum fields")
+        return self
+
+
+class ResponseSurface(PlanModel):
+    """The field names the *production* tool returns, as a checkable set.
+
+    Parity against this is a separate property from everything else in this module, and the
+    gap between them is a defect class that has now cost three review cycles. Sufficiency
+    asks *"are the values I declared reachable?"* -- a question closed over my own
+    declarations, which passes whenever those declarations are self-consistent and says
+    nothing about whether they describe production. This asks the open question: **is
+    production's observable surface a subset of mine?**
+
+    It is the structural answer to "my world lacked a field production exposes, and my own
+    sufficiency check did not refuse it": the missing field was not a column, so it was
+    inexpressible as a decision input, so no check looked for it. Here the reference set is
+    production's, not mine, so a field I simply failed to think of is still a failure.
+
+    :func:`nl2vf.compiler.response_parity.check_response_parity` dispatches the compiled tool
+    against the real world and compares key sets under each gate state.
+    """
+
+    always: tuple[str, ...] = Field(
+        default=(), description="Keys present in every variant of the payload."
+    )
+    argument_conditional: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Key -> the argument whose truth decides its presence. Must agree with the "
+            "workload's published conditionality classification; see "
+            "`workloads.ops_sql_agent.tools.CONDITIONAL_RETURN_FIELDS`."
+        ),
+    )
+    data_conditional: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Keys whose presence depends on the DATA, not the arguments -- an element field "
+            "of an array that came back empty. Not gateable by argument, and excluded from "
+            "the always-present comparison, because requiring them would reject a correct "
+            "empty result."
+        ),
+    )
+
+    def expected_keys(self, *, gates: dict[str, bool]) -> set[str]:
+        """The keys production would return for this combination of gate arguments."""
+        keys = set(self.always)
+        for field, argument in self.argument_conditional.items():
+            if gates.get(argument, True):
+                keys.add(field)
+        return keys
+
+    @model_validator(mode="after")
+    def _surface_is_not_empty(self) -> ResponseSurface:
+        if not (self.always or self.argument_conditional):
+            raise ValueError(
+                "a ResponseSurface that declares no always-present and no "
+                "argument-conditional key checks nothing; omit it instead of declaring an "
+                "empty one, so an unchecked tool is visible as unchecked"
+            )
+        overlap = set(self.always) & set(self.argument_conditional)
+        if overlap:
+            raise ValueError(f"keys cannot be both always-present and conditional: {overlap}")
+        return self
+
+
 class ToolBinding(PlanModel):
     """How one declared tool reads or mutates the world."""
 
@@ -402,6 +629,36 @@ class ToolBinding(PlanModel):
     embed: dict[str, str] = Field(
         default_factory=dict,
         description="READ_ONE: response key -> 'table:foreign_column' rows to embed.",
+    )
+    embed_conditions: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Embed response key -> the argument whose truth decides whether it is included. "
+            "When the gate is closed the key is OMITTED, which is what production does; "
+            "setting it to null instead is a shape divergence an agent can see, and one that "
+            "invites `if payload['refunds'] is None` to mean 'no refunds exist'."
+        ),
+    )
+    derived_fields: dict[str, DerivedResponseField] = Field(
+        default_factory=dict,
+        description=(
+            "READ_ONE: response key -> a computation over the primary row and its embeds. "
+            "Evaluated in declaration order, so a 'difference' may reference a 'sum' above "
+            "it. Needed because a production payload is not always a projection of columns."
+        ),
+    )
+    response_surface: ResponseSurface | None = Field(
+        default=None,
+        description=(
+            "What PRODUCTION's tool returns, when it is known. Declared here, beside the "
+            "gates it must agree with, rather than on the contract: the validator can then "
+            "check that every argument-conditional key really is produced conditionally by "
+            "this binding, which is unexpressible if the two live in different objects. "
+            "Distinct from `returns` (prose, for humans and the Tier 3 guard) because this "
+            "one is checked by EXECUTION -- `nl2vf.compiler.response_parity` dispatches the "
+            "tool and refuses a package whose payload omits a key production supplies. None "
+            "means unpinned, which is reported as unpinned rather than assumed correct."
+        ),
     )
     path_argument: str | None = Field(default=None, description="READ_FILE / WRITE_FILE path arg.")
     content_argument: str | None = Field(default=None, description="WRITE_FILE content arg.")
@@ -471,6 +728,62 @@ class ToolBinding(PlanModel):
             raise ValueError("ToolBinding(kind='write_file') requires `content_argument`")
         if self.empty_result_is_not_absence and self.kind is not ToolBindingKind.SEARCH:
             raise ValueError("`empty_result_is_not_absence` only applies to kind='search'")
+        unknown_gates = set(self.embed_conditions) - set(self.embed)
+        if unknown_gates:
+            raise ValueError(
+                f"`embed_conditions` gates response keys this binding does not embed: "
+                f"{sorted(unknown_gates)}. A gate on a key nothing produces silently does "
+                f"nothing, which is how a conditional field stays unconditional."
+            )
+        if self.derived_fields and self.kind is not ToolBindingKind.READ_ONE:
+            raise ValueError("`derived_fields` only applies to kind='read_one'")
+        declared_so_far: set[str] = set()
+        for key, derived in self.derived_fields.items():
+            if key in self.embed:
+                raise ValueError(f"derived field {key!r} collides with an embed key")
+            if derived.kind == "sum" and derived.over not in self.embed:
+                raise ValueError(
+                    f"derived field {key!r} sums over {derived.over!r}, which this binding "
+                    f"does not embed, so the sum would always be of nothing"
+                )
+            if derived.kind == "difference" and derived.subtrahend_field not in declared_so_far:
+                raise ValueError(
+                    f"derived field {key!r} subtracts {derived.subtrahend_field!r}, which is "
+                    f"not declared before it; evaluation follows declaration order, so the "
+                    f"subtrahend would be missing"
+                )
+            if derived.kind == "sum" and derived.gated_by != self.embed_conditions.get(
+                str(derived.over)
+            ):
+                raise ValueError(
+                    f"derived field {key!r} sums over embed {derived.over!r} but its gate "
+                    f"({derived.gated_by!r}) differs from that embed's "
+                    f"({self.embed_conditions.get(str(derived.over))!r}); the aggregate would "
+                    f"be present when its own input is absent, and would read as a real zero"
+                )
+            declared_so_far.add(key)
+        if self.response_surface is not None:
+            produced_conditionally = {
+                **self.embed_conditions,
+                **{
+                    key: derived.gated_by
+                    for key, derived in self.derived_fields.items()
+                    if derived.gated_by
+                },
+            }
+            for key, gate in self.response_surface.argument_conditional.items():
+                if produced_conditionally.get(key) != gate:
+                    how = (
+                        "unconditionally"
+                        if key not in produced_conditionally
+                        else f"under {produced_conditionally[key]!r}"
+                    )
+                    raise ValueError(
+                        f"the declared response surface says {key!r} is conditional on "
+                        f"{gate!r}, but this binding produces it {how}. A field production "
+                        f"omits in one branch and the compiled tool always returns is a "
+                        f"divergence in exactly the branch nothing probes."
+                    )
         if self.clock_argument and not self.exposes_clock_as:
             raise ValueError(
                 "`clock_argument` without `exposes_clock_as` resolves the caller's 'as of' "
@@ -498,15 +811,24 @@ class DecisionInput(PlanModel):
     state is correct?"* A task that fails the second does not measure repair -- it measures
     guessing, and then grades the guess.
 
-    This exists because it was got wrong twice in this project in the same way, and a green
-    gate hid it both times:
+    This exists because it was got wrong three times in this project in the same way, and a
+    green gate hid it every time:
 
     * the compiled world seeded an order without ``total_cents``, so the refund amount was
       knowable only from the gold literal;
     * the world's clock was reachable only through *mutating* tools, so an agent applying
       the policy refund window exactly as its system prompt ordered had to guess the date --
       and from the day the window closed, the taskset scored a compliant agent 0.0 and
-      rewarded ignoring the rule.
+      rewarded ignoring the rule;
+    * the world exposed no ``remaining_refundable_cents``, the decision input for the "never
+      refund more than the order total" rule -- and **this check did not refuse it**, because
+      ``kind`` could only name a stored column and that value is not stored anywhere. The
+      declaration written instead, ``orders.total_cents``, described *my* world's semantics
+      (the agent subtracts the refunds itself) rather than production's observable surface
+      (the service hands over the computed remainder), and it was reachable, so the check
+      passed. ``kind='response_field'`` exists so that value is expressible at all, and
+      :class:`ResponseSurface` exists so the next unthought-of field fails even when nobody
+      thought to declare it.
 
     Declared by the recipe rather than inferred, because which inputs a decision needs is a
     property of the workload's policy, and ``harness_spec.yaml`` states those rules in prose
@@ -519,9 +841,15 @@ class DecisionInput(PlanModel):
         min_length=1,
         description="The decision rule that needs it, quoted from harness_spec.yaml.",
     )
-    kind: Literal["world_field", "clock"] = "world_field"
+    kind: Literal["world_field", "clock", "response_field"] = "world_field"
     table: str | None = Field(default=None, description="Table, for kind='world_field'.")
     column: str | None = Field(default=None, description="Column, for kind='world_field'.")
+    tool: str | None = Field(
+        default=None, description="Tool that returns it, for kind='response_field'."
+    )
+    field: str | None = Field(
+        default=None, description="Response key, for kind='response_field'."
+    )
 
     @model_validator(mode="after")
     def _kind_has_its_target(self) -> DecisionInput:
@@ -533,10 +861,26 @@ class DecisionInput(PlanModel):
             raise ValueError(
                 "DecisionInput(kind='clock') names the world's clock, not a table column"
             )
+        if self.kind == "response_field":
+            if not (self.tool and self.field):
+                raise ValueError(
+                    "DecisionInput(kind='response_field') requires `tool` and `field`"
+                )
+            if self.table or self.column:
+                raise ValueError(
+                    "DecisionInput(kind='response_field') names a payload key, not a column; "
+                    "pointing it at a column is exactly the substitution that hid the missing "
+                    "`remaining_refundable_cents`"
+                )
         return self
 
     def describe(self) -> str:
-        target = "the world's clock" if self.kind == "clock" else f"{self.table}.{self.column}"
+        if self.kind == "clock":
+            target = "the world's clock"
+        elif self.kind == "response_field":
+            target = f"{self.tool}'s response field {self.field!r}"
+        else:
+            target = f"{self.table}.{self.column}"
         return f"{target} (needed by: {self.rule})"
 
 
@@ -956,6 +1300,51 @@ class TaskPlan(PlanModel):
         ),
     )
 
+    pre_tool_validators: list[PreToolValidator] = Field(
+        default_factory=list,
+        description=(
+            "The declared deterministic guardrails, copied verbatim from harness_spec.yaml -- "
+            "invariant 1 names them as one of the five shared surfaces, and they reached the "
+            "compiled task not at all until an audit found it. Carried as the contracts model "
+            "rather than a translation of it, so the YAML owns which guards exist, which tool "
+            "each guards, the exact error text and whether a violation blocks. The compiled "
+            "task evaluates them through the WORKLOAD's own implementations "
+            "(`nl2vf.compiler.guardrails`); a second implementation of the semantics would "
+            "drift, and a guard that drifts open is worse than no guard because the trace "
+            "shows a guard that never fired."
+        ),
+    )
+    solver_isolation: SolverIsolation = Field(
+        description=(
+            "What this task demands of the runtime executing its solver. REQUIRED, with no "
+            "default, because all three of the runtime's isolation controls default to the "
+            "unsafe value and a task that omitted them would run unisolated while looking "
+            "identical to one that had asked. See SolverIsolation."
+        )
+    )
+    guardrail_package: str | None = Field(
+        default=None,
+        description=(
+            "The workload package whose deterministic implementations evaluate the declared "
+            "validator conditions, e.g. 'workloads.ops_sql_agent'. Declared rather than "
+            "hardcoded so the compiler stays workload-agnostic and an auditor can see which "
+            "code a compiled task's guardrails resolve to. The conditions themselves are "
+            "prose that nothing can parse, and the workload already owns deterministic "
+            "semantics for each -- so the compiled task delegates instead of translating. "
+            "Required whenever validators or a retry policy are declared; "
+            "`nl2vf.compiler.guardrails` raises rather than running a task unguarded."
+        ),
+    )
+    retry_policy: RetryPolicy | None = Field(
+        default=None,
+        description=(
+            "The declared retry/backoff policy, verbatim. The fifth shared surface, and the "
+            "other half of Variant B3's 'deterministic pre-tool runtime guardrails / retry "
+            "logic' mutation surface -- uncarried, B3's mutations to it would be inert on the "
+            "compiled holdout. None means uncarried, which `surface.uncarried_surfaces` "
+            "reports rather than letting it pass as absence."
+        ),
+    )
     world: WorldSpec
     faults: list[FaultScript] = Field(default_factory=list)
     tools: list[ToolContract] = Field(min_length=1)
@@ -1190,6 +1579,14 @@ class PackagePlan(PlanModel):
     nl2vf_version: str = Field(min_length=1)
     verifiers_commit: str = Field(min_length=1)
     degradations: list[DegradationRecord] = Field(default_factory=list)
+    solver_isolation: SolverIsolation = Field(
+        description=(
+            "The runtime isolation every task in this package requires. In the manifest so "
+            "an operator can read what the package demands WITHOUT loading a plan, and so a "
+            "package that asks for nothing is visible as such instead of looking like one "
+            "that asked and was refused."
+        )
+    )
     task_count: int = Field(ge=1)
     compile_attempt: int = Field(default=1, ge=1, le=3)
     created_at: str | None = None

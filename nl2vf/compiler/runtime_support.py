@@ -37,15 +37,17 @@ from pydantic import Field
 
 from nl2vf.compiler.engine import ENGINE_MODULES, engine_digest
 from nl2vf.compiler.faults import FaultReplayer
+from nl2vf.compiler.guardrails import GuardrailChain
 from nl2vf.compiler.plan import (
     PLAN_FORMAT_VERSION,
     GradingProfile,
+    SolverIsolation,
     TaskPlan,
     ToolContract,
     VerifierBundle,
 )
 from nl2vf.compiler.surface import tool_description as _tool_description
-from nl2vf.compiler.toolkit import dispatch
+from nl2vf.compiler.toolkit import CallRecord, dispatch
 from nl2vf.compiler.world import World
 from nl2vf.rewards import antihack
 from nl2vf.rewards import layer2 as layer2_mod
@@ -394,15 +396,28 @@ class HermeticWorldToolset(vf.Toolset[NL2VFToolsetConfig, NL2VFState]):
         return implementation
 
     def _execute(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Run one tool call through Tiers 3, 1 and 2 and record it on the shared state."""
+        """Run one call through Tier 3, the declared validators, Tier 1 and Tier 2.
+
+        The guardrail chain is built from the plan on every call rather than cached, because
+        it must see the call log *as it stands now*: the declared validators are phrased over
+        what "appears earlier in the trajectory", so handing them a stale log would make every
+        trajectory-dependent guard pass vacuously -- a guard failing open, which is worse than
+        no guard because the trace would show a guard that never fired.
+        """
         plan = self._plan()
         contract = plan.tool(tool_name)
+        guardrails = GuardrailChain.from_plan(plan)
         with self._world() as world:
             response = dispatch(
                 contract,
                 arguments,
                 world=world,
                 faults=FaultReplayer(plan.faults, self.state.fault_attempts),
+                guardrails=guardrails,
+                calls=[
+                    CallRecord.model_validate(record)
+                    for record in getattr(self.state, STATE_CALLS_FIELD)
+                ],
             )
         record = response.record.model_dump(mode="json")
         getattr(self.state, STATE_CALLS_FIELD).append(record)
@@ -862,7 +877,18 @@ class IncidentTask(vf.Task[IncidentTaskData, NL2VFState, IncidentTaskConfig]):
             for step in gold:
                 contract = self.plan.tool(str(step["tool"]))
                 arguments = dict(step.get("arguments") or {})  # type: ignore[arg-type]
-                response = dispatch(contract, arguments, world=world, faults=replayer)
+                response = dispatch(
+                    contract,
+                    arguments,
+                    world=world,
+                    faults=replayer,
+                    # The gold replay runs under the SAME guardrails the solver faces. A gold
+                    # trajectory that only passes with the validators switched off is not a
+                    # solution to the task as posed, and Gate 1 would be certifying a
+                    # different task than the one it ships.
+                    guardrails=GuardrailChain.from_plan(self.plan),
+                    calls=[CallRecord.model_validate(record) for record in calls],
+                )
                 calls.append(response.record.model_dump(mode="json"))
 
         final_text = self.verifier.gold_final_reply or ""
@@ -1028,6 +1054,34 @@ class IncidentTaskset(vf.Taskset[IncidentTask, NL2VFTasksetConfig]):
         return GradingProfile(
             getattr(module, "COMPILED_GRADING_PROFILE", config.grading)
         )
+
+    @classmethod
+    def solver_isolation(cls, config: NL2VFTasksetConfig) -> SolverIsolation:
+        """The runtime isolation this package requires, for a backend to apply.
+
+        Read from the compiled package rather than from runtime configuration, because the
+        three controls it carries all default to the UNSAFE value: filesystem isolation off,
+        PID isolation off, and an environment allowlist of ``None`` that passes the whole
+        parent environment -- including this project's Neatlogs credential -- to a solver that
+        can read ``/proc/self/environ``. A backend that forgot to ask would silently run the
+        task unisolated, so the answer lives with the task.
+
+        Raises:
+            vf.TaskError: if the package declares no isolation at all. Fail-closed: a backend
+                told "nothing requested" cannot distinguish a package that wants no isolation
+                from one compiled before the field existed, and guessing in the permissive
+                direction is how a default-off control becomes an undisclosed exposure.
+        """
+        module = importlib.import_module(cls.__module__)
+        declared = getattr(module, "SOLVER_ISOLATION", None)
+        if declared is None:
+            raise vf.TaskError(
+                f"{cls.__module__} declares no SOLVER_ISOLATION. Every runtime isolation "
+                f"control defaults to off, so running this package would silently give the "
+                f"solver an unisolated filesystem, a host PID view and the full parent "
+                f"environment. Recompile with a current nl2vf."
+            )
+        return SolverIsolation.model_validate(declared)
 
     @classmethod
     def toolsets(cls, config: NL2VFTasksetConfig) -> list[vf.Toolset]:

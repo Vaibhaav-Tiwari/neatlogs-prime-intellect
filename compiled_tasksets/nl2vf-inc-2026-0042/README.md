@@ -60,7 +60,7 @@ vf.NetworkPolicyConfig is enforced by the runtime, and the subprocess runtime en
 
 ## Reproducibility
 
-- `engine_digest`: `2005445c0c9b8534…` — the `nl2vf` modules that interpret this
+- `engine_digest`: `8f556604f776428a…` — the `nl2vf` modules that interpret this
   plan. Loading refuses on a mismatch; pass `--taskset.require_engine_digest false` to
   proceed, and every rollout then carries `nl2vf/engine_digest_mismatch = 1.0`.
 - `harness_spec_digest`: `9bd0c6ef0c75b91d…` — harness revision

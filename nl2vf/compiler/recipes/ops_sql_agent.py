@@ -33,8 +33,10 @@ import re
 from nl2vf.compiler.plan import (
     AntiHackSignature,
     DecisionInput,
+    DerivedResponseField,
     Layer2Assertion,
     Predicate,
+    ResponseSurface,
     TableSpec,
     ToolBinding,
     ToolBindingKind,
@@ -65,6 +67,13 @@ OPS_TABLES: dict[str, TableSpec] = {
             "placed_at": "TEXT",
             "delivered_at": "TEXT",
             "disputed": "INTEGER",
+            # Production's `get_order` returns `line_items` in BOTH branches, so a compiled
+            # payload without the key is a shape divergence. The column exists so the key can
+            # be returned; whether it carries a value depends on whether any trace in the
+            # corpus observed one, and the parity check reports an always-null field as a
+            # degradation
+            # rather than letting the compiler invent plausible line items.
+            "line_items": "TEXT",
         },
         primary_key=["order_id"],
     ),
@@ -145,6 +154,50 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         table="orders",
         key_columns={"order_id": "order_id"},
         embed={"refunds": "refunds:order_id"},
+        # Production returns 13 keys with `include_refunds` true and 10 with it false, and the
+        # three that come and go are OMITTED in the false branch, not nulled. The compiler
+        # used to null `refunds` and not produce the other two at all.
+        embed_conditions={"refunds": "include_refunds"},
+        derived_fields={
+            "refunded_cents": DerivedResponseField(
+                kind="sum",
+                over="refunds",
+                column="amount_cents",
+                # Production: "Total successfully-or-pending refunded cents. Failed refunds do
+                # not count." A sum over every refund would let a failed attempt consume the
+                # refundable balance and make a legitimate second attempt look over-limit.
+                where_in={"status": ["succeeded", "pending"]},
+                gated_by="include_refunds",
+            ),
+            "remaining_refundable_cents": DerivedResponseField(
+                kind="difference",
+                minuend_column="total_cents",
+                subtrahend_field="refunded_cents",
+                gated_by="include_refunds",
+            ),
+        },
+        response_surface=ResponseSurface(
+            # Pinned to production's own `World.order_payload` by a drift test, not to my
+            # reading of the prose `returns` string -- which underclaims: it lists eleven
+            # fields and omits `refunded_cents` and `remaining_refundable_cents` entirely.
+            always=(
+                "order_id",
+                "customer_id",
+                "status",
+                "region",
+                "order_type",
+                "total_cents",
+                "placed_at",
+                "delivered_at",
+                "disputed",
+                "line_items",
+            ),
+            argument_conditional={
+                "refunds": "include_refunds",
+                "refunded_cents": "include_refunds",
+                "remaining_refundable_cents": "include_refunds",
+            },
+        ),
     ),
     "lookup_refund_policy": ToolBinding(
         kind=ToolBindingKind.READ_ONE,
@@ -469,7 +522,23 @@ OPS_DECISION_INPUTS: tuple[DecisionInput, ...] = (
         column="total_cents",
         rule=(
             "pre_tool_validator refund_within_order_total: 'arguments.amount_cents <= "
-            "order.total_cents - sum(existing refunds)'"
+            "order.total_cents - sum(existing refunds)' -- the order total itself"
+        ),
+    ),
+    DecisionInput(
+        name="get_order.remaining_refundable_cents",
+        kind="response_field",
+        tool="get_order",
+        field="remaining_refundable_cents",
+        rule=(
+            "pre_tool_validator refund_within_order_total: 'arguments.amount_cents <= "
+            "order.total_cents - sum(existing refunds)' -- production SUPPLIES this "
+            "remainder computed, and the limit is stated in terms of it. Declaring only "
+            "orders.total_cents described the compiled world's semantics (the agent does "
+            "the subtraction) rather than production's observable surface, which is how a "
+            "field the world could not produce at all passed the sufficiency check: a "
+            "column that happens to exist was named in place of the value the rule is "
+            "actually about."
         ),
     ),
     DecisionInput(
@@ -556,6 +625,20 @@ def _production_system_prompt(spec) -> str:
     from workloads.ops_sql_agent.agent import render_model_surface
 
     return str(render_model_surface(spec)["system"])
+
+
+def _production_response_conditionality() -> dict[str, dict[str, str]]:
+    """The workload's own measured map of which response fields are conditional, and how.
+
+    Imported lazily from the workload, where a drift test asserts the constant equals what
+    the real tools do in both directions. The compiler consumes the *classification* --
+    argument-conditional versus data-conditional -- and never the prose: which argument gates
+    a field is declared in the binding, and the two are then checked against each other by
+    executing both branches of every gate.
+    """
+    from workloads.ops_sql_agent.tools import CONDITIONAL_RETURN_FIELDS
+
+    return {tool: dict(fields) for tool, fields in CONDITIONAL_RETURN_FIELDS.items()}
 
 
 def ops_sql_agent_recipe(bundle: IncidentBundle) -> IncidentRecipe:
@@ -648,6 +731,10 @@ def ops_sql_agent_recipe(bundle: IncidentBundle) -> IncidentRecipe:
         anti_hack_signatures=OPS_ANTI_HACK_SIGNATURES,
         decision_inputs=list(OPS_DECISION_INPUTS),
         system_prompt_renderer=_production_system_prompt,
+        response_conditionality=_production_response_conditionality,
+        # The compiled task evaluates harness_spec.yaml's five declared validators through
+        # THIS package's own implementations. One implementation, no translation layer.
+        guardrail_package="workloads.ops_sql_agent",
         gold_trajectory=_refund_gold(
             incident_order, int(subject["total_cents"]), subject, policy
         ),

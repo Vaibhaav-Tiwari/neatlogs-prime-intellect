@@ -34,6 +34,24 @@ from nl2vf.compiler.runtime_support import IncidentTaskset
 PACKAGE_DIR = str(Path(__file__).resolve().parent)
 """Where this package's plans, manifest and staged assertion script live."""
 
+SOLVER_ISOLATION = {'isolate_filesystem': True, 'isolate_pids': True, 'env_allowlist': ['PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR'], 'task_view': []}
+"""The runtime isolation EVERY task in this package requires, stated explicitly.
+
+All three controls default to the unsafe value in the runtime -- filesystem isolation off,
+PID isolation off, and an environment allowlist of `None` that passes the entire parent
+environment to the solver. A package that did not state them would run fully unisolated
+while being indistinguishable from one that asked for isolation, so they are stated here,
+in the generated source, where an auditor reads the values rather than inferring them.
+
+`task_view` is empty because the solver reaches this task's world only over MCP; every path
+added would be one a shell-capable solver could read, and an empty view is what keeps the
+withheld `verifier/` material unreachable by placement.
+
+NOT a claim of Gate 2B anti-tampering: `SUPPORTS_TASK_IMAGES` is still False, so
+`ScoringConfig(mode='isolated')` is unavailable and the withheld assertions are protected by
+WHERE THEY SIT, not by a sandbox boundary.
+"""
+
 COMPILED_GRADING_PROFILE = "shared_workspace"
 """The grading placement this package was compiled for.
 

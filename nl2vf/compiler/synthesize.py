@@ -45,6 +45,7 @@ from nl2vf.compiler.plan import (
     Layer2Assertion,
     Layer3Question,
     Predicate,
+    SolverIsolation,
     TableSpec,
     TaskPlan,
     ToolBinding,
@@ -155,6 +156,21 @@ class IncidentRecipe:
         follow_ups: observed multi-turn follow-ups, for the ``user-sim`` environment.
         clock_iso: the world's frozen clock. Defaults to the failing trace's start time,
             which is the only choice that makes a recorded policy window reproduce.
+        guardrail_package: the workload package whose deterministic implementations evaluate
+            the declared ``pre_tool_validators`` -- invariant 1's third shared surface, whose
+            ``condition`` fields are prose nothing can parse. Delegated to rather than
+            reimplemented: the workload's registry already owns those semantics and already
+            refuses to start on a validator it cannot evaluate, and a second implementation
+            would be the translation layer invariant 1 forbids. Required when the harness
+            declares validators or a retry policy.
+        response_conditionality: the workload's own published map of which response fields
+            are conditional and how -- ``CONDITIONAL_RETURN_FIELDS`` on the ops workload.
+            Consumed rather than re-derived, because deciding for myself which fields are
+            optional would be a guard that *guesses*, and a guard that guesses which fields
+            are optional is worse than one that checks types only: it is confidently wrong in
+            whichever direction it guessed. A callable so the workload import stays lazy, and
+            defaulting to empty, which means "no classification to check against" -- visible
+            as unchecked rather than mistaken for checked.
         system_prompt_renderer: how the workload turns a :class:`HarnessSpec` into the
             system text the model actually receives. **Supply the production workload's own
             renderer.** Defaulting to a bare ``spec.system_prompt`` is what caused a real
@@ -186,6 +202,8 @@ class IncidentRecipe:
         follow_ups: Sequence[str] = (),
         clock_iso: str | None = None,
         system_prompt_renderer: Callable[[HarnessSpec], str] | None = None,
+        response_conditionality: Callable[[], dict[str, dict[str, str]]] | None = None,
+        guardrail_package: str | None = None,
         control_prompt_suffix: str = "",
     ) -> None:
         self.tables = dict(tables)
@@ -208,12 +226,49 @@ class IncidentRecipe:
         self.follow_ups = list(follow_ups)
         self.clock_iso = clock_iso
         self.system_prompt_renderer = system_prompt_renderer
+        self._response_conditionality = response_conditionality
+        self.guardrail_package = guardrail_package
         self.control_prompt_suffix = control_prompt_suffix
+
+    def conditional_return_fields(self) -> dict[str, dict[str, str]]:
+        """The workload's published conditionality classification, or empty if none."""
+        if self._response_conditionality is None:
+            return {}
+        return self._response_conditionality()
 
 
 # --------------------------------------------------------------------------------------
 # Harness surface (invariant 1)
 # --------------------------------------------------------------------------------------
+
+
+SOLVER_ENV_ALLOWLIST: tuple[str, ...] = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR")
+"""The only environment variables a compiled task's solver may inherit.
+
+Five process essentials and nothing else. The runtime's default is to pass the whole parent
+environment through, which on this project means handing a shell-capable solver the Neatlogs
+credential via ``/proc/self/environ`` -- and the run would look correctly isolated.
+
+Transport configuration the harness itself needs (an inference base URL, an MCP endpoint) is
+the runtime's to add to its own child, not the task's to request: the task does not know what
+transport it will be run over, and a task that pre-declared one would be asserting a fact
+about an environment it has never seen. Credentials are never added by either -- the
+:class:`~nl2vf.compiler.plan.SolverIsolation` validator refuses a credential-shaped name
+outright rather than trusting whoever writes the list next.
+"""
+
+SOLVER_ISOLATION = SolverIsolation(
+    isolate_filesystem=True,
+    isolate_pids=True,
+    env_allowlist=SOLVER_ENV_ALLOWLIST,
+    # Empty on purpose. The solver reaches the world ONLY through MCP tools -- the SQLite
+    # database and the workspace files are served by the tool server, which runs host-side --
+    # so it needs no host path of its own, and every path added here would be one a
+    # shell-capable solver could read. This is also what keeps the withheld Layer 2 material
+    # unreachable: with no task_view entries, no entry can be an ancestor of `verifier/`.
+    task_view=(),
+)
+"""The isolation every compiled task requests. One place, so it cannot drift per task."""
 
 
 def harness_digest(spec: HarnessSpec) -> str:
@@ -767,6 +822,19 @@ def synthesize_tasks(
                 harness_version=harness.version,
                 harness_spec_digest=digest,
                 system_prompt=system_prompt,
+                # Invariant 1's two ENFORCED surfaces, carried verbatim from the same
+                # artifact as the shown ones. They reached the compiled task not at all
+                # until an audit found it, and no test was red because every invariant-1
+                # assertion compared what the model is SHOWN. See nl2vf.compiler.guardrails.
+                # All three runtime isolation controls, stated explicitly on every task.
+                # They default to the UNSAFE value in the runtime, so a task that omitted
+                # them would run fully unisolated while being indistinguishable from one
+                # that asked for isolation. SolverIsolation has no defaults for exactly that
+                # reason; this is the single place the values are chosen.
+                solver_isolation=SOLVER_ISOLATION,
+                pre_tool_validators=list(harness.pre_tool_validators),
+                retry_policy=harness.retry_policy,
+                guardrail_package=recipe.guardrail_package,
                 world=world,
                 faults=(
                     extract_faults(
@@ -795,7 +863,48 @@ def synthesize_tasks(
         )
 
     _assert_worlds_are_sufficient(plans)
+    _assert_response_surfaces_match_production(plans, recipe)
     return plans
+
+
+def _assert_response_surfaces_match_production(
+    plans: Sequence[TaskPlan], recipe: IncidentRecipe
+) -> None:
+    """Refuse to emit a task whose tools return a different payload shape than production's.
+
+    The complement to :func:`_assert_worlds_are_sufficient`, and the two look alike only from
+    a distance. Sufficiency is closed over the compiler's own declarations: it proves the
+    values *this recipe named* are reachable. This is open: the reference set is
+    **production's**, so a field nobody thought to declare is still a failure. That difference
+    is why three fields of ``get_order`` were missing while every gate stayed green --
+    including a decision input the task's own reward rules are stated in terms of.
+
+    See :mod:`nl2vf.compiler.response_parity`.
+
+    Raises:
+        SynthesisError: with
+            :attr:`~nl2vf.compiler.plan.UncompilableReason.UNOBSERVABLE_GROUND_TRUTH` when a
+            payload shape diverges, or when a declared surface disagrees with the workload's
+            own published conditionality classification.
+    """
+    from nl2vf.compiler.response_parity import (
+        check_response_parity,
+        classification_disagreements,
+    )
+
+    published = recipe.conditional_return_fields()
+    problems: list[str] = []
+    for plan in plans:
+        report = check_response_parity(
+            plan.task_id, plan.tools, plan.world, clock_iso=plan.clock_iso
+        )
+        if not report.faithful:
+            problems.append(report.failure_detail())
+        problems += classification_disagreements(plan.tools, published)
+    if problems:
+        raise SynthesisError(
+            UncompilableReason.UNOBSERVABLE_GROUND_TRUTH, " | ".join(dict.fromkeys(problems))
+        )
 
 
 def _assert_worlds_are_sufficient(plans: Sequence[TaskPlan]) -> None:

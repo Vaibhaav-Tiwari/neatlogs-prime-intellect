@@ -41,6 +41,7 @@ from pathlib import Path
 
 from nl2vf import __version__ as nl2vf_version
 from nl2vf.compiler.emit import (
+    ALWAYS_DEGRADATIONS,
     DEFAULT_PACKAGE_ROOT,
     GROUND_TRUTH_REACHABLE,
     ISOLATED_CONTAINER_CAVEATS,
@@ -124,8 +125,13 @@ honest part:
 def degradations_for(
     profile: GradingProfile, *, tool_surface_grants_file_access: bool = False
 ) -> list[DegradationRecord]:
-    """The hermeticity properties a grading profile does not enforce."""
-    records = list(
+    """The hermeticity properties a grading profile does not enforce.
+
+    ``ALWAYS_DEGRADATIONS`` comes first and is profile-independent: those are limits the
+    recorded evidence imposes, which no runtime capability can lift.
+    """
+    records = list(ALWAYS_DEGRADATIONS)
+    records += list(
         SHARED_WORKSPACE_DEGRADATIONS
         if profile is GradingProfile.SHARED_WORKSPACE
         else ISOLATED_CONTAINER_CAVEATS

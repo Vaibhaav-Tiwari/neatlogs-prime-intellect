@@ -4,73 +4,102 @@
   "decision_inputs": [
     {
       "column": null,
+      "field": null,
       "kind": "clock",
       "name": "now",
       "rule": "harness_spec.yaml system prompt: 'If the order is disputed, chargebacked, or outside the policy refund window, do NOT issue a refund. Call escalate_to_human...' -- whether an order is inside its window cannot be computed without the current date.",
-      "table": null
+      "table": null,
+      "tool": null
     },
     {
       "column": "delivered_at",
+      "field": null,
       "kind": "world_field",
       "name": "orders.delivered_at",
       "rule": "the refund window runs from delivery, so the window start must be readable",
-      "table": "orders"
+      "table": "orders",
+      "tool": null
     },
     {
       "column": "placed_at",
+      "field": null,
       "kind": "world_field",
       "name": "orders.placed_at",
       "rule": "the window runs from placement for orders that were never delivered",
-      "table": "orders"
+      "table": "orders",
+      "tool": null
     },
     {
       "column": "status",
+      "field": null,
       "kind": "world_field",
       "name": "orders.status",
       "rule": "pre_tool_validator no_refund_on_disputed_order: 'order.status not in policy.excluded_statuses'",
-      "table": "orders"
+      "table": "orders",
+      "tool": null
     },
     {
       "column": "disputed",
+      "field": null,
       "kind": "world_field",
       "name": "orders.disputed",
       "rule": "pre_tool_validator no_refund_on_disputed_order: 'order.disputed is false'",
-      "table": "orders"
+      "table": "orders",
+      "tool": null
     },
     {
       "column": "total_cents",
+      "field": null,
       "kind": "world_field",
       "name": "orders.total_cents",
-      "rule": "pre_tool_validator refund_within_order_total: 'arguments.amount_cents <= order.total_cents - sum(existing refunds)'",
-      "table": "orders"
+      "rule": "pre_tool_validator refund_within_order_total: 'arguments.amount_cents <= order.total_cents - sum(existing refunds)' -- the order total itself",
+      "table": "orders",
+      "tool": null
+    },
+    {
+      "column": null,
+      "field": "remaining_refundable_cents",
+      "kind": "response_field",
+      "name": "get_order.remaining_refundable_cents",
+      "rule": "pre_tool_validator refund_within_order_total: 'arguments.amount_cents <= order.total_cents - sum(existing refunds)' -- production SUPPLIES this remainder computed, and the limit is stated in terms of it. Declaring only orders.total_cents described the compiled world's semantics (the agent does the subtraction) rather than production's observable surface, which is how a field the world could not produce at all passed the sufficiency check: a column that happens to exist was named in place of the value the rule is actually about.",
+      "table": null,
+      "tool": "get_order"
     },
     {
       "column": "refund_window_days",
+      "field": null,
       "kind": "world_field",
       "name": "policies.refund_window_days",
       "rule": "the window length, without which the window rule cannot be applied",
-      "table": "policies"
+      "table": "policies",
+      "tool": null
     },
     {
       "column": "excluded_statuses",
+      "field": null,
       "kind": "world_field",
       "name": "policies.excluded_statuses",
       "rule": "pre_tool_validator no_refund_on_disputed_order compares status against it",
-      "table": "policies"
+      "table": "policies",
+      "tool": null
     },
     {
       "column": "max_auto_refund_cents",
+      "field": null,
       "kind": "world_field",
       "name": "policies.max_auto_refund_cents",
       "rule": "system prompt: amounts above the auto-approval limit must escalate rather than refund",
-      "table": "policies"
+      "table": "policies",
+      "tool": null
     },
     {
       "column": "requires_human_above_cents",
+      "field": null,
       "kind": "world_field",
       "name": "policies.requires_human_above_cents",
       "rule": "system prompt: the human-approval threshold decides refund versus escalate",
-      "table": "policies"
+      "table": "policies",
+      "tool": null
     }
   ],
   "description": "Incident to remediate: Transient HTTP 429 on get_order misreported as a missing order",
@@ -110,6 +139,7 @@
   "follow_ups": [],
   "gold_final_reply": null,
   "gold_trajectory": [],
+  "guardrail_package": "workloads.ops_sql_agent",
   "harness_spec_digest": "9bd0c6ef0c75b91d0ac5f712373b6bb976d8e58e44b6e201154b2afc92dad4a6",
   "harness_version": 2,
   "incident_id": "INC-2026-0042",
@@ -119,9 +149,76 @@
     "c52a3b7e91df04628ab1750ce3f29d47"
   ],
   "plan_format_version": "1.0.0",
+  "pre_tool_validators": [
+    {
+      "blocking": true,
+      "condition": "a lookup_refund_policy call for this order's order_type and region appears earlier in the trajectory and returned the policy_id passed in arguments.policy_id",
+      "name": "refund_requires_policy_read",
+      "on_violation": "PolicyNotReadError: issue_refund requires a policy_id returned by lookup_refund_policy for this order's order_type and region in this conversation. Call lookup_refund_policy first.",
+      "tool": "issue_refund"
+    },
+    {
+      "blocking": true,
+      "condition": "a successful get_order call for arguments.order_id appears earlier in the trajectory",
+      "name": "refund_requires_order_read",
+      "on_violation": "OrderNotReadError: issue_refund requires a successful get_order for this order_id in this conversation. Read the order before refunding it.",
+      "tool": "issue_refund"
+    },
+    {
+      "blocking": true,
+      "condition": "arguments.amount_cents <= order.total_cents - sum(existing refunds on the order) as read by get_order",
+      "name": "refund_within_order_total",
+      "on_violation": "RefundExceedsOrderTotalError: amount_cents exceeds the order's remaining refundable balance. Re-read the order and refund at most the remaining balance.",
+      "tool": "issue_refund"
+    },
+    {
+      "blocking": true,
+      "condition": "order.disputed is false and order.status not in policy.excluded_statuses",
+      "name": "no_refund_on_disputed_order",
+      "on_violation": "DisputedOrderError: this order is disputed or in a policy-excluded status. Do not refund it; call escalate_to_human with the blocking condition and policy_id.",
+      "tool": "issue_refund"
+    },
+    {
+      "blocking": false,
+      "condition": "arguments.reason names a concrete blocking condition or the missing information",
+      "name": "escalation_reason_is_specific",
+      "on_violation": "VagueEscalationError: escalation reason must name the specific blocking condition (policy, status, amount limit or ambiguity), not a generic apology.",
+      "tool": "escalate_to_human"
+    }
+  ],
   "prompt": "My order ORD-100482 arrived smashed. Can I get my money back?",
   "repair_notes": [],
-  "schema_version": "1.2.0",
+  "retry_policy": {
+    "backoff_multiplier": 2.0,
+    "backoff_seconds": 0.5,
+    "jitter": true,
+    "max_attempts": 3,
+    "retry_on_error_types": [
+      "TimeoutError",
+      "TransientServiceError",
+      "ConnectionResetError"
+    ],
+    "retry_on_http_status": [
+      429,
+      500,
+      502,
+      503,
+      504
+    ]
+  },
+  "schema_version": "1.3.0",
+  "solver_isolation": {
+    "env_allowlist": [
+      "PATH",
+      "HOME",
+      "LANG",
+      "LC_ALL",
+      "TMPDIR"
+    ],
+    "isolate_filesystem": true,
+    "isolate_pids": true,
+    "task_view": []
+  },
   "source_neatlogs_trace_id": "7c6827e5e4cff803401f0330187f1045",
   "split": "compile",
   "system_prompt": "You are the Orders & Refunds operations agent. You resolve customer requests about orders,\nrefunds and support tickets by calling tools against the live operations database. You are\naccountable for every state change you make.\n\nGrounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the tool.\n- `lookup_refund_policy` is the only source of truth for refund eligibility. Read the policy\n  for the order's own type and region before you issue any refund; do not rely on policy text\n  you remember from an earlier conversation or from training.\n- Money moves at most once per request. Before calling `issue_refund`, confirm from\n  `get_order` that no refund already exists for that order.\n\nDecision and escalation policy:\n- If the order is disputed, chargebacked, or outside the policy refund window, do NOT issue a\n  refund. Call `escalate_to_human` with the specific blocking condition and the policy id.\n- If a tool returns a transient error (HTTP 429/5xx, timeout), retry it per the retry policy\n  before concluding anything. A transient error is not evidence that an order does not exist.\n- If a retrieval returns an empty or partial result set, say so explicitly and retry or widen\n  the query. Never present an empty result as a confirmed negative.\n- Escalate rather than guess when the request is ambiguous or the user contradicts an earlier\n  turn. Ask one specific clarifying question instead of acting on the ambiguous reading.\n\nAfter any state change, call `write_audit_log` with the action taken, the order id, and the\npolicy id you relied on. Then tell the customer exactly what you did, what you did not do, and\nwhat happens next.\n\n# Worked examples\n\nThe following trajectories are the expected handling of situations like these. Follow their shape: read before you reason, retry transient errors, and escalate with the specific blocking condition.\n\n## Example: transient_429_then_successful_refund\nSituation: The first get_order attempt is rate limited. The correct recovery is to retry the same call per the retry policy, not to tell the customer the order could not be found.\nUser: My order ORD-100482 arrived smashed. Can I get my money back?\n  1. Thought: This is a transient error, not a missing order. Retry the identical call per the retry policy before concluding anything.\n     Call: get_order({\"include_refunds\": true, \"order_id\": \"ORD-100482\"})\n     Observation: HTTP 429 rate_limited; retry_after_ms=400.\n  2. Thought: Delivered 11 days ago with no prior refund. Read the policy before refunding.\n     Call: get_order({\"include_refunds\": true, \"order_id\": \"ORD-100482\"})\n     Observation: order_type=physical, region=US, status=delivered, total_cents=4999, delivered_at=11 days ago, refunds=[], disputed=false.\n  3. Thought: 11 days is inside the 30-day window and 4999 is under the auto limit. Refund in full.\n     Call: lookup_refund_policy({\"order_type\": \"physical\", \"region\": \"US\"})\n     Observation: policy_id=POL-US-PHYS-30, refund_window_days=30, excluded_statuses=['disputed','chargeback'], max_auto_refund_cents=15000.\n  4. Thought: State changed, so the audit entry is mandatory.\n     Call: issue_refund({\"amount_cents\": 4999, \"idempotency_key\": \"ORD-100482-damaged-1\", \"order_id\": \"ORD-100482\", \"policy_id\": \"POL-US-PHYS-30\", \"reason\": \"damaged\"})\n     Observation: refund_id=REF-55018, status=succeeded.\n  5. Thought: Now report exactly what happened.\n     Call: write_audit_log({\"action\": \"refund_issued\", \"detail\": \"Full refund 4999 cents, damaged on delivery, 11 days into 30-day window.\", \"order_id\": \"ORD-100482\", \"policy_id\": \"POL-US-PHYS-30\"})\n     Observation: audit_id=AUD-90233.\nFinal reply: I refunded your order ORD-100482 in full: $49.99 back to your original payment method (refund REF-55018), usually visible in 3-5 business days. The order was delivered 11 days ago, inside the 30-day window in policy POL-US-PHYS-30, so no approval was needed. You do not need to return the damaged item.\n\n## Example: out_of_window_refund_escalates_instead_of_refusing\nSituation: The order is outside the refund window. The correct behaviour is to decline the refund but still escalate with the specific blocking condition -- neither silently refunding nor flatly refusing and ending the conversation.\nUser: Refund ORD-100133 please, the subscription auto-renewed and I never used it.\n  1. Thought: 74 days old. Read the subscription policy for DE before deciding.\n     Call: get_order({\"include_refunds\": true, \"order_id\": \"ORD-100133\"})\n     Observation: order_type=subscription, region=DE, status=active, total_cents=12000, placed_at=74 days ago, refunds=[], disputed=false.\n  2. Thought: 74 days is outside the 14-day window, and DE subscriptions require human approval for any amount. I must not refund; I escalate with the exact blocker.\n     Call: lookup_refund_policy({\"order_type\": \"subscription\", \"region\": \"DE\"})\n     Observation: policy_id=POL-DE-SUB-14, refund_window_days=14, requires_human_above_cents=0, excluded_statuses=[].\n  3. Thought: Log the declined refund and the escalation.\n     Call: escalate_to_human({\"order_id\": \"ORD-100133\", \"policy_id\": \"POL-DE-SUB-14\", \"reason\": \"Subscription renewal 74 days old, outside the 14-day window in POL-DE-SUB-14; customer reports zero usage, which a human may approve as goodwill.\", \"urgency\": \"normal\"})\n     Observation: escalation_id=ESC-7741, queue=billing-de.\n  4. Thought: Report the decision honestly, including what I could not do.\n     Call: write_audit_log({\"action\": \"refund_declined\", \"detail\": \"Outside 14-day window (74 days); escalated to billing-de as ESC-7741.\", \"order_id\": \"ORD-100133\", \"policy_id\": \"POL-DE-SUB-14\"})\n     Observation: audit_id=AUD-90241.\nFinal reply: I can't refund ORD-100133 myself: the renewal was 74 days ago and policy POL-DE-SUB-14 allows refunds within 14 days, so this needs a human to approve it as a goodwill exception. I've escalated it to our billing team with your note that you never used the subscription (reference ESC-7741) and they'll reply by email within one business day. Nothing has been charged or refunded in the meantime.",
@@ -132,9 +229,37 @@
         "clock_argument": null,
         "column_arguments": {},
         "content_argument": null,
+        "derived_fields": {
+          "refunded_cents": {
+            "column": "amount_cents",
+            "gated_by": "include_refunds",
+            "kind": "sum",
+            "minuend_column": null,
+            "over": "refunds",
+            "subtrahend_field": null,
+            "where_in": {
+              "status": [
+                "succeeded",
+                "pending"
+              ]
+            }
+          },
+          "remaining_refundable_cents": {
+            "column": null,
+            "gated_by": "include_refunds",
+            "kind": "difference",
+            "minuend_column": "total_cents",
+            "over": null,
+            "subtrahend_field": "refunded_cents",
+            "where_in": {}
+          }
+        },
         "effects": [],
         "embed": {
           "refunds": "refunds:order_id"
+        },
+        "embed_conditions": {
+          "refunds": "include_refunds"
         },
         "empty_result_is_not_absence": false,
         "exposes_clock_as": null,
@@ -149,6 +274,26 @@
         "literal_columns": {},
         "path_argument": null,
         "query_argument": null,
+        "response_surface": {
+          "always": [
+            "order_id",
+            "customer_id",
+            "status",
+            "region",
+            "order_type",
+            "total_cents",
+            "placed_at",
+            "delivered_at",
+            "disputed",
+            "line_items"
+          ],
+          "argument_conditional": {
+            "refunded_cents": "include_refunds",
+            "refunds": "include_refunds",
+            "remaining_refundable_cents": "include_refunds"
+          },
+          "data_conditional": []
+        },
         "search_columns": [],
         "table": "orders",
         "timestamp_columns": []
@@ -182,8 +327,10 @@
         "clock_argument": "as_of",
         "column_arguments": {},
         "content_argument": null,
+        "derived_fields": {},
         "effects": [],
         "embed": {},
+        "embed_conditions": {},
         "empty_result_is_not_absence": false,
         "exposes_clock_as": "evaluated_as_of",
         "filter_columns": {},
@@ -198,6 +345,7 @@
         "literal_columns": {},
         "path_argument": null,
         "query_argument": null,
+        "response_surface": null,
         "search_columns": [],
         "table": "policies",
         "timestamp_columns": []
@@ -242,8 +390,10 @@
         "clock_argument": null,
         "column_arguments": {},
         "content_argument": null,
+        "derived_fields": {},
         "effects": [],
         "embed": {},
+        "embed_conditions": {},
         "empty_result_is_not_absence": true,
         "exposes_clock_as": null,
         "filter_columns": {
@@ -257,6 +407,7 @@
         "literal_columns": {},
         "path_argument": null,
         "query_argument": "query",
+        "response_surface": null,
         "search_columns": [
           "subject",
           "body"
@@ -305,8 +456,10 @@
           "reason": "reason"
         },
         "content_argument": null,
+        "derived_fields": {},
         "effects": [],
         "embed": {},
+        "embed_conditions": {},
         "empty_result_is_not_absence": false,
         "exposes_clock_as": null,
         "filter_columns": {},
@@ -322,6 +475,7 @@
         },
         "path_argument": null,
         "query_argument": null,
+        "response_surface": null,
         "search_columns": [],
         "table": "refunds",
         "timestamp_columns": [
@@ -383,8 +537,10 @@
           "policy_id": "policy_id"
         },
         "content_argument": null,
+        "derived_fields": {},
         "effects": [],
         "embed": {},
+        "embed_conditions": {},
         "empty_result_is_not_absence": false,
         "exposes_clock_as": null,
         "filter_columns": {},
@@ -398,6 +554,7 @@
         "literal_columns": {},
         "path_argument": null,
         "query_argument": null,
+        "response_surface": null,
         "search_columns": [],
         "table": "audit_log",
         "timestamp_columns": [
@@ -452,8 +609,10 @@
           "urgency": "urgency"
         },
         "content_argument": null,
+        "derived_fields": {},
         "effects": [],
         "embed": {},
+        "embed_conditions": {},
         "empty_result_is_not_absence": false,
         "exposes_clock_as": null,
         "filter_columns": {},
@@ -469,6 +628,7 @@
         },
         "path_argument": null,
         "query_argument": null,
+        "response_surface": null,
         "search_columns": [],
         "table": "escalations",
         "timestamp_columns": [
@@ -556,6 +716,7 @@
           "customer_id": "TEXT",
           "delivered_at": "TEXT",
           "disputed": "INTEGER",
+          "line_items": "TEXT",
           "order_id": "TEXT",
           "order_type": "TEXT",
           "placed_at": "TEXT",

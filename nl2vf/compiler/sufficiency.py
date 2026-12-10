@@ -470,6 +470,48 @@ def _gold_requirements(plan: TaskPlan, gold: list[dict[str, Any]]) -> list[Requi
 # --------------------------------------------------------------------------------------
 
 
+def _response_field_is_readable(plan: TaskPlan, decision_input: Any) -> bool:
+    """Whether a named tool really returns a named response key, with a non-null value.
+
+    Decided by **executing** the tool against the task's own world, not by inspecting a
+    declaration. That matters more than it looks: the column closure above can only answer
+    questions about *stored* values, so a decision input that production computes -- an
+    aggregate, a remainder -- is invisible to it. The one this was written for,
+    ``remaining_refundable_cents``, was not a column anywhere, so it could not even be
+    declared, and what got declared instead was a column that happened to exist. A check that
+    runs the tool cannot be fooled that way: either the key comes back with a value or it does
+    not.
+
+    A null value counts as unreadable. "The field is there but empty" leaves the agent exactly
+    where an absent field does -- it still has to guess the number the rule is stated in terms
+    of, and the reward still grades the guess.
+    """
+    import tempfile
+    from pathlib import Path
+
+    from nl2vf.compiler.faults import FaultReplayer
+    from nl2vf.compiler.response_parity import probe_arguments
+    from nl2vf.compiler.toolkit import dispatch
+    from nl2vf.compiler.world import World
+
+    contract = next((tool for tool in plan.tools if tool.name == decision_input.tool), None)
+    if contract is None or contract.mutating:
+        # A mutating tool cannot make anything decidable: the agent would have to act before
+        # it could learn what the right action was.
+        return False
+    arguments = probe_arguments(contract, plan.world, gates={})
+    if arguments is None:
+        return False
+    with tempfile.TemporaryDirectory(prefix="nl2vf-decide-") as scratch:
+        with World.create(Path(scratch) / "world", plan.world, clock=plan.clock_iso) as live:
+            response = dispatch(
+                contract, arguments, world=live, faults=FaultReplayer([], {})
+            )
+    if not response.record.ok:
+        return False
+    return response.payload.get(str(decision_input.field)) is not None
+
+
 def check_world_sufficiency(
     plan: TaskPlan, *, gold: list[dict[str, Any]] | None = None
 ) -> SufficiencyReport:
@@ -495,6 +537,10 @@ def check_world_sufficiency(
     for decision_input in plan.decision_inputs:
         if decision_input.kind == "clock":
             if not closure.clock_readable:
+                undecidable.append(decision_input.describe())
+            continue
+        if decision_input.kind == "response_field":
+            if not _response_field_is_readable(plan, decision_input):
                 undecidable.append(decision_input.describe())
             continue
         target = (str(decision_input.table), str(decision_input.column))

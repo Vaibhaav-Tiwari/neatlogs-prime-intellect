@@ -105,6 +105,46 @@ nothing to collect, and ``/logs`` is not creatable on a subprocess host anyway. 
 list here means "this profile collects nothing", not "we could not say".
 """
 
+ALWAYS_DEGRADATIONS: tuple[DegradationRecord, ...] = (
+    DegradationRecord(
+        property_name="retry_cannot_recover_a_recorded_failure",
+        tier_or_layer="Tier 1 / invariant 1 surface 4",
+        reason=(
+            "The declared retry_policy IS carried and enforced -- a retryable failure makes "
+            "max_attempts attempts on the declared (recorded, not slept) backoff schedule, "
+            "and mutating the policy changes that count. What it cannot do is turn a "
+            "model-visible failure into a success, because the Tier 1 fault frontier is "
+            "indexed by model-visible call and the corpus records nothing else: a Neatlogs "
+            "trace has one span per tool call the agent made, so it cannot say how many "
+            "upstream attempts happened inside one of them. Advancing the frontier per retry "
+            "attempt instead would make attempt 2 succeed inside the same call, which would "
+            "delete the recorded 429 from the model's view and leave the compiled task with "
+            "no failure to recover from -- Layer 1's detection parity on the rate-limit would "
+            "go quiet and the incident would stop being replayed at all. The faithful reading "
+            "is also the evidence-supported one: the recorded trace shows the agent SEEING "
+            "that 429 under production's own retry policy, so in that episode the retries "
+            "exhausted."
+        ),
+        evidence=(
+            "nl2vf/compiler/guardrails.py module docstring; the incident trace's single "
+            "erroring get_order span (nl2vf/compiler/fixtures/incident_INC-2026-0042.json); "
+            "tests/test_invariant1_enforced.py::"
+            "test_the_fault_still_reaches_the_model_so_the_incident_survives"
+        ),
+        restored_by=(
+            "a corpus that records per-attempt upstream retries (Neatlogs RETRY-kind spans, "
+            "or retry_attempts on the tool span); then the frontier could be indexed by "
+            "attempt and a retried call could genuinely recover inside one model turn"
+        ),
+    ),
+)
+"""Degradations that hold under every grading profile.
+
+Separate from the profile-specific lists because these are not about isolation: they are
+limits the *evidence* imposes, not limits the runtime imposes, and conflating the two would
+make a corpus limitation look like something a better sandbox could fix.
+"""
+
 SHARED_WORKSPACE_DEGRADATIONS: tuple[DegradationRecord, ...] = (
     DegradationRecord(
         property_name="layer2_anti_tampering",
@@ -363,6 +403,7 @@ def emit_package(
         nl2vf_version=nl2vf_version,
         verifiers_commit=verifiers_commit(),
         degradations=degradations,
+        solver_isolation=plans[0].solver_isolation,
         task_count=len(plans),
         compile_attempt=plans[0].compile_attempt,
         created_at=datetime.now(UTC).isoformat(),
@@ -497,6 +538,15 @@ def _wrap(text: str, *, prefix: str = "  - ", width: int = 96) -> str:
 
 
 def _taskset_py(manifest: PackagePlan, plans: list[TaskPlan]) -> str:
+    isolations = [plan.solver_isolation.model_dump(mode="json") for plan in plans]
+    distinct = {json.dumps(item, sort_keys=True) for item in isolations}
+    if len(distinct) != 1:
+        raise ValueError(
+            f"tasks in one package declare {len(distinct)} different solver isolations; this "
+            f"module states one, so a per-task difference would be silently lost -- which is "
+            f"the same class of defect as the runtime's default-off controls"
+        )
+    isolation = isolations[0]
     receipts = "\n".join(
         _wrap(
             f"{plan.task_id}  <-  neatlogs trace {plan.source_neatlogs_trace_id} "
@@ -536,6 +586,24 @@ from nl2vf.compiler.runtime_support import IncidentTaskset
 
 PACKAGE_DIR = str(Path(__file__).resolve().parent)
 """Where this package's plans, manifest and staged assertion script live."""
+
+SOLVER_ISOLATION = {isolation!r}
+"""The runtime isolation EVERY task in this package requires, stated explicitly.
+
+All three controls default to the unsafe value in the runtime -- filesystem isolation off,
+PID isolation off, and an environment allowlist of `None` that passes the entire parent
+environment to the solver. A package that did not state them would run fully unisolated
+while being indistinguishable from one that asked for isolation, so they are stated here,
+in the generated source, where an auditor reads the values rather than inferring them.
+
+`task_view` is empty because the solver reaches this task's world only over MCP; every path
+added would be one a shell-capable solver could read, and an empty view is what keeps the
+withheld `verifier/` material unreachable by placement.
+
+NOT a claim of Gate 2B anti-tampering: `SUPPORTS_TASK_IMAGES` is still False, so
+`ScoringConfig(mode='isolated')` is unavailable and the withheld assertions are protected by
+WHERE THEY SIT, not by a sandbox boundary.
+"""
 
 COMPILED_GRADING_PROFILE = "{manifest.grading_profile.value}"
 """The grading placement this package was compiled for.
