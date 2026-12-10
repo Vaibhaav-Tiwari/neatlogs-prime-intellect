@@ -564,3 +564,67 @@ def test_the_isolated_profile_refuses_a_runtime_that_cannot_run_images(package: 
 
     with pytest.raises(vf.TaskError, match="isolated_container"):
         asyncio.run(task.setup(trace, _NoImages()))
+
+
+# --------------------------------------------------------------------------------------
+# Invariant 1: the model-facing tool surface
+# --------------------------------------------------------------------------------------
+
+
+def test_the_model_facing_description_is_the_harness_text_verbatim(
+    tasks: list[IncidentTask],
+) -> None:
+    """The solver sees ``harness_spec.yaml``'s description and nothing appended to it.
+
+    This compiler used to append ``"\\n\\nReturns: {returns}"``, justified by the false claim
+    that production shows the model its ``returns`` text. Production's model-facing tool
+    definition is ``{name, description, input_schema}`` with the description copied straight
+    from the YAML; ``returns`` never reaches the model.
+
+    The cost of that divergence was concrete rather than stylistic. With the ``returns``
+    declarations made factual, the appended text grew ``lookup_refund_policy``'s compiled
+    description from 326 to 732 characters and newly told the solver about
+    ``served_from_cache`` and ``evaluated_as_of`` -- so Variant A on the compiled holdout
+    would have seen a cache flag defined that Variant A in production does not. §6 measures
+    Variant A on the compiled holdout, so baseline neutrality would have been defeated
+    exactly where it is measured.
+
+    A stronger cross-implementation check is coming: Workload 1 is landing a pure
+    ``render_model_surface(spec)`` seam that ``ToolBox.definitions()`` delegates to, and this
+    test will compare against *that* rather than against the YAML. Deliberately not
+    reconstructing production's renderer here in the meantime -- a test that reconstructs
+    what it thinks production renders can drift from production independently and would then
+    pass while the real surfaces diverge, which is a more sophisticated version of the bug
+    being fixed and strictly worse for coming with a green test. Comparing against the
+    shared artifact is sound because the shared artifact is what invariant 1 is about.
+    """
+    from nl2vf.compiler.runtime_support import _tool_description
+
+    for contract in tasks[0].plan.tools:
+        declared = HARNESS.tool(contract.name)
+        rendered = _tool_description(contract)
+        assert rendered == declared.description, (
+            f"the solver-visible description for {contract.name!r} is not the harness text "
+            f"verbatim; it differs by {len(rendered) - len(declared.description)} characters"
+        )
+        assert "Returns:" not in rendered, (
+            f"{contract.name!r}'s description contains 'Returns:'. `returns` is NOT a "
+            f"production prompt surface -- appending it contaminates Variant A on the "
+            f"compiled holdout, which is where §6 measures the baseline."
+        )
+        # `returns` is still carried on the plan, because the Tier 3 guard is what it is for.
+        assert contract.returns == declared.returns
+
+
+def test_returns_is_still_available_to_the_tier_3_guard(tasks: list[IncidentTask]) -> None:
+    """Removing ``returns`` from the prompt must not remove it from the compiled plan.
+
+    It is the declared return shape and the documentation the schema guard and a human
+    reviewer rely on; only the *model-facing* surface excludes it.
+    """
+    plan = tasks[0].plan
+    with_returns = [tool.name for tool in plan.tools if tool.returns]
+    assert len(with_returns) == len(plan.tools), (
+        "every ops tool declares a `returns` in harness_spec.yaml; if that changed, this "
+        "test should start asserting the new reality rather than being relaxed"
+    )
