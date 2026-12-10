@@ -1,7 +1,7 @@
 {
-  "schema_version": "1.1.0",
+  "schema_version": "1.2.0",
   "digest_algorithm": "sha256",
-  "digest": "9ad5478f57bb9832ec01ef025139ebee4da884547397ca59a7c8ea4a951900e1",
+  "digest": "448861752f36e428fafd01b2b16875f5b82ef95cd8b3e62b28af80801cc84088",
   "holdout_trace_ids": [
     "nl2vf-fixture-reserved-holdout-id"
   ],

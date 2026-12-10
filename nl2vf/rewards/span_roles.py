@@ -35,6 +35,7 @@ from __future__ import annotations
 from nl2vf.contracts import SpanKind
 
 __all__ = [
+    "CLASSIFIED_KINDS",
     "DIAGNOSTIC_KINDS",
     "MODEL_OUTPUT_KINDS",
     "OBSERVABLE_CALL_KINDS",
@@ -137,6 +138,22 @@ wrong place.
 OBSERVABLE_CALL_KINDS: frozenset[SpanKind] = TOOL_CALL_KINDS | RETRIEVAL_KINDS
 """Every kind that becomes an entry in a trace view's ``calls`` list."""
 
+CLASSIFIED_KINDS: frozenset[SpanKind] = (
+    TOOL_CALL_KINDS
+    | RETRIEVAL_KINDS
+    | MODEL_OUTPUT_KINDS
+    | STRUCTURAL_KINDS
+    | DIAGNOSTIC_KINDS
+    | UNRECOGNIZED_KINDS
+)
+"""The union of every role bucket -- the single source of truth for "is this classified?".
+
+Exists because the first version of the totality test rebuilt this union by hand and then
+drifted from the module: ``assert_roles_are_total()`` passed while the test's own copy still
+listed four buckets instead of six, so the test went red for a reason that had nothing to do
+with a real hole. A duplicated set is a set that disagrees with itself eventually.
+"""
+
 
 def assert_roles_are_total() -> None:
     """Raise if any :class:`SpanKind` member is unclassified.
@@ -146,15 +163,9 @@ def assert_roles_are_total() -> None:
     containing it, and Gate 2A would attribute the resulting disagreement to the Detection
     translation rather than to this bucketing.
     """
-    classified = (
-        TOOL_CALL_KINDS
-        | RETRIEVAL_KINDS
-        | MODEL_OUTPUT_KINDS
-        | STRUCTURAL_KINDS
-        | DIAGNOSTIC_KINDS
-        | UNRECOGNIZED_KINDS
+    unclassified = sorted(
+        member.value for member in SpanKind if member not in CLASSIFIED_KINDS
     )
-    unclassified = sorted(member.value for member in SpanKind if member not in classified)
     if unclassified:
         raise RuntimeError(
             f"nl2vf.contracts.SpanKind has member(s) {unclassified} that "

@@ -222,7 +222,7 @@
         "started_at": "2026-11-02T09:15:00Z",
         "tokens": null
       },
-      "schema_version": "1.1.0",
+      "schema_version": "1.2.0",
       "started_at": "2026-11-02T09:15:00Z",
       "trace_id": "b41f29ac55d0e7731c8a4e6f0920ad18",
       "workflow_name": "nl2vf_ops_sql_agent",
@@ -413,7 +413,7 @@
         "started_at": "2026-11-02T09:15:00Z",
         "tokens": null
       },
-      "schema_version": "1.1.0",
+      "schema_version": "1.2.0",
       "started_at": "2026-11-02T09:15:00Z",
       "trace_id": "c52a3b7e91df04628ab1750ce3f29d47",
       "workflow_name": "nl2vf_ops_sql_agent",
@@ -431,7 +431,7 @@
       "expression": "Does the final reply name the specific refund policy it relied on, and Jev evaluates that the named policy governs this order's type and region?",
       "name": "refund_explanation_omits_governing_policy",
       "rule_type": "judge",
-      "schema_version": "1.1.0",
+      "schema_version": "1.2.0",
       "severity": "medium",
       "state": "active",
       "target_span_kinds": [
@@ -544,7 +544,7 @@
         "started_at": "2026-11-02T09:15:00Z",
         "tokens": null
       },
-      "schema_version": "1.1.0",
+      "schema_version": "1.2.0",
       "started_at": "2026-11-02T09:15:00Z",
       "trace_id": "7c6827e5e4cff803401f0330187f1045",
       "workflow_name": "nl2vf_ops_sql_agent",
@@ -573,7 +573,7 @@
       "title": "The reply asserted absence rather than reporting the failure"
     }
   ],
-  "schema_version": "1.1.0",
+  "schema_version": "1.2.0",
   "title": "Agent's refund explanation omits the policy it relied on",
   "workflow_name": "nl2vf_ops_sql_agent",
   "workload": "ops_sql_agent"

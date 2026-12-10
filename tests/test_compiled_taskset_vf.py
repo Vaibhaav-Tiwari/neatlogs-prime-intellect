@@ -6,21 +6,20 @@ the composite reward behaves correctly under ``Task.rescore``, that ``stage_veri
 the withheld assertions where Layer 2 looks for them and nowhere else, and that the MCP
 schema the agent is shown matches ``harness_spec.yaml`` (invariant 1).
 
-Run them with::
+They run from a plain ``uv sync --locked``: ``verifiers`` is in
+``[dependency-groups] verifiers`` and listed in ``[tool.uv] default-groups``, so the default
+sync installs it.
 
-    tools/verifiers_env.sh
+That took a ``protobuf`` override to achieve. ``neatlogs`` pulls ``autogen-core``, which
+pins ``protobuf<5.30``, while ``verifiers`` pulls ``prime-sandboxes``, which requires
+``protobuf>=6.31.1`` -- with both declared, ``uv lock`` has no solution at all.
+``override-dependencies = ["protobuf>=6.31.1,<7"]`` resolves it, and that is sound only
+because ``autogen`` is never imported here; ``tests/test_environment.py`` pins both halves of
+that premise.
 
-They need a **separate virtualenv**, and that is not a convenience. ``verifiers`` and
-``neatlogs`` -- a core dependency, Workload 1's instrumentation -- are transitively
-incompatible: ``neatlogs`` pulls ``autogen-core`` which pins ``protobuf<5.30``, while
-``verifiers`` pulls ``prime-sandboxes`` which requires ``protobuf>=6.31.1``. With both in one
-resolution ``uv lock`` has no solution at all, so the ``verifiers`` extra could not stay in
-``pyproject.toml``. ``tools/verifiers_env.sh`` builds the second venv and runs these tests
-in it.
-
-They **skip** rather than fail in the base environment, and the skip reason names the script
--- these are not optional coverage, they are the half of the suite that proves the compiled
-package is a working ``verifiers`` taskset rather than a plausible-looking directory.
+The ``importorskip`` below is belt-and-braces. A skip here can no longer pass unnoticed:
+``test_the_integration_suite_can_actually_run`` FAILS when ``verifiers`` is missing, so a run
+cannot look green with the hard half of the suite absent.
 """
 
 from __future__ import annotations
@@ -36,8 +35,9 @@ import pytest
 vf = pytest.importorskip(
     "verifiers.v1",
     reason=(
-        "requires the separate verifiers virtualenv (verifiers and neatlogs are "
-        "transitively incompatible over protobuf): run `tools/verifiers_env.sh`"
+        "`verifiers` is not importable; it is in [tool.uv] default-groups, so run "
+        "`uv sync --locked`. tests/test_environment.py fails loudly on this, so these 19 "
+        "tests cannot silently evaporate"
     ),
 )
 

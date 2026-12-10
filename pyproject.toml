@@ -42,6 +42,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["nl2vf", "workloads"]
 
+[tool.uv.sources]
+verifiers = { git = "https://github.com/PrimeIntellect-ai/verifiers.git", rev = "613f98a0281d89d0538d2f6134cf004cd9c507a3" }
+
 # Top-level plugin shim: `verifiers` resolves a harness id to a top-level module, so
 # `nl2vf-harness` -> `nl2vf_harness` cannot live inside the package.
 #
@@ -73,11 +76,15 @@ packages = ["nl2vf", "workloads"]
 # import in the same interpreter. If an AutoGen workload is ever added, this override has
 # to be revisited -- see docs/PREFLIGHT.md section 12.8.
 override-dependencies = ["protobuf>=6.31.1,<7"]
+default-groups = ["dev", "verifiers"]
 
 [dependency-groups]
 dev = [
     "pytest",
     "ruff",
+]
+verifiers = [
+    "verifiers",
 ]
 
 

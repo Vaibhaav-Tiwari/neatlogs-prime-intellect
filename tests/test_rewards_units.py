@@ -559,13 +559,21 @@ def test_every_normalized_span_kind_is_classified() -> None:
     from nl2vf.rewards import span_roles
 
     span_roles.assert_roles_are_total()
-    classified = (
-        span_roles.TOOL_CALL_KINDS
-        | span_roles.RETRIEVAL_KINDS
-        | span_roles.MODEL_OUTPUT_KINDS
-        | span_roles.STRUCTURAL_KINDS
+    # Read the union from the module rather than rebuilding it here: the first version of
+    # this test kept its own copy, which drifted when DIAGNOSTIC_KINDS and
+    # UNRECOGNIZED_KINDS were added and then failed for a reason unrelated to any real hole.
+    assert set(SpanKind) <= span_roles.CLASSIFIED_KINDS
+    assert set(SpanKind) == span_roles.CLASSIFIED_KINDS, (
+        "every classified kind must be a real SpanKind member, and vice versa"
     )
-    assert set(SpanKind) <= classified
+    # Every kind that can actually arrive in a trace must have a REAL role, never be lumped
+    # in as unrecognized -- that would be the silent hole wearing the guard's uniform.
+    from nl2vf.contracts import RECEIVABLE_KINDS
+
+    assert not (set(RECEIVABLE_KINDS) & span_roles.UNRECOGNIZED_KINDS), (
+        "a receivable span kind is classified as unrecognized; it needs a real role"
+    )
+    assert set(RECEIVABLE_KINDS) <= span_roles.CLASSIFIED_KINDS
 
 
 def test_an_unclassified_span_kind_raises(monkeypatch) -> None:

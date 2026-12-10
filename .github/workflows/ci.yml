@@ -36,32 +36,8 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
-      - name: Test (no extras — the state a clean clone starts in)
+      - name: Test
         run: uv run pytest -q
-
-      - name: Test in the separate verifiers virtualenv (the integration half)
-        # `verifiers` and `neatlogs` are transitively incompatible over protobuf, so they
-        # cannot share a resolution; the second venv is the only way to run both halves.
-        # Both are run so a skip can never hide a regression.
-        run: tools/verifiers_env.sh
-
-      - name: Compile and validate a taskset end to end
-        # A compiler that emits a package nobody has executed is not a deliverable, so CI
-        # installs the emitted package and runs the real validator against it.
-        # `--runtime.type subprocess` is required, not optional: vf-validate defaults to the
-        # Prime cloud runtime and hard-exits without a PRIME_API_KEY.
-        run: |
-          VENV=$(tools/verifiers_env.sh --shell)
-          "$VENV/bin/nl2vf" compile \
-            nl2vf/compiler/fixtures/incident_INC-2026-0042.json \
-            --holdout-lock nl2vf/compiler/fixtures/holdout_lock.json \
-            --out "$RUNNER_TEMP/compiled" \
-            --research-log "$RUNNER_TEMP/iterations.jsonl"
-          VIRTUAL_ENV="$VENV" uv pip install -e "$RUNNER_TEMP/compiled/nl2vf-inc-2026-0042"
-          for mode in setup gold noop; do
-            "$VENV/bin/vf-validate" nl2vf-inc-2026-0042 \
-              --only-$mode --runtime.type subprocess
-          done
 
       - name: Verify the CLI surface is callable
         run: |

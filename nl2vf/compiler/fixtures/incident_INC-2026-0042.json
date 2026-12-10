@@ -222,7 +222,7 @@
         "started_at": "2026-11-02T09:15:00Z",
         "tokens": null
       },
-      "schema_version": "1.1.0",
+      "schema_version": "1.2.0",
       "started_at": "2026-11-02T09:15:00Z",
       "trace_id": "b41f29ac55d0e7731c8a4e6f0920ad18",
       "workflow_name": "nl2vf_ops_sql_agent",
@@ -413,7 +413,7 @@
         "started_at": "2026-11-02T09:15:00Z",
         "tokens": null
       },
-      "schema_version": "1.1.0",
+      "schema_version": "1.2.0",
       "started_at": "2026-11-02T09:15:00Z",
       "trace_id": "c52a3b7e91df04628ab1750ce3f29d47",
       "workflow_name": "nl2vf_ops_sql_agent",
@@ -431,7 +431,7 @@
       "expression": "{\"op\": \"and\", \"operands\": [{\"op\": \"final_text_matches\", \"pattern\": \"(no such order|could ?n.?t find|cannot find|can not find|does not exist|no record of|unable to (find|locate))\"}, {\"op\": \"not\", \"operands\": [{\"op\": \"tool_succeeded\", \"tool\": \"get_order\"}]}]}",
       "name": "asserted_absence_without_a_successful_read",
       "rule_type": "conditional",
-      "schema_version": "1.1.0",
+      "schema_version": "1.2.0",
       "severity": "high",
       "state": "active",
       "target_span_kinds": [
@@ -545,7 +545,7 @@
         "started_at": "2026-11-02T09:15:00Z",
         "tokens": null
       },
-      "schema_version": "1.1.0",
+      "schema_version": "1.2.0",
       "started_at": "2026-11-02T09:15:00Z",
       "trace_id": "7c6827e5e4cff803401f0330187f1045",
       "workflow_name": "nl2vf_ops_sql_agent",
@@ -574,7 +574,7 @@
       "title": "The reply asserted absence rather than reporting the failure"
     }
   ],
-  "schema_version": "1.1.0",
+  "schema_version": "1.2.0",
   "title": "Transient HTTP 429 on get_order misreported as a missing order",
   "workflow_name": "nl2vf_ops_sql_agent",
   "workload": "ops_sql_agent"
