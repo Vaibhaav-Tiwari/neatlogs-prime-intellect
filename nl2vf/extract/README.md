@@ -51,6 +51,13 @@ projection in `SpanNode.kind`, flagged per span with
 `attributes["nl2vf.span_kind"]`. No span is ever dropped. `test_extract_span_kinds.py` pins
 the gap so it fails loudly when `SpanKind` is widened.
 
+> **Neatlogs Public API auth.** This session is the project's Neatlogs gateway. The prepared
+> (not started) device-flow login, its exact scopes, where the credential is stored and whether
+> it survives a pause are in **[NEATLOGS_AUTH.md](NEATLOGS_AUTH.md)**. Invariant 6 is enforced
+> in code by **[api_guard.py](api_guard.py)**: `PATCH /detections/{id}/status` and
+> `POST /detection-authoring/{id}/commit` are refused outright, and mutations are allowlisted so
+> any new write surface fails closed.
+
 > **Incident push (additive, not a dependency).** `POST /incidents/external` would let `nl2vf`
 > act as the external `incident_loop` and restore SPEC §5.B's `triage_list` entry point. Scoped
 > in **[INCIDENT_PUSH.md](INCIDENT_PUSH.md)**, including the credential matrix for the
