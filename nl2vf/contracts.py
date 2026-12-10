@@ -382,16 +382,24 @@ class AdversaryId(enum.StrEnum):
 
 
 class Subsystem(enum.StrEnum):
-    """The repository's subsystems from SPEC.md §4, used to attribute a research-log entry."""
+    """The repository's subsystems from SPEC.md §4, used to attribute a research-log entry.
+
+    The canonical spelling is the name, not the §5 letter -- one vocabulary, one spelling
+    (invariant 7). The letters map as: A = :attr:`WORKLOADS`, B = :attr:`EXTRACT`,
+    C = :attr:`COMPILER`, D = :attr:`REWARDS`, E = :attr:`VALIDATION`, F = :attr:`OPTIMIZE`.
+    A session that spans two of them lists both -- see
+    :attr:`IterationRecord.subsystems`; the compiler and reward layers (C and D) are owned
+    together, so entries from that work legitimately name both.
+    """
 
     FOUNDATION = "foundation"
-    WORKLOADS = "workloads"
-    EXTRACT = "extract"
-    COMPILER = "compiler"
-    REWARDS = "rewards"
-    VALIDATION = "validation"
-    OPTIMIZE = "optimize"
-    BENCH = "bench"
+    WORKLOADS = "workloads"  # SPEC.md §5 Subsystem A
+    EXTRACT = "extract"  # SPEC.md §5 Subsystem B
+    COMPILER = "compiler"  # SPEC.md §5 Subsystem C
+    REWARDS = "rewards"  # SPEC.md §5 Subsystem D
+    VALIDATION = "validation"  # SPEC.md §5 Subsystem E
+    OPTIMIZE = "optimize"  # SPEC.md §5 Subsystem F
+    BENCH = "bench"  # SPEC.md §6
 
 
 class VariantId(enum.StrEnum):
@@ -1135,6 +1143,12 @@ class IterationRecord(NL2VFModel):
     uncompilable boundary. This model is that contract, so agents do not each invent an
     incompatible shape -- write entries with :func:`nl2vf.research_log.append_iteration`.
 
+    The file is shared by every subsystem, so this schema has to be able to express what each
+    of them actually needs to record -- a canonical schema that cannot hold a real entry just
+    guarantees someone invents a second one. :attr:`details` is the sanctioned home for
+    subsystem-specific structure; :attr:`subsystems` is a list because ownership spans more
+    than one; :attr:`event` tags the kind of entry.
+
     :attr:`counterevidence` is **required and must be substantive**. An optional
     counterevidence field produces a log full of successes, which is worse than no log: it
     reads as evidence while recording only the half of each iteration that flattered the
@@ -1155,7 +1169,24 @@ class IterationRecord(NL2VFModel):
     agent: str = Field(
         min_length=1, description="Who ran it, e.g. 'Agent 4' or a session identifier."
     )
-    subsystem: Subsystem
+    subsystems: list[Subsystem] = Field(
+        min_length=1,
+        description=(
+            "Which subsystem(s) the session worked on. A list because ownership legitimately "
+            "spans more than one -- the compiler and reward layers (SPEC.md §5 C and D) are "
+            "owned together. A bare value is accepted and wrapped."
+        ),
+    )
+    event: str | None = Field(
+        default=None,
+        description=(
+            "Optional kind-of-entry tag so the log can be filtered without knowing each "
+            "subsystem's conventions. snake_case verb phrase, e.g. 'compile_attempt', "
+            "'validation_run', 'environment_measurement', 'counterevidence'. Free-form on "
+            "purpose: the set of things agents need to record is not closed, so this is one "
+            "of the few fields that is deliberately not an enum."
+        ),
+    )
     bottleneck: str = Field(
         min_length=1,
         description="The single measurable failure mode this session targeted (§7 rule 1).",
@@ -1182,10 +1213,38 @@ class IterationRecord(NL2VFModel):
         default_factory=list,
         description="Neatlogs trace receipts for the counterevidence, where they exist.",
     )
+    source_neatlogs_trace_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Trace receipts the iteration operated on, as distinct from the counterevidence's "
+            "own receipts (SPEC.md §6.5 cross-platform receipts)."
+        ),
+    )
     variant: VariantId | None = None
     workload: WorkloadId | None = None
     gate: GateId | None = None
+    details: dict[str, JsonValue] = Field(
+        default_factory=dict,
+        description=(
+            "Subsystem-specific structured detail that no shared field should own -- e.g. the "
+            "compiler's incident_id, package_dir, scoring_mode, degradations, repairs_applied. "
+            "A legitimate home for per-subsystem content, so nobody needs to invent a second "
+            "log schema for the same file (invariant 7). Typed JsonValue, not Any: the content "
+            "is free-form, the encoding is not. Do not use it to smuggle in a required field -- "
+            "bottleneck, baseline, delta and counterevidence stay first-class."
+        ),
+    )
     notes: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _accept_a_bare_subsystem(cls, data: object) -> object:
+        """Wrap a single subsystem value in a list, so ``subsystems="compiler"`` works."""
+        if isinstance(data, dict):
+            value = data.get("subsystems")
+            if isinstance(value, str | Subsystem):
+                return {**data, "subsystems": [value]}
+        return data
 
     @field_validator("recorded_at")
     @classmethod

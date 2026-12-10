@@ -30,7 +30,7 @@ def record(index: int = 1, **overrides: object) -> IterationRecord:
         "iteration_id": f"iter-{index:03d}",
         "recorded_at": datetime(2026, 12, 10, 9, index, tzinfo=UTC),
         "agent": "Agent 4",
-        "subsystem": Subsystem.VALIDATION,
+        "subsystems": [Subsystem.VALIDATION],
         "bottleneck": "Gate 2B survival on Workload 2 organic coding incidents",
         "baseline": "Variant A: incident pass^5 = 0.12 on the frozen holdout",
         "baseline_metrics": {"incident_pass_pow_5": 0.12},
@@ -164,9 +164,27 @@ def test_a_corrupt_line_is_reported_with_its_location(tmp_path: Path) -> None:
         read_iterations(path)
 
 
-def test_the_committed_log_is_readable(repo_root: Path) -> None:
-    """The committed log starts empty; it must still parse as an empty log, not an error."""
-    assert read_iterations(repo_root / "research_log" / "iterations.jsonl") == []
+def test_every_line_of_the_committed_log_is_a_valid_iteration_record(repo_root: Path) -> None:
+    """Every committed entry must parse against the canonical schema. Empty is fine.
+
+    This deliberately does NOT assert the log is empty. SPEC.md §7 rule 3 requires every
+    autonomous session to append an entry, so an emptiness assertion would forbid the
+    behaviour the spec mandates and fail the moment any agent complied -- and it would catch
+    nothing, because the thing worth catching is a malformed or schema-drifting entry, which
+    this assertion does catch and `== []` never could. It also stays true as the log grows,
+    which is the point of an append-only file.
+    """
+    path = repo_root / "research_log" / "iterations.jsonl"
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    records = read_iterations(path)  # raises on a malformed or non-conforming line
+    assert len(records) == len(lines)
+
+    for record in records:
+        assert record.counterevidence.strip(), (
+            f"{record.iteration_id}: counterevidence is blank, which §7 rule 3 forbids"
+        )
+        assert record.subsystems, f"{record.iteration_id}: no subsystem attributed"
 
 
 # --------------------------------------------------------------------------------------
@@ -180,7 +198,7 @@ def test_counterevidence_is_required() -> None:
             {
                 "iteration_id": "iter-001",
                 "agent": "Agent 4",
-                "subsystem": Subsystem.VALIDATION,
+                "subsystems": [Subsystem.VALIDATION],
                 "bottleneck": "b",
                 "baseline": "a",
                 "delta": "d",
@@ -220,7 +238,7 @@ def test_timestamp_defaults_to_now_utc() -> None:
         {
             "iteration_id": "iter-001",
             "agent": "Agent 0",
-            "subsystem": Subsystem.FOUNDATION,
+            "subsystems": [Subsystem.FOUNDATION],
             "bottleneck": "b",
             "baseline": "a",
             "delta": "d",
@@ -235,10 +253,81 @@ def test_iteration_record_round_trips_and_forbids_unknown_fields() -> None:
     entry = record(1, gate=GateId.G2B_SANDBOX_REPLAY)
     payload = json.loads(entry.model_dump_json())
     assert payload["schema_version"] == SCHEMA_VERSION
-    assert payload["subsystem"] == "validation"
+    assert payload["subsystems"] == ["validation"]
     assert payload["gate"] == "2B"
     assert IterationRecord.model_validate(payload) == entry
 
     payload["improvment"] = "typo"
     with pytest.raises(ValidationError, match="improvment"):
         IterationRecord.model_validate(payload)
+
+
+# --------------------------------------------------------------------------------------
+# Expressiveness: the shared file has one schema, so it must hold every subsystem's entries
+# --------------------------------------------------------------------------------------
+
+
+def test_subsystems_accepts_a_list_for_work_spanning_two() -> None:
+    """The compiler and reward layers (SPEC.md §5 C and D) are owned together."""
+    entry = record(1, subsystems=[Subsystem.COMPILER, Subsystem.REWARDS])
+    assert entry.subsystems == [Subsystem.COMPILER, Subsystem.REWARDS]
+    assert json.loads(entry.model_dump_json())["subsystems"] == ["compiler", "rewards"]
+
+
+def test_a_bare_subsystem_value_is_wrapped() -> None:
+    assert record(1, subsystems=Subsystem.COMPILER).subsystems == [Subsystem.COMPILER]
+    assert record(1, subsystems="rewards").subsystems == [Subsystem.REWARDS]
+
+
+def test_subsystems_cannot_be_empty() -> None:
+    with pytest.raises(ValidationError):
+        record(1, subsystems=[])
+
+
+def test_details_holds_subsystem_specific_structure() -> None:
+    """The sanctioned home for per-subsystem content, so nobody invents a second schema."""
+    entry = record(
+        1,
+        subsystems=[Subsystem.COMPILER, Subsystem.REWARDS],
+        event="compile_attempt",
+        source_neatlogs_trace_ids=["7c6827e5e4cff803401f0330187f1045"],
+        details={
+            "incident_id": "INC-2026-0042",
+            "package_dir": "compiled_tasksets/nl2vf-inc-2026-0042",
+            "scoring_mode": "shared",
+            "tasks_emitted": 3,
+            "degradations": ["layer2_anti_tampering", "tier4_network_isolation"],
+            "repairs_applied": [],
+            "uncompilable_reason": None,
+            "layer1_cost_free": True,
+        },
+    )
+    restored = IterationRecord.model_validate(json.loads(entry.model_dump_json()))
+    assert restored == entry
+    assert restored.details["degradations"] == [
+        "layer2_anti_tampering",
+        "tier4_network_isolation",
+    ]
+    assert restored.details["uncompilable_reason"] is None
+    assert restored.event == "compile_attempt"
+
+
+def test_details_does_not_excuse_a_missing_required_field() -> None:
+    """A required field cannot be smuggled into details to dodge the schema."""
+    with pytest.raises(ValidationError, match="counterevidence"):
+        IterationRecord.model_validate(
+            {
+                "iteration_id": "iter-001",
+                "agent": "agent-3",
+                "subsystems": [Subsystem.COMPILER],
+                "bottleneck": "b",
+                "baseline": "a",
+                "delta": "d",
+                "details": {"counterevidence": "hidden down here"},
+            }
+        )
+
+
+def test_details_rejects_non_json_values() -> None:
+    with pytest.raises(ValidationError):
+        record(1, details={"when": object()})

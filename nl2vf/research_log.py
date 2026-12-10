@@ -15,6 +15,13 @@ launder — the counterevidence requirement in §7 rule 3 only means something i
 inconvenient entry is still there today. The guarantee is enforced by construction (append
 mode only) and pinned by a test that asserts earlier bytes survive an append.
 
+**Scope of the guarantee: it attaches to the log on ``main``.** Re-authoring entries that
+only exist on an unmerged branch is **not** a history edit — nothing has been recorded yet,
+and an agent fixing its own not-yet-merged entries (to migrate them onto this schema, say) is
+editing a draft, not rewriting the record. Once entries land on ``main`` nobody rewrites them,
+and a pull request that changes or deletes an existing line there needs the human's explicit
+approval. Stating the distinction so it is explicit rather than assumed, in both directions.
+
 The one write that is not a new record: if the file already exists, is non-empty, and does
 not end in a newline (a hand edit, or an interrupted write), :func:`append_iteration`
 appends a single ``"\\n"`` first so the new record does not get glued onto the previous
