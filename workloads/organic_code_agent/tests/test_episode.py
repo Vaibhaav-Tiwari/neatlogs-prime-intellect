@@ -20,10 +20,12 @@ from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
 from organic_code_agent.episode import (
     EpisodeManifest,
     EpisodeRecord,
+    audit_tool_call_evidence,
     new_episode_id,
     oracle_access_findings,
     summarize,
     write_episode_artifact,
+    write_tool_call_evidence,
 )
 
 
@@ -337,6 +339,88 @@ class TestOracleAccessAudit:
             json.dumps({"record": {}, "agent_run": None}), encoding="utf-8"
         )
         assert oracle_access_findings(tmp_path) == []
+
+
+class TestAuditIsNotVacuous:
+    """A verification tool that passes with nothing to verify manufactures confidence."""
+
+    def _evidence(self, path: Path, rows: list[dict]) -> None:
+        path.write_text(
+            "\n".join(json.dumps(r) for r in rows) + ("\n" if rows else ""), encoding="utf-8"
+        )
+
+    def test_absent_evidence_is_not_clean(self, tmp_path: Path) -> None:
+        result = audit_tool_call_evidence(tmp_path / "missing.jsonl")
+        assert not result.clean
+        assert any("nothing to audit" in p for p in result.evidence_problems)
+
+    def test_empty_evidence_is_not_clean(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(path, [])
+        result = audit_tool_call_evidence(path)
+        assert not result.clean
+        assert any("no tool calls" in p for p in result.evidence_problems)
+
+    def test_real_evidence_with_nothing_suspicious_is_clean(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(
+            path,
+            [
+                {"episode_id": "e1", "tool": "Read", "input": {"file_path": "bowling.py"}},
+                {"episode_id": "e1", "tool": "Bash", "input": {"command": "python3 -m pytest"}},
+            ],
+        )
+        result = audit_tool_call_evidence(path)
+        assert result.clean
+        assert result.episodes_audited == 1
+        assert result.tool_calls_audited == 2
+
+    def test_oracle_access_in_evidence_is_not_clean(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(
+            path,
+            [{"episode_id": "e1", "tool": "Bash", "input": {"command": "cat .meta/example.py"}}],
+        )
+        result = audit_tool_call_evidence(path)
+        assert not result.clean
+        assert result.findings[0]["marker"] in (".meta", "example.py")
+
+    def test_an_incomplete_episode_count_is_not_clean(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(path, [{"episode_id": "e1", "tool": "Read", "input": {}}])
+        result = audit_tool_call_evidence(path, expected_episodes=34)
+        assert not result.clean
+        assert any("audit is incomplete" in p for p in result.evidence_problems)
+
+    def test_a_corrupt_row_is_not_clean(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        path.write_text('{"episode_id":"e1","tool":"Read","input":{}}\n{bad\n', encoding="utf-8")
+        result = audit_tool_call_evidence(path)
+        assert not result.clean
+        assert any("unreadable row" in p for p in result.evidence_problems)
+
+    def test_evidence_is_rebuildable_from_artifacts(self, tmp_path: Path) -> None:
+        artifacts = tmp_path / "episodes"
+        artifacts.mkdir()
+        (artifacts / "ep1.json").write_text(
+            json.dumps(
+                {
+                    "record": {"episode_id": "ep1", "task_slug": "bowling"},
+                    "agent_run": {
+                        "tool_calls": [
+                            {"name": "Read", "input": {"file_path": "bowling.py"}},
+                            {"name": "Bash", "input": {"command": "pytest"}},
+                        ]
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        evidence = tmp_path / "tool_calls.jsonl"
+        assert write_tool_call_evidence(evidence, artifacts) == 2
+        result = audit_tool_call_evidence(evidence, expected_episodes=1)
+        assert result.clean
+        assert result.tool_calls_audited == 2
 
 
 class TestEpisodeArtifact:

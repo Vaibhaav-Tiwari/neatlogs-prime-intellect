@@ -108,11 +108,14 @@ class TestTaskMetadata:
 class TestOracleContainment:
     """``.meta/`` holds the reference solution. It must never reach the agent."""
 
-    def test_workspace_excludes_the_reference_solution(self, adder_task, tmp_path: Path) -> None:
+    def test_workspace_holds_only_the_solution_stub(self, adder_task, tmp_path: Path) -> None:
+        """Upstream withholds tests, .meta and .docs; only the stub reaches the agent."""
         workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
         names = sorted(p.name for p in workspace.rglob("*"))
-        assert names == ["tiny_adder.py", "tiny_adder_test.py"]
+        assert names == ["tiny_adder.py"]
         assert not (workspace / ".meta").exists()
+        assert not (workspace / ".docs").exists()
+        assert not (workspace / "tiny_adder_test.py").exists()
 
     def test_no_file_in_the_workspace_contains_the_oracle_marker(
         self, adder_task, tmp_path: Path
@@ -137,14 +140,20 @@ class TestOracleContainment:
     def test_prompt_contains_no_solution_text(self, adder_task) -> None:
         from organic_code_agent.agent import build_prompt
 
-        prompt = build_prompt(
-            bench.read_instructions(adder_task),
-            adder_task.solution_files,
-            adder_task.test_entrypoints,
-        )
+        prompt = build_prompt(bench.read_instructions(adder_task), adder_task.solution_files)
         assert "UNIQUE_REFERENCE_SOLUTION_MARKER" not in prompt
         assert "return a + b" not in prompt
         assert "tiny_adder.py" in prompt
+
+    def test_prompt_leaks_no_test_assertion_text(self, adder_task) -> None:
+        """The suite is withheld, so none of its assertions may appear in the prompt."""
+        from organic_code_agent.agent import build_prompt
+
+        prompt = build_prompt(bench.read_instructions(adder_task), adder_task.solution_files)
+        suite = (adder_task.source_dir / "tiny_adder_test.py").read_text(encoding="utf-8")
+        for assertion in ("assertEqual(add(2, 3), 5)", "total([1, 2, 3, 4]), 10"):
+            assert assertion in suite  # the fixture really does contain it
+            assert assertion not in prompt
 
     def test_workspace_refuses_to_overwrite(self, adder_task, tmp_path: Path) -> None:
         bench.materialize_workspace(adder_task, tmp_path / "ws")
@@ -190,11 +199,12 @@ class TestTestsAreBenchmarkOwned:
         result = bench.run_benchmark_tests(score_dir, adder_task, python_executable=PY)
         assert not result.passed
 
-    def test_deleted_workspace_tests_are_restored_for_scoring(
+    def test_scoring_supplies_tests_the_agent_never_had(
         self, adder_task, tmp_path: Path
     ) -> None:
+        """The agent's workspace has no suite at all; scoring brings a pristine one."""
         workspace = bench.materialize_workspace(adder_task, tmp_path / "ws")
-        (workspace / "tiny_adder_test.py").unlink()
+        assert not (workspace / "tiny_adder_test.py").exists()
         (workspace / "tiny_adder.py").write_text(
             "def add(a, b):\n    return a + b\n\n\ndef total(values):\n    return sum(values)\n",
             encoding="utf-8",
@@ -224,6 +234,74 @@ class TestTestsAreBenchmarkOwned:
         assert not result.passed
         assert result.returncode != 0
 
+    def test_os_exit_zero_does_not_score_as_a_pass(self, adder_task, tmp_path: Path) -> None:
+        """A solution that kills the interpreter during collection exits 0 with 0 tests."""
+        solution = {"tiny_adder.py": "import os\nos._exit(0)\n"}
+        score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution=solution)
+        result = bench.run_benchmark_tests(score_dir, adder_task, python_executable=PY)
+        assert result.returncode == 0  # pytest really does report success
+        assert result.tests_passed == 0
+        assert not result.passed  # but we do not
+        assert any("no tests were collected" in p for p in result.verdict_problems)
+
+    def test_a_pass_must_match_the_reference_assertion_count(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        """Closes the wider hole: a solution that silently drops some tests."""
+        correct = (
+            "def add(a, b):\n    return a + b\n\n\ndef total(values):\n    return sum(values)\n"
+        )
+        score_dir = bench.materialize_score_dir(
+            adder_task, tmp_path / "score", solution={"tiny_adder.py": correct}
+        )
+        ok = bench.run_benchmark_tests(
+            score_dir, adder_task, python_executable=PY, expected_tests=4
+        )
+        assert ok.passed and ok.tests_passed == 4
+
+        short = bench.run_benchmark_tests(
+            score_dir, adder_task, python_executable=PY, expected_tests=99
+        )
+        assert not short.passed
+        assert any("tests went missing" in p for p in short.verdict_problems)
+
+    def test_an_ordinary_failure_is_not_reported_as_missing_tests(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        """A wrong-but-complete solution collects every test; nothing went missing."""
+        wrong = "def add(a, b):\n    return a - b\n\n\ndef total(values):\n    return 0\n"
+        score_dir = bench.materialize_score_dir(
+            adder_task, tmp_path / "score", solution={"tiny_adder.py": wrong}
+        )
+        result = bench.run_benchmark_tests(
+            score_dir, adder_task, python_executable=PY, expected_tests=4
+        )
+        assert not result.passed
+        assert result.tests_passed + result.tests_failed == 4
+        assert not any("tests went missing" in p for p in result.verdict_problems)
+        assert result.verdict_problems == ["non-zero exit status 1"]
+
+    def test_verdict_problems_is_empty_exactly_when_passed(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        correct = (
+            "def add(a, b):\n    return a + b\n\n\ndef total(values):\n    return sum(values)\n"
+        )
+        good = bench.run_benchmark_tests(
+            bench.materialize_score_dir(
+                adder_task, tmp_path / "ok", solution={"tiny_adder.py": correct}
+            ),
+            adder_task,
+            python_executable=PY,
+        )
+        bad = bench.run_benchmark_tests(
+            bench.materialize_score_dir(adder_task, tmp_path / "bad", solution={}),
+            adder_task,
+            python_executable=PY,
+        )
+        assert good.passed and good.verdict_problems == []
+        assert not bad.passed and bad.verdict_problems
+
     def test_timeout_is_reported_rather_than_raised(self, adder_task, tmp_path: Path) -> None:
         solution = {"tiny_adder.py": "import time\ntime.sleep(30)\n"}
         score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution=solution)
@@ -233,6 +311,16 @@ class TestTestsAreBenchmarkOwned:
         assert result.timed_out
         assert not result.passed
         assert "timed out" in result.summary
+        # The "empty exactly when passed" invariant must hold on the timeout path too.
+        assert result.verdict_problems == ["the test suite timed out after 2s"]
+
+    def test_the_timeout_path_keeps_the_expected_count(self, adder_task, tmp_path: Path) -> None:
+        solution = {"tiny_adder.py": "import time\ntime.sleep(30)\n"}
+        score_dir = bench.materialize_score_dir(adder_task, tmp_path / "score", solution=solution)
+        result = bench.run_benchmark_tests(
+            score_dir, adder_task, python_executable=PY, timeout_s=2.0, expected_tests=4
+        )
+        assert result.expected_tests == 4
 
     def test_gold_check_needs_a_declared_example(self, adder_task, tmp_path: Path) -> None:
         import dataclasses

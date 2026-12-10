@@ -157,11 +157,8 @@ class TestBothArmsRecorded:
         assert payload["score"]["output_tail"]
         assert payload["agent_run"]["tool_calls"][0]["name"] == "Read"
         assert payload["prompt_sha256"]
-        assert sorted(payload["workspace_files"]) == [
-            "test_helpers.py",
-            "tiny_multi.py",
-            "tiny_multi_test.py",
-        ]
+        # Only the stub: the grading suite is withheld from the agent.
+        assert payload["workspace_files"] == ["tiny_multi.py"]
 
 
 class TestSpanTree:
@@ -241,6 +238,115 @@ class TestSpanTree:
         (root,) = emitter.roots
         assert [c.kind for c in root.children] == ["CHAIN", "CHAIN"]
         assert not any(span.kind == "AGENT" for span in root.descendants())
+
+
+class TestToolSchemaEnforcement:
+    """A contaminated schema must fail the episode, not merely be noted."""
+
+    def _self_instrumenting(self, runner, init: dict | None):
+        """Make the replay agent look like the real self-instrumenting agent."""
+        from organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
+
+        inner = runner.agent.run
+
+        def run(*, prompt: str, workspace, task_slug: str) -> AgentRun:
+            result = inner(prompt=prompt, workspace=workspace, task_slug=task_slug)
+            if init is not None:
+                result.effective_tools = sorted(init["tools"])
+                result.effective_mcp_servers = list(init.get("mcp_servers") or [])
+                result.effective_additional_directories = list(
+                    init.get("additional_directories") or []
+                )
+                result.effective_slash_commands = len(init.get("slash_commands") or [])
+                result.effective_skills = len(init.get("skills") or [])
+            return result
+
+        runner.agent.run = run  # type: ignore[method-assign]
+        runner.agent.self_instruments = True  # type: ignore[attr-defined]
+        runner.agent.allowed_tools = DEFAULT_ALLOWED_TOOLS  # type: ignore[attr-defined]
+
+    def test_a_clean_schema_passes_and_is_recorded(self, setup) -> None:
+        from organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
+
+        runner, emitter, _, tasks = setup()
+        self._self_instrumenting(runner, {"tools": list(DEFAULT_ALLOWED_TOOLS)})
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.outcome == "passed"
+        assert record.effective_tools == sorted(DEFAULT_ALLOWED_TOOLS)
+        # ...and the environment is in the trace, so contamination cannot be invisible.
+        (root,) = emitter.roots
+        env = [log for log in root.logs if "agent environment" in log["template"]]
+        assert len(env) == 1
+        assert env[0]["data"]["tools"] == sorted(DEFAULT_ALLOWED_TOOLS)
+
+    def test_host_tool_contamination_fails_the_episode(self, setup) -> None:
+        runner, _, config, tasks = setup()
+        self._self_instrumenting(
+            runner, {"tools": ["Read", "Write", "Edit", "Glob", "Grep", "Bash", "Workflow"]}
+        )
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.outcome == "error"
+        assert "Workflow" in (record.harness_error or "")
+        assert "ToolSchemaContaminationError" in (record.harness_error or "")
+        # Still recorded, so the contaminated episode is auditable rather than lost.
+        assert len(EpisodeManifest(config.manifest_path).read()) == 1
+
+    def test_a_missing_init_message_fails_the_episode(self, setup) -> None:
+        """Silence about the tool list is treated as contamination, not cleanliness."""
+        runner, _, _, tasks = setup()
+        self._self_instrumenting(runner, None)
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.outcome == "error"
+        assert "never reported its tool list" in (record.harness_error or "")
+
+    def test_leaked_host_directory_fails_the_episode(self, setup) -> None:
+        from organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
+
+        runner, _, _, tasks = setup()
+        self._self_instrumenting(
+            runner,
+            {
+                "tools": list(DEFAULT_ALLOWED_TOOLS),
+                "additional_directories": ["/workspace/.ao/worker/artifacts/abc"],
+            },
+        )
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.outcome == "error"
+        assert "extra directories leaked in" in (record.harness_error or "")
+
+
+class TestExpectedTestCount:
+    def test_the_gold_count_is_used_as_the_pass_requirement(self, setup) -> None:
+        runner, _, _, tasks = setup()
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.expected_tests == 4
+        assert record.tests_passed == 4
+        assert record.outcome == "passed"
+        assert record.verdict_problems == []
+
+    def test_the_gold_count_is_computed_once_per_task(self, setup) -> None:
+        runner, _, _, tasks = setup()
+        runner.run_episode(tasks["tiny-adder"])
+        calls = []
+        original = bench.gold_check
+
+        def counting(*a, **k):
+            calls.append(1)
+            return original(*a, **k)
+
+        bench.gold_check = counting  # type: ignore[assignment]
+        try:
+            runner.run_episode(tasks["tiny-adder"])
+        finally:
+            bench.gold_check = original  # type: ignore[assignment]
+        assert calls == []  # served from cache
+
+    def test_a_failing_episode_records_why(self, setup) -> None:
+        runner, _, _, tasks = setup()
+        record = runner.run_episode(tasks["tiny-multi"])
+        assert record.outcome == "failed"
+        assert record.verdict_problems
+        assert record.expected_tests == 2
 
 
 class TestHarnessErrors:
@@ -373,6 +479,52 @@ class TestTraceVerification:
         record = runner.run_episode(tasks["tiny-adder"])
         assert reader.calls == 3
         assert record.trace_verified
+        assert record.trace_verification_error is None
+
+    def test_a_rate_limited_reader_is_inconclusive_not_a_failure(self, setup) -> None:
+        """A 429 must not report a delivered trace as missing (measured false negative)."""
+        import httpx
+
+        request = httpx.Request("POST", "https://example.invalid")
+        runner, _, config, tasks = setup(verify_traces=True, trace_verify_attempts=2)
+        runner.reader = _Reader(
+            httpx.HTTPStatusError(
+                "rate limited", request=request, response=httpx.Response(429, request=request)
+            )
+        )
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert not record.trace_verified
+        assert record.trace_verification_inconclusive
+        assert "status is unknown" in (record.trace_verification_error or "")
+        problems = EpisodeManifest(config.manifest_path).integrity_problems()
+        assert any("status is unknown rather than bad" in p for p in problems)
+        assert not any("could not be read back" in p for p in problems)
+
+    def test_a_real_bad_trace_is_not_marked_inconclusive(self, setup) -> None:
+        runner, _, _, tasks = setup(verify_traces=True)
+        runner.reader = _Reader({"workflow": "someone-else", "span_count": 1})
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert not record.trace_verified
+        assert not record.trace_verification_inconclusive
+
+    def test_a_transient_rate_limit_resolves_on_retry(self, setup) -> None:
+        import httpx
+
+        from organic_code_agent.tracing import WORKFLOW_NAME
+
+        request = httpx.Request("POST", "https://example.invalid")
+        runner, _, _, tasks = setup(verify_traces=True, trace_verify_attempts=3)
+        runner.reader = _Reader(
+            [
+                httpx.HTTPStatusError(
+                    "rl", request=request, response=httpx.Response(429, request=request)
+                ),
+                {"workflow": WORKFLOW_NAME, **GOOD_CONTEXT},
+            ]
+        )
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.trace_verified
+        assert not record.trace_verification_inconclusive
         assert record.trace_verification_error is None
 
     def test_exhausted_retries_report_the_attempt_count(self, setup) -> None:

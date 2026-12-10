@@ -39,94 +39,118 @@ is not representable. `tests/test_benchmark.py::TestNoPostHocSelection` asserts 
 
 ### The episode protocol
 
-1. A fresh directory per episode. It receives **only** the solution stub(s) and the
-   benchmark's test file(s), taken from `.meta/config.json`'s own file manifest.
-2. `.meta/` is **never** copied. It holds `example.py`, the reference solution — the oracle
-   cannot leak no matter what the agent reads.
-3. The prompt is the exercise's own `.docs/instructions*.md` verbatim, plus which file to
-   edit and which suite will grade it. Nothing else. No hints, no failure modes, no
-   partial solutions.
-4. The agent gets `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`. `WebFetch`, `WebSearch`
-   and `Task` are denied — not to make it harder, but because fetching a published
-   Exercism solution would make a pass meaningless rather than organic.
+1. A fresh directory per episode containing **only the solution stub(s)** named by
+   `.meta/config.json`'s `files.solution`.
+2. **The grading suite is withheld.** So are `.meta/` (the reference solution) and
+   `.docs/` (which reaches the agent as prompt text instead).
+3. The prompt is the exercise's own `.docs/introduction.md` + `instructions.md` +
+   `instructions.append.md`, verbatim and in that order, followed by upstream's
+   `instructions_addendum` reproduced **verbatim** from `aider/benchmark/prompts.py`. The
+   test files are not named or described. No hints, no failure modes, no partial solutions.
+4. The agent gets exactly `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` — asserted, not
+   assumed (see *Tool-schema isolation*). `WebFetch`, `WebSearch` and `Task` are denied:
+   fetching a published Exercism solution would make a pass meaningless rather than organic.
 5. One `query()` per episode. No harness-level retry loop, no second chance, no nudge.
-6. Scoring happens in a **separate fresh sandbox**: pristine test files re-copied from the
-   pinned checkout, plus only the exact filenames `files.solution` declares. The agent
-   cannot gain anything by rewriting or deleting a test, because its copy is discarded.
-   `pytest`'s exit code is the verdict.
+6. Scoring happens in a **separate fresh sandbox**: pristine test files copied from the
+   pinned checkout, plus only the exact filenames `files.solution` declares. A pass needs
+   **both** a zero exit status **and** the full set of the exercise's tests to have run.
 
-The tests are given to the agent to read, as on Exercism and in Aider's own protocol.
-Hiding them would mostly manufacture failures about unstated API details, which is the
-kind of difficulty tuning this workload must not do.
+### Correction: this is upstream's file-visibility rule, and it was wrong before
+
+An earlier version of this workload copied the test files into the agent's workspace and
+this README claimed that matched "Aider's own protocol". **That claim was false.**
+`aider/benchmark/benchmark.py` builds an `ignore_files` set from `.meta/**`, `.docs/**`,
+`files.test` and `files.example`, then does `solution_files.difference_update(ignore_files)`
+— so only the stubs are ever handed to the model. Line 744 is literally
+`ignore_files.update(test_files)`.
+
+It mattered, and not marginally. Handing over the grading suite turns the task into
+"iterate against a visible oracle until it goes green", which is a different and much
+easier problem than "solve the task from its description" — and they differ *precisely* on
+the failures this project exists to collect. The first run under the relaxed protocol
+scored **34/34**; under the real protocol `beer-song` fails, and it is a task the agent had
+"passed" before.
+
+**Declared deviation from upstream:** aider's default is `--tries 2`, i.e. one retry in
+which the test output is fed back via its `test_failures` prompt. This workload runs a
+**single attempt**, which is *stricter* than upstream. That is stated here rather than
+claimed as parity — the mistake above was claiming parity without checking.
 
 ---
 
 ## Results
 
-Run of 2026-12-10, all 34 declared tasks, `claude-haiku-4-5-20251001`, Claude Code
-`2.1.337` (the SDK's bundled CLI). Manifest: [`runs/episodes.jsonl`](runs/episodes.jsonl).
+Run of 2026-12-10 under the corrected protocol (tests withheld), all 34 declared tasks,
+`claude-haiku-4-5-20251001`, Claude Code `2.1.337`. Manifest:
+[`runs/episodes.jsonl`](runs/episodes.jsonl); audit evidence:
+[`runs/tool_calls.jsonl`](runs/tool_calls.jsonl).
 
 | | |
 | :-- | :-- |
 | Episodes | **34 / 34** attempted, 0 harness errors |
-| **Pass rate** | **34 passed, 0 failed → 100 %** |
-| Benchmark assertions | 584 passed, 0 failed |
-| Traces verified retrievable | **34 / 34** |
-| Spans recorded | 914 total; 22 / 26 / 50 per trace (min / median / max) |
-| Agent turns | 7 / 9 / 21 per episode |
-| Tool calls | 287 total (`Read` 123, `Bash` 111, `Edit` 53) |
-| Wall clock | 2 914 s total; 57 s median, 511 s max per episode |
-| Cost | **$3.35** total; $0.077 median per episode |
-| Stop reason | `end_turn` for every episode — nothing hit the 40-turn cap |
+| **Pass rate** | **5 passed, 29 failed → 14.7 %** |
+| Traces verified retrievable | **34 / 34**, 0 inconclusive |
+| Tool-schema contamination | **0 / 34** episodes (exactly the 6 declared tools throughout) |
+| Reference-solution access | **none**, across all 195 recorded tool calls |
+| Spans recorded | 764 total; 15 / 21 / 35 per trace (min / median / max) |
+| Tool calls | 195 (`Read` 80, `Bash` 77, `Edit` 35, `Glob` 2, `Write` 1); 6 turns median |
+| Cost | **$2.23** total; 38.7 min of episodes |
 
-### What the failures actually were: there were none
+Passing (the control arm): `affine-cipher`, `pig-latin`, `scale-generator`, `two-bucket`,
+`zebra-puzzle`.
 
-**This is a negative result and it is reported as one.** The observed pass rate is 100 %,
-so **this run produced zero organic failures**. The 34 passing episodes are usable control
-traces; there is nothing here for the compiler to compile.
+### Before and after the protocol fix
 
-`integrity_problems()` reports the episode set as a broken deliverable for exactly this
-reason, and the run exits non-zero.
+| | Tests visible (wrong) | Tests withheld (upstream's rule) |
+| :-- | --: | --: |
+| Passed | 34 | 5 |
+| Failed | **0** | **29** |
+| Pass rate | 100 % | 14.7 % |
+| Cost | $3.35 | $2.23 |
 
-Everything checks out as a genuine result rather than a harness artefact:
+The first run's 100 % was an artifact of the relaxed protocol, not model strength. Showing
+the agent the grading suite let it iterate to green; it was measuring "can the agent
+converge against a visible oracle", not "can the agent solve the task". Both arms now
+exist: 5 controls and 29 organic failures.
 
-- `gold-check` passes on all 34 — the harness scores these exercises correctly.
-- The fixture-level tests prove a wrong answer *is* recorded as `failed` (an
-  intentionally-wrong recorded transcript produces `outcome=failed` from the real test
-  suite), so the harness can detect failure.
-- `audit` found **no** reference-solution access across all 287 recorded tool calls, so the
-  passes were not obtained by reading `example.py` out of the checkout.
-- Network tools were denied, so they were not obtained by looking anything up.
-- 584 real assertions from the benchmark's own suites ran and passed.
+### What the failures actually were
 
-### Recommendation — for the orchestrator to decide
+| Count | Kind |
+| --: | :-- |
+| 15 | **partial** — most assertions pass, some fail (e.g. `bowling` 29/31, `list-ops` 22/24, `sgf-parsing` 21/23) |
+| 6 | **all assertions failed** (`beer-song`, `bottle-song`, `food-chain`, `forth`, `grep`, `proverb`) |
+| 3 | **contract: wrong signature/types** (`dot-dsl`, `rest-api`, `simple-linked-list`) |
+| 3 | **contract: wrong object/method shape** (`paasio`, `phone-number`, `zipper`) |
+| 1 | **contract: missing name the suite imports** (`go-counting`: `cannot import name 'WHITE'`) |
+| 1 | **timeout** — a correct-looking but exponential solution (`book-store`, >300 s) |
 
-Per the hard constraint, **the tasks were not made harder and will not be.** The honest
-options, with what was actually measured about each:
+The 15 partial failures are the most useful to Subsystem B: the agent's reasoning was
+mostly right and failed on specific cases, which is what a compilable incident looks like.
 
-1. **Widen the subset to the other polyglot tracks.** This is the recommended path. The
-   same pinned repo ships **JavaScript (49)**, **Go (39)** and **C++ (26)** tracks — 114
-   more tasks — and the toolchains are present here (`node` v22.24.0, `go` 1.27.4,
-   `g++` 13.3). The **Rust (30)** and **Java (47)** tracks are *not* runnable: `cargo`,
-   `rustc`, `javac` and `java` are all missing. Adapting `benchmark.py` to a second track
-   mostly means replacing the pytest invocation with that track's test command.
-2. **A cheaper/weaker model is not available on this infrastructure.**
-   `claude-haiku-4-5-20251001` is already the oldest and weakest model the relay serves
-   (its model list runs from `claude-fable-5-2` down to exactly this id, and current-gen
-   ids are 429-throttled anyway). This option is closed unless a different provider or key
-   is supplied.
-3. **Accept that this benchmark is saturated for this model** and source a harder external
-   benchmark. The strong candidates — Terminal-Bench via Harbor, SWE-bench — are blocked on
-   the missing container runtime (SPEC.md §9.16), so this needs the container question
-   answered first.
+### Honest caveat: single attempt is a real deviation, and it is doing work here
 
-Option 1 is cheap, keeps the "external benchmark, zero injected traps, declared up front"
-property intact, and only needs a declared subset rule for the new tracks before any
-episode runs.
+7 of the 29 failures are **contract-shape** mismatches, not reasoning errors — the agent
+could not see the suite and guessed the API wrong (`grep` returned a list where a string
+was wanted; `go-counting` never declared the `WHITE` constant the suite imports).
 
-> Note for Subsystem B: the 34 verified traces here are **controls**, not incidents. Until
-> failures exist, Workload 1's injected-chaos traces are the only source of failing
-> episodes, and the `nl2vf_organic_code_agent` workflow will contain passes only.
+Upstream's default is `--tries 2`: one retry in which the test output is fed back through
+aider's `test_failures` prompt, which is exactly how an agent discovers the contract it
+guessed wrong. **This workload runs a single attempt**, which is stricter than upstream and
+over-weights contract-guessing relative to published polyglot numbers.
+
+This is flagged rather than fixed unilaterally, because adding the retry is a protocol
+change with a cost (~$2–4 and ~40–60 min) and the previous mistake here was changing the
+protocol and claiming parity without checking. **Recommendation for the orchestrator:**
+implement upstream's one-retry loop so the numbers are comparable to the published
+leaderboard, and expect the pass rate to rise and the failure mix to shift from
+contract-shape toward genuine reasoning errors — which are the more valuable incidents.
+The widening question (JS/Go/C++) is now **moot for failure supply**: 29 organic failures
+from 34 Python exercises is already a working corpus.
+
+> Note for Subsystem B: this episode set has both arms. The 5 passes are controls; the 29
+> failures are compilable candidates. `book-store` (timeout) and `go-counting`
+> (ImportError) are harness-visible failures rather than behavioural ones and may not
+> compile into useful tasks.
 
 ---
 
@@ -161,6 +185,30 @@ wall-clock itself as messages arrive and records it in two places — the
 `agent finished …` log span's `tool_timings_s` field, and the per-episode artifact. So
 downstream has true timings regardless. Do not read a `0.1 ms` `llm` span as a latency.
 
+### Tool-schema isolation
+
+With `ClaudeAgentOptions` defaults on this infrastructure the agent came up with **24
+tools, not 6**. The 18 extras were the *host's* AO orchestration tools — `CronCreate`,
+`Monitor`, `SendMessage`, `TaskCreate`, `Workflow`, `ToolSearch`, … — plus the host's
+artifacts directory on `additional_directories`, 44 host slash commands and 16 skills.
+No host tool was ever invoked, but an episode recorded against that schema **is not
+reproducible outside an AO sandbox**, and the contamination is invisible to anyone reading
+the trace. This is the same class of leak that made the `verifiers` `claude-code` harness
+unusable, arriving by a different route.
+
+The fix is in `ClaudeAgentOptions`: `tools=` pins the built-in set, `setting_sources=[]`
+drops user/project/local settings, and `extra_args` adds `disable-slash-commands` and
+`strict-mcp-config`. Measured result: exactly 6 tools, 0 MCP servers, 0 slash commands,
+0 skills, 0 extra directories. Claude Code's builtin `agents` and `plugins` remain listed
+but are unreachable, because `Task` and `Skill` are not in the allowed tool list.
+
+Prevention alone is not enough, since the failure is silent. So the effective environment
+is **read back from the agent's own init message**, recorded on every episode
+(`effective_tools`, `effective_mcp_servers`, `effective_additional_directories`,
+`agent_cli_version`) and logged into the trace — and a mismatch against the declared set
+raises `ToolSchemaContaminationError`, failing the episode. Reporting *no* tool list also
+counts as contamination: silence must not read as cleanliness.
+
 ### Only valid span kinds are emitted
 
 `@neatlogs.span(kind=…)` accepts exactly seven values: `WORKFLOW`, `AGENT`, `CHAIN`,
@@ -190,8 +238,34 @@ Three traps, each measured here, each with a failing-path test:
    `span_count=0`, then reads back complete (22 spans) moments later. The runner flushes,
    then retries 6× at 5 s.
 
-`trace_verification_attempted` is tracked separately from `trace_verified`, so
-"verification was switched off" can never be mistaken for either a pass or a failure.
+4. **A reader failure is not a verdict about the trace.** The MCP endpoint returned
+   `429 Too Many Requests` mid-run, and the trace it flagged turned out to be perfectly
+   complete (23 spans, `span_tree_complete=true`) when read again. That is a **false
+   negative** — the exact mirror of the `flush()`-says-OK trap — so rate limits, 5xx,
+   timeouts and transport errors raise `TraceVerificationInconclusive` ("status unknown"),
+   kept deliberately un-catchable as `TraceNotRetrievableError`, and retried with
+   exponential backoff. 401/403/404 remain real verdicts.
+
+Three states are tracked separately, because collapsing any two of them produces a wrong
+answer: `trace_verification_attempted` (did we look?), `trace_verified` (read back and
+usable), `trace_verification_inconclusive` (the reader failed, so unknown). "Verification
+was switched off", "the trace is bad" and "we could not check" are three different facts.
+
+Because the manifest is append-only, an inconclusive row is resolved by
+`organic-code-agent reverify`, which re-reads the traces and writes
+`runs/trace_verification.json` alongside the manifest — not by rewriting history and not by
+re-running episodes. It costs no inference.
+
+### A pass needs more than exit status 0
+
+Scoring requires **both** a zero exit status **and** that the exercise's full set of tests
+actually ran. A submitted solution containing `os._exit(0)` terminates the interpreter
+during collection, which pytest reports as success with **0 tests collected** — a false
+PASS for code that ran no assertions at all. The expected count comes from scoring the
+benchmark's own reference solution (no inference, ~0.02 s, cached per task), so the check
+is "every test this exercise has ran", not merely "something ran". The comparison is on
+*collected* tests, not passed ones, so an ordinary wrong answer is reported as a plain
+failure rather than as missing tests.
 
 **Credential.** Only `NEATLOGS_PROJECT_AUTH_KEY` (32 chars) works for ingest *and* for the
 MCP read path. The `nlw_` `NEATLOGS_INGEST_KEY` 401s on `/v1/traces` and `/v1/logs` despite
@@ -273,9 +347,17 @@ uv run organic-code-agent verify-trace <trace_id>
 benchmark checkout (`.meta/`, `example.py`, `.benchmarks/`, `polyglot`). The agent's
 workspace never contains the reference solution, but without a container runtime its
 `Bash` is not jailed to that directory, so a pass obtained that way would not be organic.
-An empty result is evidence rather than a proof — a sufficiently indirect command would
-not match a substring — but it is the strongest check available without a sandbox, and it
-runs over every episode.
+
+**It exits non-zero when there is nothing to audit.** An audit that verified nothing is
+not a pass — that is the same failure mode as `flush()` returning `True` after a total
+export failure, and it manufactures confidence. Absent evidence, an empty file, a corrupt
+row, or a mismatch against `--expect-episodes` all fail.
+
+Its evidence is **committed** (`runs/tool_calls.jsonl`, written by `run`), so a third party
+can re-run the check without re-running the episodes; `audit --rebuild-from <artifacts>`
+regenerates it. An empty substring result is evidence rather than proof — a sufficiently
+indirect command would not match — but it is the strongest check available without a
+sandbox, and it covers every episode.
 
 The benchmark is cloned to `.benchmarks/polyglot` (gitignored) and `ensure_checkout`
 refuses to proceed if HEAD is not the pinned commit, so a stale clone can never silently
@@ -293,10 +375,22 @@ write/truncate path). Each row carries: `episode_id`, `task_id`, `task_slug`, `b
 the benchmark's own `tests_passed`/`tests_failed`/`failed_tests`, `trace_id` +
 `trace_verified` + `trace_span_count`, `wall_clock_s`, `agent_duration_s`,
 `scoring_duration_s`, `cost_usd`, `tokens` (the shared `nl2vf.contracts.TokenUsage`),
-cache-token counts, and the agent's `turns`/`tool_calls`/`tool_counts`/`stop_reason`.
+cache-token counts, the agent's `turns`/`tool_calls`/`tool_counts`/`stop_reason`, the
+`expected_tests` floor and `verdict_problems` (why it was not a pass — empty exactly when
+it was), and the effective agent environment (`effective_tools`, `effective_mcp_servers`,
+`effective_additional_directories`, `agent_cli_version`).
 
-`runs/episodes/<episode_id>.json` — full per-episode detail: measured per-tool wall-clock,
-the prompt's SHA-256, the workspace file list, and the benchmark's test output tail.
+`runs/tool_calls.jsonl` — **committed** audit evidence: every recorded tool call with its
+input, so a third party can re-run the reference-solution check without re-running the
+episodes.
+
+`runs/episodes/<episode_id>.json` — full per-episode detail (gitignored, bulky): measured
+per-tool wall-clock, the prompt's SHA-256, the workspace file list, and the benchmark's
+test output tail.
+
+`runs/trace_verification.json` — written by `reverify`, resolving any trace whose first
+read-back was inconclusive. The manifest is append-only, so a re-check is reported
+alongside it rather than by rewriting a row.
 
 ### `passed`, `failed`, `error` are three different things
 
@@ -315,6 +409,11 @@ failures means nothing organic to compile.
 > If the pass rate is so high there are too few failures, the fix is a **larger subset** or
 > a **cheaper/weaker model** — never harder tasks. That recommendation is written into the
 > error message itself so nobody is tempted.
+>
+> The first run hit exactly that situation (34/34) and the cause turned out to be neither:
+> it was a **relaxed protocol**. Checking what the benchmark's own harness actually does
+> was worth more than either remedy. Look for the measurement error before concluding the
+> benchmark is saturated.
 
 ---
 
@@ -354,7 +453,11 @@ What the suite deliberately covers beyond the happy path:
 | Message parsing | unmatched tool result, error result, tool with no result recorded exactly once, `ResultMessage.usage` superseding per-turn sums |
 | Manifest | append-only verified byte-wise; corrupt row names its line number; duplicate ids; one-sided sets; verification-off vs verification-failed kept distinct |
 | Episodes | agent crash → `error` not `failed`; errored episode still recorded and still names its task and rule |
-| Oracle audit | four distinct reach-for-`example.py` commands detected; unreadable artifact reported not skipped; artifact without an `agent_run` tolerated |
+| Oracle audit | four distinct reach-for-`example.py` commands detected; **absent / empty / corrupt / incomplete evidence all fail rather than pass vacuously**; evidence rebuildable from artifacts |
+| Tool-schema isolation | host tools, host directories, MCP servers, slash commands, skills and a missing tool all detected; **no init message at all is contamination, not cleanliness**; a contaminated schema fails the episode but still records it |
+| Verdict floor | `os._exit(0)` scores FAIL despite exit 0 with 0 collected; a pass must match the reference assertion count; an ordinary wrong answer is *not* reported as missing tests |
+| Reader vs trace | 429/500/503, timeouts and transport errors are *inconclusive*; 401/403/404 are real verdicts; the two exception types are not catchable as one another; a transient 429 resolves on retry |
+| Withheld tests | workspace holds only the stub; no `.docs`, no `.meta`, no suite; prompt leaks no assertion text and never names the suite; upstream's addendum reproduced verbatim |
 
 ---
 
@@ -371,7 +474,7 @@ workloads/organic_code_agent/
 │   ├── episode.py     # EpisodeRecord + append-only manifest + integrity checks
 │   ├── runner.py      # episode orchestration and the span tree
 │   ├── config.py      # .env / credential resolution
-│   └── cli.py         # discover | gold-check | run | summary | audit | verify-trace
+│   └── cli.py         # discover | gold-check | run | summary | audit | reverify | verify-trace
 └── tests/             # fully offline: fixture benchmark + recorded transcripts
 ```
 

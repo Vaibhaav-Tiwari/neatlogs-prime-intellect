@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -49,6 +50,21 @@ DEFAULT_MODEL = "claude-haiku-4-5-20251001"
 
 class AgentError(RuntimeError):
     """The agent could not be run at all (missing binary, auth, SDK)."""
+
+
+class ToolSchemaContaminationError(RuntimeError):
+    """The agent's effective tool list is not the declared one.
+
+    Measured on this infrastructure: with ``ClaudeAgentOptions`` defaults the agent came up
+    with **24** tools rather than the intended 6 -- the 18 extra being the *host's* AO
+    orchestration tools (``CronCreate``, ``Monitor``, ``SendMessage``, ``TaskCreate``,
+    ``Workflow``, ``ToolSearch``, ...) -- plus the host's artifacts directory on
+    ``additional_directories``. No host tool was ever invoked, but an episode recorded
+    against that schema is not reproducible outside an AO sandbox and the contamination is
+    invisible to anyone reading the trace. This is the same class of leak that made the
+    ``verifiers`` ``claude-code`` harness unusable, arriving by a different route, so it is
+    a hard error rather than a warning.
+    """
 
 
 @dataclass
@@ -91,9 +107,54 @@ class AgentRun:
     permission_denials: int = 0
     message_count: int = 0
 
+    # The environment the agent actually came up with, read from its own init message.
+    # Recorded on every episode so a contaminated schema can never again be invisible.
+    effective_tools: list[str] = field(default_factory=list)
+    effective_mcp_servers: list[str] = field(default_factory=list)
+    effective_slash_commands: int = 0
+    effective_skills: int = 0
+    effective_additional_directories: list[str] = field(default_factory=list)
+    effective_agents: list[str] = field(default_factory=list)
+    effective_plugins: list[str] = field(default_factory=list)
+    cli_version: str = ""
+
     @property
     def total_tokens(self) -> int:
         return self.input_tokens + self.output_tokens
+
+    def tool_schema_problems(self, declared: Sequence[str]) -> list[str]:
+        """Why the agent's effective environment is not the declared one.
+
+        Checks the tool list exactly (not as a subset), plus the surfaces that would let
+        host configuration reach the agent. Builtin ``agents``/``plugins`` are reported for
+        the record but are not failures: they are Claude Code's own, and unreachable
+        because ``Task`` and ``Skill`` are not in the allowed tool list.
+        """
+        problems = []
+        if not self.effective_tools:
+            problems.append(
+                "the agent never reported its tool list, so contamination cannot be ruled out"
+            )
+        elif sorted(self.effective_tools) != sorted(declared):
+            extra = sorted(set(self.effective_tools) - set(declared))
+            missing = sorted(set(declared) - set(self.effective_tools))
+            detail = []
+            if extra:
+                detail.append(f"unexpected: {extra}")
+            if missing:
+                detail.append(f"absent: {missing}")
+            problems.append("tool list is not the declared set (" + "; ".join(detail) + ")")
+        if self.effective_mcp_servers:
+            problems.append(f"MCP servers leaked in: {self.effective_mcp_servers}")
+        if self.effective_additional_directories:
+            problems.append(
+                f"extra directories leaked in: {self.effective_additional_directories}"
+            )
+        if self.effective_slash_commands:
+            problems.append(f"{self.effective_slash_commands} host slash command(s) present")
+        if self.effective_skills:
+            problems.append(f"{self.effective_skills} host skill(s) present")
+        return problems
 
     def tool_name_counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -176,26 +237,30 @@ def ensure_relay_auth() -> None:
     os.environ["ANTHROPIC_API_KEY"] = PLACEHOLDER_API_KEY
 
 
-def build_prompt(
-    instructions: str, solution_files: tuple[str, ...], test_files: tuple[str, ...]
-) -> str:
-    """The episode prompt: the benchmark's own statement plus mechanical file facts.
+INSTRUCTIONS_ADDENDUM = """
+####
+
+Use the above instructions to modify the supplied files: {file_list}
+Don't change the names of existing functions or classes, as they may be referenced from \
+other code like unit tests, etc.
+Only use standard libraries, don't suggest installing any packages.
+"""
+"""Verbatim from ``aider/benchmark/prompts.py`` (``instructions_addendum``).
+
+Reproduced rather than reworded so the prompt is upstream's, not ours. The
+"don't change the names" clause is load-bearing now that the tests are withheld: the agent
+cannot see the suite, so the stub's signatures are the only statement of the contract.
+"""
+
+
+def build_prompt(instructions: str, solution_files: tuple[str, ...]) -> str:
+    """The episode prompt: the benchmark's own task statement plus upstream's addendum.
 
     Contains no hints, no partial solutions, and nothing about what tends to go wrong.
-    Everything after the task statement is information the agent could get by listing the
-    directory -- it is stated only so the agent does not waste turns discovering it.
+    **The grading tests are not named or described** -- they are withheld from the agent
+    entirely (see :func:`organic_code_agent.benchmark.materialize_workspace`).
     """
-    targets = ", ".join(solution_files)
-    tests = ", ".join(test_files)
-    return (
-        f"{instructions}\n\n"
-        f"---\n\n"
-        f"Implement your solution in: {targets}\n"
-        f"The test suite that will grade you is: {tests}\n\n"
-        f"Edit only the solution file(s). Do not modify the test files -- they are "
-        f"replaced with pristine copies before grading, so edits to them are discarded.\n"
-        f"When you are done, the solution file must stand on its own."
-    )
+    return instructions + INSTRUCTIONS_ADDENDUM.format(file_list=" ".join(solution_files))
 
 
 class ClaudeCodeAgent:
@@ -245,6 +310,17 @@ class ClaudeCodeAgent:
             allowed_tools=list(self.allowed_tools),
             disallowed_tools=list(self.disallowed_tools),
             max_turns=self.max_turns,
+            # Isolation from the host. Without these the agent inherits the host's tools,
+            # settings and working directories (measured: 24 tools instead of 6, plus the
+            # AO artifacts dir). `tools` pins the built-in set; `setting_sources=[]` drops
+            # user/project/local settings; the extra args remove slash commands and any
+            # ambient MCP config. Verified to yield exactly these six tools, no MCP
+            # servers, no slash commands, no skills and no extra directories.
+            tools=list(self.allowed_tools),
+            setting_sources=[],
+            agents={},
+            plugins=[],
+            extra_args={"disable-slash-commands": None, "strict-mcp-config": None},
         )
 
         pending: dict[str, ToolCall] = {}
@@ -271,7 +347,26 @@ class ClaudeCodeAgent:
         name = type(message).__name__
         now = time.monotonic() - started
 
-        if name == "AssistantMessage":
+        if name == "SystemMessage":
+            data = getattr(message, "data", None) or {}
+            if data.get("subtype") != "init" and getattr(message, "subtype", None) != "init":
+                return
+            run.effective_tools = sorted(data.get("tools") or [])
+            servers = data.get("mcp_servers") or []
+            run.effective_mcp_servers = sorted(
+                s.get("name", str(s)) if isinstance(s, dict) else str(s) for s in servers
+            )
+            run.effective_slash_commands = len(data.get("slash_commands") or [])
+            run.effective_skills = len(data.get("skills") or [])
+            run.effective_additional_directories = list(data.get("additional_directories") or [])
+            run.effective_agents = sorted(data.get("agents") or [])
+            run.effective_plugins = sorted(
+                p.get("name", str(p)) if isinstance(p, dict) else str(p)
+                for p in (data.get("plugins") or [])
+            )
+            run.cli_version = str(data.get("claude_code_version") or "")
+
+        elif name == "AssistantMessage":
             if getattr(message, "model", None):
                 run.model = message.model
             self._add_usage(run, getattr(message, "usage", None))

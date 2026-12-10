@@ -98,19 +98,144 @@ class TestToolSandboxing:
         assert {"Read", "Write", "Edit", "Bash"} <= set(DEFAULT_ALLOWED_TOOLS)
 
 
+@dataclass
+class SystemMessage:
+    subtype: str
+    data: dict[str, Any]
+
+
+CLEAN_INIT = {
+    "subtype": "init",
+    "tools": ["Bash", "Edit", "Glob", "Grep", "Read", "Write"],
+    "mcp_servers": [],
+    "slash_commands": [],
+    "skills": [],
+    "additional_directories": [],
+    "agents": ["claude", "Explore"],
+    "plugins": [{"name": "cc-plugin-privacy"}],
+    "claude_code_version": "2.1.337 (Claude Code)",
+}
+
+# What SDK defaults actually produced on this box, measured: 24 tools (18 of them the
+# host's AO orchestration tools) plus the host artifacts directory.
+CONTAMINATED_INIT = {
+    **CLEAN_INIT,
+    "tools": CLEAN_INIT["tools"]
+    + [
+        "CronCreate", "CronDelete", "CronList", "EnterWorktree", "ExitWorktree",
+        "ListAgents", "Monitor", "ReportFindings", "ScheduleWakeup", "SendMessage",
+        "Skill", "TaskCreate", "TaskGet", "TaskList", "TaskStop", "TaskUpdate",
+        "ToolSearch", "Workflow",
+    ],
+    "slash_commands": ["doctor"] * 44,
+    "skills": ["dataviz"] * 16,
+    "additional_directories": ["/workspace/.ao/worker/artifacts/abc"],
+}
+
+
+class TestToolSchemaIsolation:
+    """A contaminated tool schema is invisible in the trace, so it must be asserted."""
+
+    def _absorbed(self, init: dict) -> AgentRun:
+        agent = ClaudeCodeAgent()
+        run = AgentRun()
+        agent._absorb(SystemMessage("init", init), run, {}, started=0.0)
+        return run
+
+    def test_the_clean_environment_has_no_problems(self) -> None:
+        run = self._absorbed(CLEAN_INIT)
+        assert run.effective_tools == sorted(DEFAULT_ALLOWED_TOOLS)
+        assert run.tool_schema_problems(DEFAULT_ALLOWED_TOOLS) == []
+        assert run.cli_version == "2.1.337 (Claude Code)"
+
+    def test_host_tools_are_detected(self) -> None:
+        run = self._absorbed(CONTAMINATED_INIT)
+        assert len(run.effective_tools) == 24
+        problems = run.tool_schema_problems(DEFAULT_ALLOWED_TOOLS)
+        joined = " ".join(problems)
+        assert "not the declared set" in joined
+        assert "Workflow" in joined and "CronCreate" in joined
+
+    def test_host_directories_are_detected(self) -> None:
+        run = self._absorbed({**CLEAN_INIT, "additional_directories": ["/workspace/.ao/x"]})
+        assert any("extra directories leaked in" in p for p in run.tool_schema_problems(
+            DEFAULT_ALLOWED_TOOLS
+        ))
+
+    def test_mcp_servers_are_detected(self) -> None:
+        run = self._absorbed({**CLEAN_INIT, "mcp_servers": [{"name": "neatlogs"}]})
+        assert run.effective_mcp_servers == ["neatlogs"]
+        assert any("MCP servers leaked in" in p for p in run.tool_schema_problems(
+            DEFAULT_ALLOWED_TOOLS
+        ))
+
+    def test_host_slash_commands_and_skills_are_detected(self) -> None:
+        run = self._absorbed({**CLEAN_INIT, "slash_commands": ["a"], "skills": ["b"]})
+        problems = " ".join(run.tool_schema_problems(DEFAULT_ALLOWED_TOOLS))
+        assert "slash command" in problems
+        assert "skill" in problems
+
+    def test_a_missing_tool_is_also_a_problem(self) -> None:
+        run = self._absorbed({**CLEAN_INIT, "tools": ["Read", "Write"]})
+        assert "absent" in " ".join(run.tool_schema_problems(DEFAULT_ALLOWED_TOOLS))
+
+    def test_no_init_message_at_all_is_a_problem(self) -> None:
+        """Silence must not read as cleanliness."""
+        run = AgentRun()
+        assert any(
+            "never reported its tool list" in p
+            for p in run.tool_schema_problems(DEFAULT_ALLOWED_TOOLS)
+        )
+
+    def test_non_init_system_messages_are_ignored(self) -> None:
+        agent = ClaudeCodeAgent()
+        run = AgentRun()
+        agent._absorb(
+            SystemMessage("session_state_changed", {"subtype": "session_state_changed"}),
+            run,
+            {},
+            started=0.0,
+        )
+        assert run.effective_tools == []
+
+    def test_the_agent_requests_isolation_from_the_host(self) -> None:
+        """The two options the fix turns on, plus the ambient-config suppressors."""
+        import inspect
+
+        source = inspect.getsource(ClaudeCodeAgent._run_async)
+        assert "tools=list(self.allowed_tools)" in source
+        assert "setting_sources=[]" in source
+        assert "disable-slash-commands" in source
+        assert "strict-mcp-config" in source
+
+
 class TestBuildPrompt:
-    def test_contains_the_benchmarks_statement_and_the_file_names(self) -> None:
-        prompt = build_prompt("Implement add(a, b).", ("sol.py",), ("sol_test.py",))
+    """The prompt is the benchmark's statement plus upstream's verbatim addendum."""
+
+    def test_contains_the_benchmarks_statement_and_the_solution_file(self) -> None:
+        prompt = build_prompt("Implement add(a, b).", ("sol.py",))
         assert "Implement add(a, b)." in prompt
         assert "sol.py" in prompt
-        assert "sol_test.py" in prompt
 
-    def test_says_test_edits_are_discarded(self) -> None:
-        prompt = build_prompt("x", ("a.py",), ("a_test.py",))
-        assert "discarded" in prompt
+    def test_never_names_or_describes_the_grading_suite(self) -> None:
+        """Tests are withheld, so the prompt must not leak their name either."""
+        prompt = build_prompt("Implement add(a, b).", ("sol.py",))
+        assert "sol_test.py" not in prompt
+        lowered = prompt.lower()
+        assert "test suite" not in lowered
+        assert "will grade you" not in lowered
+
+    def test_uses_upstreams_addendum_verbatim(self) -> None:
+        from organic_code_agent.agent import INSTRUCTIONS_ADDENDUM
+
+        prompt = build_prompt("Implement add.", ("a.py", "b.py"))
+        assert prompt.endswith(INSTRUCTIONS_ADDENDUM.format(file_list="a.py b.py"))
+        # The two clauses that matter once the suite is hidden.
+        assert "Don't change the names of existing functions or classes" in prompt
+        assert "Only use standard libraries" in prompt
 
     def test_carries_no_hint_about_how_to_solve_it(self) -> None:
-        prompt = build_prompt("Implement add.", ("a.py",), ("a_test.py",))
+        prompt = build_prompt("Implement add.", ("a.py",))
         lowered = prompt.lower()
         for banned in ("hint", "careful", "common mistake", "remember to", "watch out"):
             assert banned not in lowered

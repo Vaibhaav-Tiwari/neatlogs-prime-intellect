@@ -105,6 +105,10 @@ class ScoreResult:
     tests_passed: int = 0
     tests_failed: int = 0
     tests_errored: int = 0
+    expected_tests: int | None = None
+    """Assertions the reference solution produces for this exercise, when known."""
+    verdict_problems: list[str] = field(default_factory=list)
+    """Why this is not a pass. Empty exactly when :attr:`passed` is true."""
     duration_s: float = 0.0
     timed_out: bool = False
     summary: str = ""
@@ -189,9 +193,11 @@ def load_task(exercise_dir: Path) -> BenchmarkTask:
     if not test:
         raise BenchmarkError(f"{exercise_dir.name}: config declares no test file")
 
+    # Upstream order: introduction, then instructions, then the appendix
+    # (aider/benchmark/benchmark.py concatenates them in exactly this sequence).
     instructions = tuple(
         name
-        for name in ("instructions.md", "instructions.append.md", "introduction.md")
+        for name in ("introduction.md", "instructions.md", "instructions.append.md")
         if (exercise_dir / ".docs" / name).is_file()
     )
     if not instructions:
@@ -246,22 +252,26 @@ def read_instructions(task: BenchmarkTask) -> str:
 def materialize_workspace(task: BenchmarkTask, dest: Path) -> Path:
     """Create the agent's fresh, isolated workspace for one episode.
 
-    Copies **only** an explicit whitelist: the solution stub(s) the agent must implement
-    and the benchmark's test file(s). ``.meta/`` -- which holds ``example.py``, the
-    reference solution -- is never copied, so the oracle cannot leak into the agent's
-    context no matter what the agent reads.
+    Copies **only** the solution stub(s) the agent must implement. **The grading tests are
+    withheld**, as are ``.meta/`` (the reference solution) and ``.docs/`` (which reaches
+    the agent as prompt text instead).
 
-    The test files are copied in so the agent can see the contract it must satisfy (this
-    matches how a human uses Exercism, and avoids failures that are really just guesses
-    about an unstated API). Scoring does **not** trust them: it re-copies pristine tests
-    from the checkout, so any edit the agent makes to a test is discarded rather than
-    rewarded.
+    This is the file-visibility rule the upstream harness uses. ``aider/benchmark/
+    benchmark.py`` builds an ``ignore_files`` set from ``.meta/**``, ``.docs/**``,
+    ``files.test`` and ``files.example``, then does
+    ``solution_files.difference_update(ignore_files)`` -- so only the stubs are ever handed
+    to the model.
+
+    An earlier version of this workload copied the test files in as well and justified it
+    as matching upstream. **That was wrong**, and it mattered: handing over the grading
+    suite turns the task into "iterate against a visible oracle until it goes green",
+    which is a different and much easier problem than "solve the task from its
+    description". It measured the wrong thing precisely on the failures this project exists
+    to collect.
     """
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=False)
     for name in task.solution_files:
-        shutil.copy2(task.source_dir / name, dest / Path(name).name)
-    for name in task.test_files:
         shutil.copy2(task.source_dir / name, dest / Path(name).name)
     return dest
 
@@ -344,11 +354,19 @@ def run_benchmark_tests(
     *,
     python_executable: str,
     timeout_s: float = 300.0,
+    expected_tests: int | None = None,
 ) -> ScoreResult:
     """Run the benchmark's own tests in ``score_dir`` and report their verdict.
 
-    The pytest exit code is authoritative for pass/fail -- the parsed counts are
-    best-effort colour for the manifest and the write-up.
+    A pass requires **both** a zero exit status **and** that tests actually ran -- and,
+    when ``expected_tests`` is supplied, that the number which passed equals the count the
+    reference solution produces for this exercise.
+
+    Exit status alone is not sufficient. A submitted solution containing ``os._exit(0)``
+    terminates the interpreter during collection, which pytest reports as success with
+    **0 tests collected**: a false PASS for a solution that ran no assertions at all. The
+    expected-count check closes the wider version of the same hole, where a solution
+    silently prevents some tests from being collected.
     """
     score_dir = Path(score_dir)
     targets = [str(score_dir / Path(name).name) for name in task.test_entrypoints]
@@ -367,6 +385,8 @@ def run_benchmark_tests(
         return ScoreResult(
             passed=False,
             returncode=-1,
+            expected_tests=expected_tests,
+            verdict_problems=[f"the test suite timed out after {timeout_s:.0f}s"],
             duration_s=time.monotonic() - started,
             timed_out=True,
             summary=f"timed out after {timeout_s:.0f}s",
@@ -381,12 +401,31 @@ def run_benchmark_tests(
         for line in stdout.splitlines()
         if line.startswith("FAILED") or line.startswith("ERROR")
     ]
+    verdict_problems: list[str] = []
+    if proc.returncode != 0:
+        verdict_problems.append(f"non-zero exit status {proc.returncode}")
+    collected = passed_n + failed_n + errored_n
+    if collected == 0:
+        verdict_problems.append(
+            "no tests were collected, so a zero exit status proves nothing "
+            "(e.g. a solution calling os._exit(0) during collection)"
+        )
+    elif expected_tests is not None and collected != expected_tests:
+        # Compares *collected*, not passed: an ordinary failing solution still collects
+        # every test, so this fires only when tests genuinely disappeared.
+        verdict_problems.append(
+            f"{collected} test(s) ran but the reference solution collects {expected_tests} "
+            f"for this exercise: tests went missing"
+        )
+
     return ScoreResult(
-        passed=proc.returncode == 0,
+        passed=not verdict_problems,
         returncode=proc.returncode,
         tests_passed=passed_n,
         tests_failed=failed_n,
         tests_errored=errored_n,
+        expected_tests=expected_tests,
+        verdict_problems=verdict_problems,
         duration_s=duration,
         summary=summary,
         output_tail=(stdout + ("\n" + proc.stderr if proc.stderr else ""))[-4000:],

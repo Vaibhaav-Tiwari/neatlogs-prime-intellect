@@ -20,3 +20,6 @@ workloads/organic_code_agent/uv.lock
 # per-episode artifacts and the agent workspaces are working material and are not.
 workloads/organic_code_agent/runs/*
 !workloads/organic_code_agent/runs/episodes.jsonl
+# The reference-solution audit's evidence is committed too, so a third party can re-run
+# `organic-code-agent audit` without re-running the episodes.
+!workloads/organic_code_agent/runs/tool_calls.jsonl

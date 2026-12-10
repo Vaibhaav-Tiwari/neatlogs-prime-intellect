@@ -13,6 +13,7 @@ import json
 import os
 import tempfile
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -61,6 +62,13 @@ class EpisodeRecord(BaseModel):
     be mistaken for "verification passed" -- nor reported as if it had failed.
     """
     trace_verified: bool = False
+    trace_verification_inconclusive: bool = False
+    """The reader itself failed (rate limit / transport), so the trace's status is unknown.
+
+    Distinct from ``trace_verified=False``, which means we read it back and it was not
+    usable. Conflating the two produces false negatives -- a measured 429 from the MCP
+    endpoint once flagged a trace that was in fact complete.
+    """
     trace_span_count: int | None = None
     trace_verification_error: str | None = None
 
@@ -92,6 +100,27 @@ class EpisodeRecord(BaseModel):
     agent_tool_calls: int = 0
     agent_tool_counts: dict[str, int] = Field(default_factory=dict)
     agent_stop_reason: str | None = None
+
+    effective_tools: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The tool list the agent actually came up with, from its own init message. "
+            "Recorded so a host-contaminated schema can never again be invisible to "
+            "someone reading the corpus."
+        ),
+    )
+    effective_mcp_servers: list[str] = Field(default_factory=list)
+    effective_additional_directories: list[str] = Field(default_factory=list)
+    agent_cli_version: str = ""
+
+    expected_tests: int | None = Field(
+        default=None,
+        description="Assertions the reference solution produces; a pass must match it.",
+    )
+    verdict_problems: list[str] = Field(
+        default_factory=list,
+        description="Why the episode was not a pass. Empty exactly when outcome='passed'.",
+    )
     agent_error: str | None = None
     harness_error: str | None = None
 
@@ -162,12 +191,27 @@ class EpisodeManifest:
         failed_verification = [
             r.episode_id
             for r in records
-            if r.trace_id and r.trace_verification_attempted and not r.trace_verified
+            if r.trace_id
+            and r.trace_verification_attempted
+            and not r.trace_verified
+            and not r.trace_verification_inconclusive
         ]
         if failed_verification:
             problems.append(
                 f"{len(failed_verification)} episode(s) have a trace id that could not be "
                 f"read back: " + ", ".join(failed_verification[:5])
+            )
+        inconclusive = [
+            r.episode_id
+            for r in records
+            if r.trace_id and r.trace_verification_inconclusive and not r.trace_verified
+        ]
+        if inconclusive:
+            problems.append(
+                f"{len(inconclusive)} episode(s) could not be checked because the MCP "
+                f"reader itself failed (rate limit / transport), so their status is unknown "
+                f"rather than bad -- resolve with `organic-code-agent reverify`: "
+                + ", ".join(inconclusive[:5])
             )
         unchecked = [
             r.episode_id for r in records if r.trace_id and not r.trace_verification_attempted
@@ -224,6 +268,124 @@ ORACLE_MARKERS = (
 )
 """Substrings that, in a recorded tool input, would mean the agent reached outside its
 workspace toward the benchmark checkout -- where the reference solutions live."""
+
+
+@dataclass
+class AuditResult:
+    """Outcome of the reference-solution audit.
+
+    ``clean`` is true only when evidence was actually present *and* nothing was found. An
+    audit that has nothing to look at is **not** a pass: a verification tool that reports
+    success when it verified nothing manufactures confidence, which is the same failure
+    mode as ``flush()`` returning ``True`` after a total export failure.
+    """
+
+    episodes_audited: int = 0
+    tool_calls_audited: int = 0
+    findings: list[dict[str, Any]] = field(default_factory=list)
+    evidence_problems: list[str] = field(default_factory=list)
+
+    @property
+    def clean(self) -> bool:
+        return (
+            not self.findings
+            and not self.evidence_problems
+            and self.episodes_audited > 0
+            and self.tool_calls_audited > 0
+        )
+
+
+def audit_tool_call_evidence(
+    evidence_path: Path,
+    *,
+    expected_episodes: int | None = None,
+) -> AuditResult:
+    """Audit the committed tool-call evidence for any reach toward the reference solutions.
+
+    The agent's workspace never contains ``.meta/``, but without a container runtime its
+    ``Bash`` is not jailed there, so in principle it could go looking for the reference
+    solution in the pinned checkout. A pass obtained that way would not be organic.
+
+    Reads :file:`runs/tool_calls.jsonl`, which ``run`` writes and which **is committed**, so
+    a third party can re-run this check without re-running the episodes.
+
+    Empty substring results are evidence, not proof -- a sufficiently indirect command
+    would not match. It is the strongest check available without a sandbox.
+    """
+    result = AuditResult()
+    evidence_path = Path(evidence_path)
+    if not evidence_path.is_file():
+        result.evidence_problems.append(
+            f"no tool-call evidence at {evidence_path}: there is nothing to audit, so this "
+            f"is a failure rather than a clean result. Re-run `organic-code-agent run`, or "
+            f"regenerate it from the episode artifacts with `audit --rebuild-from`."
+        )
+        return result
+
+    episodes: set[str] = set()
+    for number, line in enumerate(
+        evidence_path.read_text(encoding="utf-8").splitlines(), 1
+    ):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as exc:
+            result.evidence_problems.append(f"{evidence_path}:{number}: unreadable row: {exc}")
+            continue
+        episodes.add(str(row.get("episode_id")))
+        result.tool_calls_audited += 1
+        blob = json.dumps(row.get("input") or {})
+        for marker in ORACLE_MARKERS:
+            if marker in blob:
+                result.findings.append(
+                    {
+                        "episode": row.get("episode_id"),
+                        "tool": row.get("tool"),
+                        "marker": marker,
+                        "input": blob[:300],
+                    }
+                )
+    result.episodes_audited = len({e for e in episodes if e and e != "None"})
+
+    if result.tool_calls_audited == 0:
+        result.evidence_problems.append(
+            f"{evidence_path} contains no tool calls: nothing was verified"
+        )
+    if expected_episodes is not None and result.episodes_audited != expected_episodes:
+        result.evidence_problems.append(
+            f"evidence covers {result.episodes_audited} episode(s) but {expected_episodes} "
+            f"were expected: the audit is incomplete"
+        )
+    return result
+
+
+def write_tool_call_evidence(path: Path, episodes_dir: Path) -> int:
+    """(Re)build the committed tool-call evidence from the per-episode artifacts."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = 0
+    with path.open("w", encoding="utf-8") as handle:
+        for artifact in sorted(Path(episodes_dir).glob("*.json")):
+            payload = json.loads(artifact.read_text(encoding="utf-8"))
+            run = payload.get("agent_run") or {}
+            for call in run.get("tool_calls") or []:
+                handle.write(
+                    json.dumps(
+                        {
+                            "episode_id": payload.get("record", {}).get("episode_id")
+                            or artifact.stem,
+                            "task_slug": payload.get("record", {}).get("task_slug"),
+                            "tool": call.get("name"),
+                            "input": call.get("input"),
+                        },
+                        sort_keys=True,
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+                rows += 1
+    return rows
 
 
 def oracle_access_findings(episodes_dir: Path) -> list[dict[str, Any]]:

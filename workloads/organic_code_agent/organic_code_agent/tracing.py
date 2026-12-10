@@ -60,6 +60,18 @@ class TraceNotRetrievableError(TracingError):
     """
 
 
+class TraceVerificationInconclusive(TracingError):
+    """The *reader* failed, so the trace's status is unknown -- not known to be bad.
+
+    Measured: the MCP endpoint returned ``429 Too Many Requests`` while reading an episode
+    back, and the trace turned out to be perfectly complete (23 spans,
+    ``span_tree_complete=true``) when read again later. Reporting that as "not retrievable"
+    is a false negative -- the exact mirror of the ``flush()``-says-OK trap this module
+    exists to catch. Both directions are wrong answers, so a reader-side failure is kept
+    distinct from a verdict about the trace.
+    """
+
+
 class SpanEmitter(Protocol):
     """Span emission surface. Implemented for real by Neatlogs, in memory by the tests."""
 
@@ -383,7 +395,23 @@ def verify_trace_retrievable(
     """
     try:
         context = reader.get_trace_context(trace_id)
-    except (TracingError, httpx.HTTPError) as exc:
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        if status == 429 or status >= 500:
+            raise TraceVerificationInconclusive(
+                f"trace {trace_id}: the MCP reader failed with HTTP {status}, so the "
+                f"trace's status is unknown (this is a reader problem, not evidence that "
+                f"the trace is missing): {exc}"
+            ) from exc
+        raise TraceNotRetrievableError(
+            f"trace {trace_id} could not be read back over MCP: {exc}"
+        ) from exc
+    except (httpx.TimeoutException, httpx.TransportError) as exc:
+        raise TraceVerificationInconclusive(
+            f"trace {trace_id}: the MCP reader could not complete the request "
+            f"({type(exc).__name__}: {exc}), so the trace's status is unknown"
+        ) from exc
+    except TracingError as exc:
         raise TraceNotRetrievableError(
             f"trace {trace_id} could not be read back over MCP: {exc}"
         ) from exc

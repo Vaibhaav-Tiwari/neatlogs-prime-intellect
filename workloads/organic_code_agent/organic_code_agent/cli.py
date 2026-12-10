@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -30,7 +30,12 @@ from .config import (
     load_dotenv,
     neatlogs_ingest_key,
 )
-from .episode import EpisodeManifest, oracle_access_findings, summarize
+from .episode import (
+    EpisodeManifest,
+    audit_tool_call_evidence,
+    summarize,
+    write_tool_call_evidence,
+)
 
 app = typer.Typer(add_completion=False, help="Workload 2: organic, unscripted coding agent.")
 console = Console()
@@ -240,7 +245,25 @@ def run(
             raise typer.Exit(1) from exc
         emitter.shutdown()
 
+    # Commit-able audit evidence: written from the artifacts so a third party can re-run
+    # the reference-solution check without re-running the episodes.
+    evidence = Path(output) / "tool_calls.jsonl"
+    rows = write_tool_call_evidence(evidence, config.episodes_dir)
+    console.print(f"tool-call evidence: {rows} call(s) -> {evidence}")
+    audit_result = audit_tool_call_evidence(evidence, expected_episodes=len(tasks))
+    if not audit_result.clean:
+        console.print("[red]audit did not come back clean:[/red]")
+        for problem in audit_result.evidence_problems + [str(f) for f in audit_result.findings]:
+            console.print(f"  - {problem}")
+    else:
+        console.print(
+            f"[green]audit clean:[/green] {audit_result.tool_calls_audited} tool call(s), "
+            f"no reference-solution access"
+        )
+
     _report(config.manifest_path, fail_on_unverified=fail_on_unverified)
+    if not audit_result.clean:
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -260,27 +283,128 @@ def summary(
 
 @app.command()
 def audit(
-    episodes: Annotated[
+    evidence: Annotated[
         Path,
-        typer.Option(help="Per-episode artifact directory to audit."),
-    ] = DEFAULT_OUTPUT_DIR / "episodes",
+        typer.Option(help="Committed tool-call evidence to audit."),
+    ] = DEFAULT_OUTPUT_DIR / "tool_calls.jsonl",
+    expect_episodes: Annotated[
+        int | None,
+        typer.Option(help="Fail unless the evidence covers exactly this many episodes."),
+    ] = None,
+    rebuild_from: Annotated[
+        Path | None,
+        typer.Option(help="Regenerate the evidence from this per-episode artifact directory."),
+    ] = None,
 ) -> None:
     """Audit recorded tool calls for any reach toward the benchmark's reference solutions.
 
-    The agent's workspace never contains ``.meta/``, but without a container runtime its
-    ``Bash`` is not jailed there. A pass obtained by reading ``example.py`` out of the
-    checkout would not be organic, so this checks what the agent actually did.
+    Exits **non-zero when there is no evidence to audit**, not just when a finding is
+    raised. An audit that verified nothing is not a pass.
     """
-    findings = oracle_access_findings(episodes)
-    count = len(sorted(Path(episodes).glob("*.json")))
-    if findings:
-        console.print(f"[red]ORACLE ACCESS SUSPECTED in {len(findings)} tool call(s):[/red]")
-        for finding in findings:
+    if rebuild_from is not None:
+        rows = write_tool_call_evidence(evidence, rebuild_from)
+        console.print(f"rebuilt {evidence} with {rows} tool call(s) from {rebuild_from}")
+
+    result = audit_tool_call_evidence(evidence, expected_episodes=expect_episodes)
+
+    if result.evidence_problems:
+        console.print("[red]AUDIT INCONCLUSIVE -- the evidence is missing or incomplete:[/red]")
+        for problem in result.evidence_problems:
+            console.print(f"  - {problem}")
+    if result.findings:
+        console.print(
+            f"[red]ORACLE ACCESS SUSPECTED in {len(result.findings)} tool call(s):[/red]"
+        )
+        for finding in result.findings:
             console.print(f"  {finding}")
+
+    if not result.clean:
         raise typer.Exit(1)
     console.print(
-        f"[green]clean:[/green] no reference-solution access found across {count} episode(s)"
+        f"[green]clean:[/green] no reference-solution access across "
+        f"{result.tool_calls_audited} tool call(s) in {result.episodes_audited} episode(s)"
     )
+
+
+@app.command()
+def reverify(
+    manifest: Annotated[
+        Path,
+        typer.Option(help="Manifest whose traces should be re-checked."),
+    ] = DEFAULT_OUTPUT_DIR / "episodes.jsonl",
+    only_unresolved: Annotated[
+        bool,
+        typer.Option(help="Re-check only rows that are unverified or inconclusive."),
+    ] = True,
+) -> None:
+    """Re-read episode traces over MCP and write a verification report.
+
+    Costs no inference. Exists because the manifest is append-only: when a transient
+    reader failure (a 429) leaves a row inconclusive, the honest fix is a second read, not
+    a rewritten history or a re-run of the episodes. The report is written alongside the
+    manifest as ``trace_verification.json``.
+    """
+    load_dotenv()
+    try:
+        api_key = neatlogs_ingest_key()
+    except ConfigError as exc:
+        console.print(f"[red]config error:[/red] {exc}")
+        raise typer.Exit(2) from exc
+
+    from .tracing import (
+        NeatlogsReader,
+        TraceVerificationInconclusive,
+        TracingError,
+        verify_trace_retrievable,
+    )
+
+    records = EpisodeManifest(manifest).read()
+    targets = [
+        r
+        for r in records
+        if r.trace_id
+        and (not only_unresolved or not r.trace_verified)
+    ]
+    if not targets:
+        console.print("[green]nothing to re-verify[/green]")
+        return
+
+    report: dict[str, Any] = {"manifest": str(manifest), "results": {}}
+    unresolved = 0
+    with NeatlogsReader(api_key) as reader:
+        for record in targets:
+            assert record.trace_id is not None
+            try:
+                context = verify_trace_retrievable(reader, record.trace_id)
+            except TraceVerificationInconclusive as exc:
+                unresolved += 1
+                state, detail, spans = "inconclusive", str(exc), None
+            except TracingError as exc:
+                unresolved += 1
+                state, detail, spans = "not_retrievable", str(exc), None
+            else:
+                state, detail = "verified", None
+                spans = int(context.get("span_count") or 0)
+            report["results"][record.episode_id] = {
+                "trace_id": record.trace_id,
+                "state": state,
+                "span_count": spans,
+                "detail": detail,
+            }
+            colour = {"verified": "green", "inconclusive": "yellow"}.get(state, "red")
+            console.print(
+                f"  {record.task_slug:<28} [{colour}]{state}[/{colour}]"
+                + (f"  spans={spans}" if spans is not None else "")
+            )
+
+    report["unresolved"] = unresolved
+    out = Path(manifest).parent / "trace_verification.json"
+    out.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    console.print(f"report -> {out}")
+    if unresolved:
+        console.print(f"[red]{unresolved} trace(s) still unresolved[/red]")
+        raise typer.Exit(1)
+    console.print(f"[green]all {len(targets)} re-checked trace(s) verified[/green]")
 
 
 @app.command("verify-trace")

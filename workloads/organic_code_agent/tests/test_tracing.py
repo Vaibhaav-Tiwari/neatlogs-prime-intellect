@@ -26,6 +26,7 @@ from organic_code_agent.tracing import (
     NeatlogsReader,
     RecordingEmitter,
     TraceNotRetrievableError,
+    TraceVerificationInconclusive,
     TracingError,
     init_tracing,
     verify_trace_retrievable,
@@ -282,9 +283,39 @@ class TestVerifyTraceRetrievable:
         with pytest.raises(TraceNotRetrievableError, match="could not be read back"):
             verify_trace_retrievable(_StubReader(TracingError("upstream down")), "t1")
 
-    def test_transport_error_is_refused(self) -> None:
-        with pytest.raises(TraceNotRetrievableError, match="could not be read back"):
+    def test_transport_error_is_inconclusive_not_a_verdict(self) -> None:
+        """The reader failed, so the trace is unknown -- not known to be missing."""
+        with pytest.raises(TraceVerificationInconclusive, match="status is unknown"):
             verify_trace_retrievable(_StubReader(httpx.ConnectError("boom")), "t1")
+
+    def test_timeout_is_inconclusive(self) -> None:
+        with pytest.raises(TraceVerificationInconclusive, match="status is unknown"):
+            verify_trace_retrievable(_StubReader(httpx.ReadTimeout("slow")), "t1")
+
+    @pytest.mark.parametrize("status", [429, 500, 503])
+    def test_rate_limit_and_server_errors_are_inconclusive(self, status: int) -> None:
+        """Measured: a 429 once flagged a trace that was in fact complete (23 spans)."""
+        request = httpx.Request("POST", "https://example.invalid")
+        error = httpx.HTTPStatusError(
+            "boom", request=request, response=httpx.Response(status, request=request)
+        )
+        with pytest.raises(TraceVerificationInconclusive, match=f"HTTP {status}"):
+            verify_trace_retrievable(_StubReader(error), "t1")
+
+    @pytest.mark.parametrize("status", [401, 403, 404])
+    def test_client_errors_are_a_real_verdict(self, status: int) -> None:
+        """A credential or missing-resource error is about the trace, not the reader."""
+        request = httpx.Request("POST", "https://example.invalid")
+        error = httpx.HTTPStatusError(
+            "boom", request=request, response=httpx.Response(status, request=request)
+        )
+        with pytest.raises(TraceNotRetrievableError, match="could not be read back"):
+            verify_trace_retrievable(_StubReader(error), "t1")
+
+    def test_inconclusive_is_not_a_not_retrievable_error(self) -> None:
+        """They must not be catchable as one another, or the distinction is cosmetic."""
+        assert not issubclass(TraceVerificationInconclusive, TraceNotRetrievableError)
+        assert not issubclass(TraceNotRetrievableError, TraceVerificationInconclusive)
 
     def test_wrong_workflow_is_refused(self) -> None:
         reader = _StubReader(_good_context(workflow="someone-elses-workflow"))

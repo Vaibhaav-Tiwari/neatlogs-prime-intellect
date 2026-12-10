@@ -38,12 +38,13 @@ from typing import Any
 from nl2vf.contracts import TokenUsage
 
 from . import benchmark as bench
-from .agent import AgentRun, CodingAgent, build_prompt
+from .agent import AgentRun, CodingAgent, ToolSchemaContaminationError, build_prompt
 from .episode import EpisodeManifest, EpisodeRecord, new_episode_id, write_episode_artifact
 from .tracing import (
     NeatlogsReader,
     SpanEmitter,
     TraceNotRetrievableError,
+    TraceVerificationInconclusive,
     verify_trace_retrievable,
 )
 
@@ -124,6 +125,7 @@ class EpisodeRunner:
         self.emitter = emitter
         self.reader = reader
         self.manifest = EpisodeManifest(config.manifest_path)
+        self._expected_cache: dict[str, int | None] = {}
 
     def run_subset(self, tasks: list[bench.BenchmarkTask]) -> list[EpisodeRecord]:
         """Run the declared subset in its declared order."""
@@ -184,9 +186,7 @@ class EpisodeRunner:
                 rule=subset_rule,
             )
 
-            prompt = build_prompt(
-                bench.read_instructions(task), task.solution_files, task.test_entrypoints
-            )
+            prompt = build_prompt(bench.read_instructions(task), task.solution_files)
             state.prompt_sha256 = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
             if self.config.keep_workspaces:
@@ -240,6 +240,7 @@ class EpisodeRunner:
         """
         if getattr(self.agent, "self_instruments", False):
             run = self.agent.run(prompt=prompt, workspace=workspace, task_slug=task.slug)
+            self._check_tool_schema(run)
             self._log_agent_summary(run)
             return run
 
@@ -267,6 +268,40 @@ class EpisodeRunner:
             goal=f"solve benchmark task {task.slug}",
         )
 
+    def _check_tool_schema(self, run: AgentRun) -> None:
+        """Record the agent's effective environment, and refuse a contaminated one.
+
+        The measured failure this guards against is silent: with SDK defaults the agent
+        came up with 24 tools (18 of them the host's AO orchestration tools) and the host's
+        artifacts directory, while every episode still looked perfectly healthy. An episode
+        recorded against a contaminated schema is not reproducible off this box, so it is
+        not a usable corpus entry regardless of its verdict -- hence an exception rather
+        than a flag.
+        """
+        declared = getattr(self.agent, "allowed_tools", None)
+        if declared is None:
+            return
+
+        self.emitter.log(
+            "agent environment tools={tools} mcp={mcp} dirs={dirs} slash={slash} skills={skills}",
+            level="info",
+            tools=run.effective_tools,
+            mcp=run.effective_mcp_servers,
+            dirs=run.effective_additional_directories,
+            slash=run.effective_slash_commands,
+            skills=run.effective_skills,
+            agents=run.effective_agents,
+            plugins=run.effective_plugins,
+            cli_version=run.cli_version,
+            declared_tools=sorted(declared),
+        )
+
+        problems = run.tool_schema_problems(declared)
+        if problems:
+            raise ToolSchemaContaminationError(
+                "the agent did not run with the declared tool schema: " + "; ".join(problems)
+            )
+
     def _log_agent_summary(self, run: AgentRun) -> None:
         """Record measured per-tool wall-clock, which the native TOOL spans cannot carry."""
         self.emitter.log(
@@ -287,6 +322,39 @@ class EpisodeRunner:
             output_tokens=run.output_tokens,
         )
 
+    def _expected_tests(self, task: bench.BenchmarkTask) -> int | None:
+        """How many assertions the reference solution produces for this exercise.
+
+        Computed by scoring the benchmark's own reference solution, which costs no
+        inference and ~0.02 s. It turns "exit status was zero" into "exit status was zero
+        and every test the exercise has actually ran", closing the os._exit(0) hole and
+        anything else that silently drops tests. Cached per task.
+        """
+        if task.slug in self._expected_cache:
+            return self._expected_cache[task.slug]
+        expected: int | None = None
+        try:
+            with tempfile.TemporaryDirectory(prefix="oca-expect-") as tmp:
+                gold = bench.gold_check(
+                    task,
+                    Path(tmp),
+                    python_executable=self.config.python_executable,
+                    timeout_s=self.config.score_timeout_s,
+                )
+            if gold.passed and gold.tests_passed > 0:
+                expected = gold.tests_passed
+            else:
+                # The harness cannot score this exercise correctly, so it must not claim a
+                # verdict for the model either.
+                raise bench.BenchmarkError(
+                    f"{task.slug}: gold check did not pass "
+                    f"({gold.summary or gold.verdict_problems}); the harness cannot grade "
+                    f"this exercise, so no episode verdict would be trustworthy"
+                )
+        finally:
+            self._expected_cache[task.slug] = expected
+        return expected
+
     def _score(self, task: bench.BenchmarkTask, solution: dict[str, str]) -> bench.ScoreResult:
         """Score in a fresh sandbox with pristine, benchmark-owned tests."""
 
@@ -302,6 +370,7 @@ class EpisodeRunner:
                         task,
                         python_executable=self.config.python_executable,
                         timeout_s=self.config.score_timeout_s,
+                        expected_tests=self._expected_tests(task),
                     )
 
                 result = self.emitter.span(
@@ -386,6 +455,14 @@ class EpisodeRunner:
             agent_tool_counts=run.tool_name_counts() if run else {},
             agent_stop_reason=run.stop_reason if run else None,
             agent_error=run.error if run else None,
+            effective_tools=run.effective_tools if run else [],
+            effective_mcp_servers=run.effective_mcp_servers if run else [],
+            effective_additional_directories=(
+                run.effective_additional_directories if run else []
+            ),
+            agent_cli_version=run.cli_version if run else "",
+            expected_tests=score.expected_tests if score else None,
+            verdict_problems=list(score.verdict_problems) if score else [],
             harness_error=state.harness_error,
         )
 
@@ -405,24 +482,33 @@ class EpisodeRunner:
             # evidence, so this asserts on the diagnostics counters.
             flush()
 
+        attempts = max(1, self.config.trace_verify_attempts)
         last_error = "verification never ran"
-        for attempt in range(1, max(1, self.config.trace_verify_attempts) + 1):
+        inconclusive = False
+        for attempt in range(1, attempts + 1):
             try:
                 context = verify_trace_retrievable(self.reader, record.trace_id)
+            except TraceVerificationInconclusive as exc:
+                # The reader failed, not the trace. Back off harder: this is usually a
+                # rate limit, and hammering it at a fixed interval just burns the budget.
+                last_error, inconclusive = str(exc), True
+                if attempt < attempts:
+                    time.sleep(self.config.trace_verify_delay_s * (2 ** (attempt - 1)))
+                continue
             except TraceNotRetrievableError as exc:
-                last_error = str(exc)
-                if attempt < self.config.trace_verify_attempts:
+                last_error, inconclusive = str(exc), False
+                if attempt < attempts:
                     time.sleep(self.config.trace_verify_delay_s)
                 continue
             record.trace_verified = True
+            record.trace_verification_inconclusive = False
             record.trace_span_count = int(context.get("span_count") or 0)
             record.trace_verification_error = None
             return
 
         record.trace_verified = False
-        record.trace_verification_error = (
-            f"{last_error} (after {self.config.trace_verify_attempts} attempt(s))"
-        )
+        record.trace_verification_inconclusive = inconclusive
+        record.trace_verification_error = f"{last_error} (after {attempts} attempt(s))"
 
     def _persist(self, record: EpisodeRecord, state: _EpisodeState) -> None:
         score = state.score
