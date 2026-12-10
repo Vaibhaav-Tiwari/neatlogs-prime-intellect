@@ -1,42 +1,37 @@
-# Device-flow login runbook — ATTEMPTED AND BLOCKED BY NETWORK EGRESS
+# Device-flow login runbook
 
-> ## ⛔ BLOCKED: `app.neatlogs.com` is unreachable from this sandbox
+> ## Egress: fine. A RETRACTED wrong finding is recorded here on purpose.
 >
-> The login was attempted on 2026-12-10 and failed instantly with
-> `{"code":"OAUTH_NETWORK_ERROR"}`, before printing any verification URL or user code. No
-> credential exists and no human approval was consumed.
+> **First attempt (2026-12-10, earlier):** `auth login --device` failed instantly with
+> `{"code":"OAUTH_NETWORK_ERROR"}`. `app.neatlogs.com` TCP-connect timed out while
+> `ingest.neatlogs.com` answered 401 and `github.com` answered 200. From that I concluded the
+> host was unreachable from AO sandboxes and "corrected" SPEC.md §9.12/§9.18 to say the Public
+> API is network-blocked rather than credential-gated.
 >
-> | Host | Result |
-> | :-- | :-- |
-> | `app.neatlogs.com` (OAuth issuer **and** Public API) | **TCP connect timeout.** DNS resolves (`216.150.16.129`, `216.150.1.129`); the connection never completes |
-> | `ingest.neatlogs.com` (MCP) | HTTP 401 — reachable |
-> | `github.com`, `registry.npmjs.org` | HTTP 200 — general egress is fine |
+> **That conclusion was WRONG, and the correction is withdrawn.** On re-test minutes later:
 >
-> No proxy variables are set. So this sandbox reaches `ingest.neatlogs.com` but not
-> `app.neatlogs.com`.
+> ```
+> app.neatlogs.com         200 connect=0.019792s
+> ingest.neatlogs.com      401 connect=0.051966s
+> api.github.com           200 connect=0.025487s
+> ```
 >
-> ### This corrects a standing project belief
+> `nc -vz app.neatlogs.com 443` succeeds, no proxy variables are set, and the OAuth endpoints
+> answer: `/oauth/device/code` → 405 and `/oauth/token` → 405 (correct for `GET`; they exist),
+> `/api/v1/public/detections` → **401**.
 >
-> SPEC.md §9.12 and §9.18 record the Public API as "unreachable **with every credential we
-> hold**", which reads as a credential problem. **It is not.** From this sandbox
-> `app.neatlogs.com` is network-unreachable, so no request ever got far enough to be rejected.
-> Every 401 we attributed to a bad credential was against `ingest.neatlogs.com`; the Public API
-> was never actually contacted. **A credential alone would not have unlocked Detection
-> authoring, incident push or dataset freezing** — all three live on `app.neatlogs.com`.
+> **§9.12 and §9.18 stand as written.** The Public API is credential-gated, not unreachable, and
+> that 401 is the first genuine Public API response this project has obtained. Nothing in this
+> repository should cite "the Public API is unreachable from AO" as a finding.
 >
-> ### What would unlock it
+> **What the transient actually was, as far as can be told:** during the failure DNS resolved
+> `app.neatlogs.com` to `216.150.16.129` / `216.150.1.129`; on the successful re-test it
+> resolved to `216.150.16.1` / `216.150.1.1`. Different addresses, so an edge or routing change
+> fits the evidence better than a policy block. Not proven, and recorded as an observation only.
 >
-> 1. **Open sandbox egress to `app.neatlogs.com:443`.** Then re-run §1 unchanged; everything
->    else in this runbook stands.
-> 2. **The human logs in on their own machine.** Note the credential is `--allow-file-credentials`
->    plaintext and tokens are bound to the exact host *and profile*, so transferring it needs
->    care and may not work.
-> 3. **Move the gateway role to a session that has that egress.** Hand over this file,
->    [`api_guard.py`](api_guard.py), [`DETECTIONS.md`](DETECTIONS.md) and
->    [`INCIDENT_PUSH.md`](INCIDENT_PUSH.md).
->
-> Everything below was verified against the CLI bundle and this sandbox before the attempt, and
-> remains correct — it is the sequence to run once egress exists.
+> **The lesson worth keeping:** a single connect timeout is not evidence of a network policy. It
+> warranted a retry before it warranted a SPEC correction, and asserting the stronger claim cost
+> a round trip and risked a wrong fact entering the record.
 
 Nothing in this file was executed beyond the single blocked login attempt above. It is the exact
 sequence this session will run once egress exists, written out first so the scopes, the storage
