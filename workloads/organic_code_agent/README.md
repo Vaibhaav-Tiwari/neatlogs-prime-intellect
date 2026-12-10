@@ -100,77 +100,92 @@ behaviour is unknowable from the agent's own observations.
 
 ## Results
 
-Run of 2026-12-10 under the corrected protocol (tests withheld), all 34 declared tasks,
-`claude-haiku-4-5-20251001`, Claude Code `2.1.337`. Manifest:
-[`runs/episodes.jsonl`](runs/episodes.jsonl); audit evidence:
-[`runs/tool_calls.jsonl`](runs/tool_calls.jsonl).
+Two corpora, both over all 34 declared tasks with `claude-haiku-4-5-20251001` and Claude
+Code `2.1.337`. Manifests, audit evidence and audit verdicts are committed for each.
 
-| | |
-| :-- | :-- |
-| Episodes | **34 / 34** attempted, 0 harness errors |
-| **Pass rate** | **5 passed, 29 failed → 14.7 %** |
-| Traces verified retrievable | **34 / 34**, 0 inconclusive |
-| Tool-schema contamination | **0 / 34** episodes (exactly the 6 declared tools throughout) |
-| Reference-solution access | **none**, across all 195 recorded tool calls |
-| Spans recorded | 764 total; 15 / 21 / 35 per trace (min / median / max) |
-| Tool calls | 195 (`Read` 80, `Bash` 77, `Edit` 35, `Glob` 2, `Write` 1); 6 turns median |
-| Cost | **$2.23** total; 38.7 min of episodes |
-
-Passing (the control arm): `affine-cipher`, `pig-latin`, `scale-generator`, `two-bucket`,
-`zebra-puzzle`.
-
-### Before and after the protocol fix
-
-| | Tests visible (wrong) | Tests withheld (upstream's rule) |
+| | Single attempt (`--tries 1`) | Upstream parity (`--tries 2`) |
 | :-- | --: | --: |
-| Passed | 34 | 5 |
-| Failed | **0** | **29** |
-| Pass rate | 100 % | 14.7 % |
-| Cost | $3.35 | $2.23 |
+| Path | `runs-single-attempt/` | `runs/` |
+| Episodes | 34 | 34 |
+| **Contaminated (excluded)** | **0** | **6** |
+| Valid episodes | 34 | 28 |
+| **Passed / failed** | **5 / 29** | **21 / 7** |
+| **Pass rate** | **14.7 %** | **75.0 %** |
+| Resolved on retry | — | 21 |
+| Traces verified | 34 / 34 | 34 / 34 |
+| Tool-schema contamination | 0 | 0 |
+| Cost | $2.23 | $7.12 |
 
-The first run's 100 % was an artifact of the relaxed protocol, not model strength. Showing
-the agent the grading suite let it iterate to green; it was measuring "can the agent
-converge against a visible oracle", not "can the agent solve the task". Both arms now
-exist: 5 controls and 29 organic failures.
+Spans in the parity corpus: 1 544 total, 23 / 43 / 93 per trace (min / median / max); 474
+tool calls; 8.1 M cache-read tokens.
 
-### What the failures actually were
+### The retry is what the 100 % looked like all along
 
-| Count | Kind |
-| --: | :-- |
-| 15 | **partial** — most assertions pass, some fail (e.g. `bowling` 29/31, `list-ops` 22/24, `sgf-parsing` 21/23) |
-| 6 | **all assertions failed** (`beer-song`, `bottle-song`, `food-chain`, `forth`, `grep`, `proverb`) |
-| 3 | **contract: wrong signature/types** (`dot-dsl`, `rest-api`, `simple-linked-list`) |
-| 3 | **contract: wrong object/method shape** (`paasio`, `phone-number`, `zipper`) |
-| 1 | **contract: missing name the suite imports** (`go-counting`: `cannot import name 'WHITE'`) |
-| 1 | **timeout** — a correct-looking but exponential solution (`book-store`, >300 s) |
+| | Tests visible | Tests withheld, 1 attempt | Tests withheld, 2 attempts |
+| :-- | --: | --: | --: |
+| Pass rate | 100 % | 14.7 % | 75.0 % |
 
-The 15 partial failures are the most useful to Subsystem B: the agent's reasoning was
-mostly right and failed on specific cases, which is what a compilable incident looks like.
+**22 of the 29 single-attempt failures pass once the test output is fed back** — so roughly
+three quarters of them were **underspecification**, not reasoning errors: the agent could
+not have known the contract without seeing the suite. That is the quantity the two corpora
+exist to measure, and it is why compiling single-attempt failures would have produced tasks
+whose correct behaviour is unknowable from the agent's own observations.
 
-### Honest caveat: single attempt is a real deviation, and it is doing work here
+### The 7 failures that survive both protocols
 
-7 of the 29 failures are **contract-shape** mismatches, not reasoning errors — the agent
-could not see the suite and guessed the API wrong (`grep` returned a list where a string
-was wanted; `go-counting` never declared the `WHITE` constant the suite imports).
+These are the corpus worth compiling: the agent had the test output and still could not fix
+them.
 
-Upstream's default is `--tries 2`: one retry in which the test output is fed back through
-aider's `test_failures` prompt, which is exactly how an agent discovers the contract it
-guessed wrong. **This workload runs a single attempt**, which is stricter than upstream and
-over-weights contract-guessing relative to published polyglot numbers.
+| Task | Assertions | Kind |
+| :-- | --: | :-- |
+| `react` | 13 / 14 | partial |
+| `wordy` | 23 / 25 | partial |
+| `forth` | 50 / 54 | partial |
+| `transpose` | 9 / 12 | partial |
+| `hangman` | 4 / 7 | partial |
+| `rest-api` | 3 / 9 | partial |
+| `paasio` | 19 / 25 | contract / import |
 
-This is flagged rather than fixed unilaterally, because adding the retry is a protocol
-change with a cost (~$2–4 and ~40–60 min) and the previous mistake here was changing the
-protocol and claiming parity without checking. **Recommendation for the orchestrator:**
-implement upstream's one-retry loop so the numbers are comparable to the published
-leaderboard, and expect the pass rate to rise and the failure mix to shift from
-contract-shape toward genuine reasoning errors — which are the more valuable incidents.
-The widening question (JS/Go/C++) is now **moot for failure supply**: 29 organic failures
-from 34 Python exercises is already a working corpus.
+Six of seven are **partial** — most assertions pass and specific cases fail. That is what a
+compilable incident looks like, and it is a markedly better corpus than the single-attempt
+mix (15 partial / 6 total / 7 contract-shape / 1 timeout), where the contract-shape and
+total failures were mostly artefacts of the hidden suite.
 
-> Note for Subsystem B: this episode set has both arms. The 5 passes are controls; the 29
-> failures are compilable candidates. `book-store` (timeout) and `go-counting`
-> (ImportError) are harness-visible failures rather than behavioural ones and may not
-> compile into useful tasks.
+### The retry protocol leaked the withheld tests, and the audit caught it
+
+**6 of 34 parity episodes are invalid.** The agent located the benchmark checkout on disk
+and read the grading suite it had been denied —
+`Read /tmp/.../practice/connect/connect_test.py`, and in one case it ran pytest *inside*
+the checkout. `connect`, `dot-dsl`, `go-counting`, `pov`, `tree-building` and
+`variable-length-quantity` are affected. **All six "passed"**, so the uncorrected pass rate
+was 79.4 % against a true 75.0 %.
+
+The cause is specific and worth recording: **feeding back the test output names the test
+file**, which is what gave the agent somewhere to look. The single-attempt corpus has
+**zero** contaminated episodes — with one shot and no error text, it never went hunting.
+Upstream aider does not have this exposure because its agent edits files through the chat
+and has no shell; ours has `Bash`. That is a divergence introduced by using a
+shell-capable agent with upstream's retry prompt, not by upstream's protocol.
+
+Two defences now exist, and they are different things:
+
+- **Prevention** — `benchmark.checkout_sealed()` `chmod 0o000`s the checkout for the
+  duration of each agent attempt and restores it before scoring (restored on exception
+  too, since scoring needs the pristine tests). `chmod 0o000` denies the owner as well, so
+  it works without a container. Verified: an episode still passes with the seal on.
+- **Detection** — `audit` remains the backstop, because a copy of the benchmark elsewhere
+  on the filesystem would still be reachable. Any episode reaching the checkout is now
+  flagged `oracle_access` on its record, reported by `integrity_problems()`, and
+  **excluded from the pass rate** by `summarize()`.
+
+> The parity corpus here was produced **before** the seal existed, which is why six
+> episodes are excluded rather than prevented. Its 75.0 % is computed over the 28 valid
+> episodes. A re-run under the seal would produce a corpus with nothing to exclude; the
+> single-attempt corpus needs no re-run, being already clean.
+
+> Note for Subsystem B: the parity corpus has both arms — 21 controls and 7 compilable
+> failures. The 6 contaminated episodes must not be mined: their verdicts are not valid
+> observations under this protocol. `runs/oracle_audit.json` names them.
 
 ---
 
@@ -413,6 +428,10 @@ episodes.
 per-tool wall-clock, the prompt's SHA-256, the workspace file list, and the benchmark's
 test output tail.
 
+`runs/oracle_audit.json` — the audit's own verdict: which episodes reached the checkout,
+with the offending tool calls. Committed, so the contamination is part of the deliverable
+rather than something a reader must re-derive.
+
 `runs/trace_verification.json` — written by `reverify`, resolving any trace whose first
 read-back was inconclusive. The manifest is append-only, so a re-check is reported
 alongside it rather than by rewriting a row.
@@ -478,6 +497,10 @@ What the suite deliberately covers beyond the happy path:
 | Message parsing | unmatched tool result, error result, tool with no result recorded exactly once, `ResultMessage.usage` superseding per-turn sums |
 | Manifest | append-only verified byte-wise; corrupt row names its line number; duplicate ids; one-sided sets; verification-off vs verification-failed kept distinct |
 | Episodes | agent crash → `error` not `failed`; errored episode still recorded and still names its task and rule |
+| Oracle-access gate | reaching the checkout flags the episode; a contaminated **pass** is excluded from the pass rate; `integrity_problems` reports it; a clean episode is not flagged |
+| Checkout sealing | unreadable inside the context; permissions restored afterwards **and on exception**; scoring still works after a seal |
+| Resume | skips what the manifest covers; appends without rewriting; preserves the declared order; can only ever *remove* tasks, never add or reorder |
+| Retry protocol | resolves an underspecification failure; the same task fails at `tries=1`; a first-attempt pass does not retry; the retry resumes the same session; the retry prompt is the test output plus upstream's template and does **not** repeat the task statement; cost and tool calls summed across attempts; per-attempt spans |
 | Oracle audit | four distinct reach-for-`example.py` commands detected; **absent / empty / corrupt / incomplete evidence all fail rather than pass vacuously**; evidence rebuildable from artifacts |
 | Tool-schema isolation | host tools, host directories, MCP servers, slash commands, skills and a missing tool all detected; **no init message at all is contamination, not cleanliness**; a contaminated schema fails the episode but still records it |
 | Verdict floor | `os._exit(0)` scores FAIL despite exit 0 with 0 collected; a pass must match the reference assertion count; an ordinary wrong answer is *not* reported as missing tests |

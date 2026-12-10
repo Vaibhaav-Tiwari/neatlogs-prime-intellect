@@ -100,6 +100,15 @@ class EpisodeRecord(BaseModel):
     agent_tool_counts: dict[str, int] = Field(default_factory=dict)
     agent_stop_reason: str | None = None
 
+    oracle_access: bool = Field(
+        default=False,
+        description=(
+            "The agent reached the benchmark checkout and could have read the withheld "
+            "grading suite. Such an episode is NOT a valid observation under this "
+            "protocol, whatever its verdict, and is excluded from the pass rate."
+        ),
+    )
+
     effective_tools: list[str] = Field(
         default_factory=list,
         description=(
@@ -245,6 +254,15 @@ class EpisodeManifest:
                 f"{len(missing)} episode(s) recorded no trace id: " + ", ".join(missing[:5])
             )
 
+        contaminated = [r.episode_id for r in records if r.oracle_access]
+        if contaminated:
+            problems.append(
+                f"{len(contaminated)} episode(s) reached the benchmark checkout and could "
+                f"have read the withheld tests, so they are not valid observations under "
+                f"this protocol and are excluded from the pass rate: "
+                + ", ".join(contaminated[:5])
+            )
+
         seen = Counter(r.episode_id for r in records)
         duplicates = [eid for eid, n in seen.items() if n > 1]
         if duplicates:
@@ -254,12 +272,16 @@ class EpisodeManifest:
 
 def summarize(records: list[EpisodeRecord]) -> dict[str, Any]:
     """Aggregate an episode set. Reports both arms; never hides the control count."""
-    scored = [r for r in records if r.outcome in ("passed", "failed")]
+    contaminated = [r for r in records if r.oracle_access]
+    valid = [r for r in records if not r.oracle_access]
+    scored = [r for r in valid if r.outcome in ("passed", "failed")]
     passed = [r for r in scored if r.outcome == "passed"]
     failed = [r for r in scored if r.outcome == "failed"]
-    errored = [r for r in records if r.outcome == "error"]
+    errored = [r for r in valid if r.outcome == "error"]
     return {
         "episodes": len(records),
+        "contaminated": len(contaminated),
+        "contaminated_tasks": sorted(r.task_slug for r in contaminated),
         "scored": len(scored),
         "passed": len(passed),
         "failed": len(failed),

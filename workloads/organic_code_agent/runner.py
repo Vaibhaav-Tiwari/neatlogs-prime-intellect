@@ -26,6 +26,7 @@ a harness error, and is never retried or reinterpreted.
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import sys
 import tempfile
@@ -46,7 +47,13 @@ from .agent import (
     build_prompt,
     build_retry_prompt,
 )
-from .episode import EpisodeManifest, EpisodeRecord, new_episode_id, write_episode_artifact
+from .episode import (
+    ORACLE_MARKERS,
+    EpisodeManifest,
+    EpisodeRecord,
+    new_episode_id,
+    write_episode_artifact,
+)
 from .tracing import (
     NeatlogsReader,
     SpanEmitter,
@@ -154,9 +161,28 @@ class EpisodeRunner:
         self.manifest = EpisodeManifest(config.manifest_path)
         self._expected_cache: dict[str, int | None] = {}
 
-    def run_subset(self, tasks: list[bench.BenchmarkTask]) -> list[EpisodeRecord]:
+    def already_recorded(self) -> set[str]:
+        """Task slugs that already have a manifest row."""
+        return {r.task_slug for r in self.manifest.read()}
+
+    def pending(self, tasks: list[bench.BenchmarkTask]) -> list[bench.BenchmarkTask]:
+        """The declared subset minus what the manifest already covers, order preserved.
+
+        A full ``tries=2`` pass over the 34-task track exceeds this sandbox's two-hour
+        limit, so a run can be cut off part way. Because the manifest is append-only,
+        resuming is just "skip the slugs already in it and append the rest" -- no row is
+        rewritten and the declared order is untouched. This cannot be used to re-select
+        tasks: it only ever *removes* already-recorded ones.
+        """
+        done = self.already_recorded()
+        return [t for t in tasks if t.slug not in done]
+
+    def run_subset(
+        self, tasks: list[bench.BenchmarkTask], *, resume: bool = False
+    ) -> list[EpisodeRecord]:
         """Run the declared subset in its declared order."""
-        return [self.run_episode(task) for task in tasks]
+        todo = self.pending(tasks) if resume else tasks
+        return [self.run_episode(task) for task in todo]
 
     def run_episode(self, task: bench.BenchmarkTask) -> EpisodeRecord:
         """Run one episode end to end; harness failures are recorded, never swallowed."""
@@ -257,7 +283,13 @@ class EpisodeRunner:
         resume: str | None = None
 
         for attempt in range(1, tries + 1):
-            run = self._run_agent(task, prompt, workspace, attempt=attempt, resume=resume)
+            # The checkout is closed for the agent's turn: withholding the tests from the
+            # workspace does not stop an agent that goes looking for them on disk, and one
+            # measurably did. Reopened before scoring, which needs the pristine tests.
+            with bench.checkout_sealed(self.config.checkout):
+                run = self._run_agent(
+                    task, prompt, workspace, attempt=attempt, resume=resume
+                )
             solution = bench.collect_solution(task, workspace)
             score = self._score(task, solution, attempt=attempt)
 
@@ -568,6 +600,12 @@ class EpisodeRunner:
             agent_tool_counts=run.tool_name_counts() if run else {},
             agent_stop_reason=run.stop_reason if run else None,
             agent_error=run.error if run else None,
+            oracle_access=any(
+                marker in json.dumps(call.input)
+                for a in state.attempts
+                for call in a.agent_run.tool_calls
+                for marker in ORACLE_MARKERS
+            ),
             effective_tools=run.effective_tools if run else [],
             effective_mcp_servers=run.effective_mcp_servers if run else [],
             effective_additional_directories=(

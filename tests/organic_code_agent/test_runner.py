@@ -19,7 +19,7 @@ import pytest
 
 from workloads.organic_code_agent import benchmark as bench
 from workloads.organic_code_agent.agent import AgentError, AgentRun, ReplayAgent
-from workloads.organic_code_agent.episode import EpisodeManifest
+from workloads.organic_code_agent.episode import EpisodeManifest, summarize
 from workloads.organic_code_agent.runner import EpisodeRunner, RunnerConfig
 from workloads.organic_code_agent.tracing import RecordingEmitter, TracingError
 
@@ -332,6 +332,99 @@ class TestRetryProtocol:
         workspace = config.workspaces_dir / record.episode_id
         assert sorted(p.name for p in workspace.iterdir()) == ["tiny_multi.py"]
         assert record.outcome == "passed"
+
+
+class TestOracleAccessGate:
+    """A contaminated episode is not a valid observation, whatever its verdict."""
+
+    def _leak(self, runner, command: str) -> None:
+        from workloads.organic_code_agent.agent import ToolCall
+
+        inner = runner.agent.run
+
+        def run(**kwargs) -> AgentRun:
+            result = inner(**kwargs)
+            result.tool_calls.append(
+                ToolCall(tool_use_id="t-leak", name="Bash", input={"command": command})
+            )
+            return result
+
+        runner.agent.run = run  # type: ignore[method-assign]
+
+    def test_reaching_the_checkout_flags_the_episode(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=1)
+        self._leak(runner, "cat .benchmarks/polyglot/python/x/.meta/example.py")
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.oracle_access
+        assert record.outcome == "passed"  # the benchmark still said pass...
+
+    def test_a_contaminated_pass_is_excluded_from_the_pass_rate(self, setup) -> None:
+        """...but it must not count. All six real cases were passes."""
+        runner, _, config, tasks = setup(tries=1)
+        self._leak(runner, "cat /tmp/polyglot/connect/connect_test.py")
+        runner.run_episode(tasks["tiny-adder"])
+        stats = summarize(EpisodeManifest(config.manifest_path).read())
+        assert stats["episodes"] == 1
+        assert stats["contaminated"] == 1
+        assert stats["passed"] == 0
+        assert stats["pass_rate"] is None
+        assert stats["contaminated_tasks"] == ["tiny-adder"]
+
+    def test_integrity_problems_reports_contamination(self, setup) -> None:
+        runner, _, config, tasks = setup(tries=1)
+        self._leak(runner, "ls /tmp/bench_data/polyglot")
+        runner.run_episode(tasks["tiny-adder"])
+        problems = EpisodeManifest(config.manifest_path).integrity_problems()
+        assert any("reached the benchmark checkout" in p for p in problems)
+
+    def test_a_clean_episode_is_not_flagged(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=1)
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert not record.oracle_access
+
+
+class TestResume:
+    """A tries=2 pass can exceed the sandbox time limit, so a run must be resumable."""
+
+    def test_resume_skips_what_the_manifest_already_covers(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=1)
+        runner.run_episode(tasks["tiny-adder"])
+        both = [tasks["tiny-adder"], tasks["tiny-multi"]]
+        assert [t.slug for t in runner.pending(both)] == ["tiny-multi"]
+        records = runner.run_subset(both, resume=True)
+        assert [r.task_slug for r in records] == ["tiny-multi"]
+
+    def test_the_manifest_is_appended_never_rewritten(self, setup) -> None:
+        runner, _, config, tasks = setup(tries=1)
+        runner.run_episode(tasks["tiny-adder"])
+        first = config.manifest_path.read_text(encoding="utf-8")
+        runner.run_subset([tasks["tiny-adder"], tasks["tiny-multi"]], resume=True)
+        after = config.manifest_path.read_text(encoding="utf-8")
+        assert after.startswith(first)
+        assert len(after.splitlines()) == 2
+
+    def test_without_resume_every_task_runs(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=1)
+        runner.run_episode(tasks["tiny-adder"])
+        records = runner.run_subset([tasks["tiny-adder"]], resume=False)
+        assert [r.task_slug for r in records] == ["tiny-adder"]
+
+    def test_resume_preserves_the_declared_order(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=1)
+        both = [tasks["tiny-adder"], tasks["tiny-multi"]]
+        assert [t.slug for t in runner.pending(both)] == ["tiny-adder", "tiny-multi"]
+
+    def test_resume_can_only_remove_tasks_never_add_or_reorder(self, setup) -> None:
+        """Guards the subset rule: resume must not become a selection mechanism."""
+        runner, _, _, tasks = setup(tries=1)
+        both = [tasks["tiny-adder"], tasks["tiny-multi"]]
+        pending = runner.pending(both)
+        assert pending == [t for t in both if t in pending]
+
+    def test_resume_on_an_empty_manifest_runs_everything(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=1)
+        both = [tasks["tiny-adder"], tasks["tiny-multi"]]
+        assert runner.pending(both) == both
 
 
 class TestToolSchemaEnforcement:

@@ -30,3 +30,6 @@ workloads/organic_code_agent/runs-single-attempt/*
 # `organic-code-agent audit` without re-running the episodes.
 !workloads/organic_code_agent/runs/tool_calls.jsonl
 !workloads/organic_code_agent/runs-single-attempt/tool_calls.jsonl
+# The audit's own verdict ships with the corpus it judges.
+!workloads/organic_code_agent/runs/oracle_audit.json
+!workloads/organic_code_agent/runs-single-attempt/oracle_audit.json

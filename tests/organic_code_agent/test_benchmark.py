@@ -370,6 +370,42 @@ class TestTestsAreBenchmarkOwned:
             )
 
 
+class TestCheckoutSealing:
+    """Withholding the tests is not enough if the agent can find them on disk."""
+
+    def test_the_checkout_is_unreadable_inside_the_context(self, tmp_path: Path) -> None:
+        checkout = tmp_path / "co"
+        checkout.mkdir()
+        (checkout / "secret_test.py").write_text("assert True", encoding="utf-8")
+        with bench.checkout_sealed(checkout):
+            with pytest.raises(PermissionError):
+                list(checkout.iterdir())
+
+    def test_permissions_are_restored_afterwards(self, tmp_path: Path) -> None:
+        checkout = tmp_path / "co"
+        checkout.mkdir()
+        before = checkout.stat().st_mode
+        with bench.checkout_sealed(checkout):
+            pass
+        assert checkout.stat().st_mode == before
+        assert list(checkout.iterdir()) == []
+
+    def test_permissions_are_restored_even_when_the_body_raises(self, tmp_path: Path) -> None:
+        """Scoring needs the pristine tests, so the seal must never be left on."""
+        checkout = tmp_path / "co"
+        checkout.mkdir()
+        before = checkout.stat().st_mode
+        with pytest.raises(RuntimeError), bench.checkout_sealed(checkout):
+            raise RuntimeError("agent exploded")
+        assert checkout.stat().st_mode == before
+
+    def test_scoring_still_works_after_a_seal(self, adder_task, tmp_path: Path) -> None:
+        with bench.checkout_sealed(adder_task.source_dir.parent.parent.parent.parent):
+            pass
+        result = bench.gold_check(adder_task, tmp_path, python_executable=PY)
+        assert result.passed
+
+
 class TestNoPostHocSelection:
     def test_subset_rule_pins_the_commit(self) -> None:
         assert bench.BENCHMARK_COMMIT in bench.SUBSET_RULE

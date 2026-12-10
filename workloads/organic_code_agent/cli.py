@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -187,6 +188,14 @@ def run(
         bool,
         typer.Option(help="Exit non-zero if any episode's trace cannot be read back."),
     ] = True,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            help="Skip tasks already present in the manifest and append the rest. A full "
+            "tries=2 pass can exceed a two-hour sandbox limit; the manifest is "
+            "append-only, so resuming never rewrites a row."
+        ),
+    ] = False,
 ) -> None:
     """Run the declared subset and trace every episode."""
     load_dotenv()
@@ -236,6 +245,12 @@ def run(
     reader = reader_cm.__enter__() if reader_cm is not None else None
     try:
         runner = EpisodeRunner(config, agent, emitter, reader=reader)
+        if resume:
+            done = runner.already_recorded()
+            tasks = runner.pending(tasks)
+            console.print(
+                f"[bold]resuming:[/bold] {len(done)} already recorded, {len(tasks)} to go"
+            )
         for index, task in enumerate(tasks, 1):
             record = runner.run_episode(task)
             colour = {"passed": "green", "failed": "yellow", "error": "red"}[record.outcome]
@@ -320,6 +335,27 @@ def audit(
 
     result = audit_tool_call_evidence(evidence, expected_episodes=expect_episodes)
 
+    # Written next to the evidence so the audit's verdict is part of the deliverable
+    # rather than something a reader has to re-derive.
+    report = Path(evidence).parent / "oracle_audit.json"
+    report.write_text(
+        json.dumps(
+            {
+                "evidence": str(evidence),
+                "episodes_audited": result.episodes_audited,
+                "tool_calls_audited": result.tool_calls_audited,
+                "clean": result.clean,
+                "contaminated_episodes": sorted({f["episode"] for f in result.findings}),
+                "evidence_problems": result.evidence_problems,
+                "findings": result.findings,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    console.print(f"audit report -> {report}")
+
     if result.evidence_problems:
         console.print("[red]AUDIT INCONCLUSIVE -- the evidence is missing or incomplete:[/red]")
         for problem in result.evidence_problems:
@@ -349,6 +385,14 @@ def reverify(
         bool,
         typer.Option(help="Re-check only rows that are unverified or inconclusive."),
     ] = True,
+    attempts: Annotated[
+        int,
+        typer.Option(help="Read attempts per trace, with exponential backoff on 429/5xx."),
+    ] = 5,
+    pace_s: Annotated[
+        float,
+        typer.Option(help="Delay between traces. Reading 30+ back-to-back gets throttled."),
+    ] = 2.0,
 ) -> None:
     """Re-read episode traces over MCP and write a verification report.
 
@@ -385,19 +429,29 @@ def reverify(
     report: dict[str, Any] = {"manifest": str(manifest), "results": {}}
     unresolved = 0
     with NeatlogsReader(api_key) as reader:
-        for record in targets:
+        for position, record in enumerate(targets):
             assert record.trace_id is not None
-            try:
-                context = verify_trace_retrievable(reader, record.trace_id)
-            except TraceVerificationInconclusive as exc:
-                unresolved += 1
-                state, detail, spans = "inconclusive", str(exc), None
-            except TracingError as exc:
-                unresolved += 1
-                state, detail, spans = "not_retrievable", str(exc), None
-            else:
+            if position and pace_s > 0:
+                # Measured: reading 24 traces back-to-back earned HTTP 429 on ten of them.
+                time.sleep(pace_s)
+
+            state, detail, spans = "inconclusive", "never attempted", None
+            for attempt in range(1, max(1, attempts) + 1):
+                try:
+                    context = verify_trace_retrievable(reader, record.trace_id)
+                except TraceVerificationInconclusive as exc:
+                    state, detail, spans = "inconclusive", str(exc), None
+                    if attempt < attempts:
+                        time.sleep(pace_s * (2**attempt))
+                    continue
+                except TracingError as exc:
+                    state, detail, spans = "not_retrievable", str(exc), None
+                    break
                 state, detail = "verified", None
                 spans = int(context.get("span_count") or 0)
+                break
+            if state != "verified":
+                unresolved += 1
             report["results"][record.episode_id] = {
                 "trace_id": record.trace_id,
                 "state": state,

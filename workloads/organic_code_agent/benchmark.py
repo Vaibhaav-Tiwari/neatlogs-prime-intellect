@@ -27,11 +27,14 @@ score directory to ``sys.path`` so a stray ``json.py`` cannot shadow the standar
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
+import stat
 import subprocess
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -296,6 +299,34 @@ def materialize_workspace(task: BenchmarkTask, dest: Path) -> Path:
     for name in task.solution_files:
         shutil.copy2(task.source_dir / name, dest / Path(name).name)
     return dest
+
+
+@contextlib.contextmanager
+def checkout_sealed(checkout: Path) -> Iterator[None]:
+    """Make the benchmark checkout unreadable for the duration of the agent's turn.
+
+    Withholding the tests from the workspace is not enough on its own. **Measured:** in a
+    34-episode run the agent located the checkout on disk and read the grading suite
+    directly -- ``Read /tmp/.../practice/connect/connect_test.py``, and in one case ran
+    pytest inside the checkout. Six episodes were contaminated that way and all six
+    "passed". Without a container the agent's ``Bash`` cannot be jailed, so the
+    directory itself is closed instead.
+
+    ``chmod 0o000`` denies the owner too (only root bypasses it), and the runner is the
+    owner, so the seal must be lifted before scoring -- hence the context manager. The
+    permissions are restored even if the agent raises.
+
+    This is prevention, not proof: a copy of the benchmark elsewhere on the filesystem
+    would still be reachable. :func:`organic_code_agent.episode.audit_tool_call_evidence`
+    remains the backstop that detects it after the fact.
+    """
+    checkout = Path(checkout)
+    original = checkout.stat().st_mode
+    try:
+        checkout.chmod(0o000)
+        yield
+    finally:
+        checkout.chmod(stat.S_IMODE(original))
 
 
 def collect_solution(task: BenchmarkTask, workspace: Path) -> dict[str, str]:
