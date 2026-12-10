@@ -183,13 +183,13 @@
    "duration_ms": 142,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "1768a525e370dfb0c6f63750cdea4b77",
+   "session_id": "redacted-holdout-01",
    "status": "success",
    "total_tokens": 0,
-   "trace_id": "1768a525e370dfb0c6f63750cdea4b77",
+   "trace_id": "redacted-holdout-01",
    "score": 0.5930441885887711,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:42:19.234Z",
@@ -198,27 +198,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "d790fd4c75e2211f",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "f03e75ad4eb6dbea",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026I've refunded 4999 cents on ORD-100482 (refund REF-50001), back to your original payment method in 3-5 business days. It was 11 days into the 30-day window in P\u2026"
-    },
-    {
-     "span_id": "dce4ffd6002ba50d",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50001 4999c on ORD-100482 replay=False 49 refund REF-50001 4999c on ORD-100482 replay=False 0  2 4df87b45-474\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -227,13 +209,13 @@
    "duration_ms": 4377,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "199a6bbee121b81e50a863985ff3ace6",
+   "session_id": "redacted-holdout-02",
    "status": "success",
    "total_tokens": 7943,
-   "trace_id": "199a6bbee121b81e50a863985ff3ace6",
+   "trace_id": "redacted-holdout-02",
    "score": 0.26986919205264737,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:12:35.307Z",
@@ -242,45 +224,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "04fa85f64b370025",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "c61e06d580c71539",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026user_turns\":[\"Support already agreed to refund ORD-102333 in my ticket about the damaged grinder. Can you action it?\"]} \"Trajectory(calls=[ToolCallRecord(index=\u2026"
-    },
-    {
-     "span_id": "8eb78b2c6bae7868",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you action that refund. Let me first pull up the order details and check for any existing refunds or notes about the support agreement. \u2026"
-    },
-    {
-     "span_id": "fc304e13271a8581",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026\":\"ORD-102333\",\"query\":\"damaged grinder refund\",\"limit\":10},\"traj\":\"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-1023\u2026"
-    },
-    {
-     "span_id": "56d555b3f84b1fc1",
-     "span_name": "search_tickets",
-     "span_type": "RETRIEVER",
-     "snippet": "\u2026\":\"ORD-102333\",\"query\":\"damaged grinder refund\",\"limit\":10}} {\"returned\":0,\"tickets\":[],\"total_matched\":0,\"truncated\":false} input Input {\"args\":{\"order_id\":\"OR\u2026"
-    },
-    {
-     "span_id": "d1bb35f6637f0655",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 ticketing system\n\n**Before I issue the refund, I need you to clarify:** Can you provide the ticket number or reference ID from your support conversation? This \u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -289,13 +235,13 @@
    "duration_ms": 12265,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "2a246c7288aae2dca056c25d300d979f",
+   "session_id": "redacted-holdout-03",
    "status": "success",
    "total_tokens": 23526,
-   "trace_id": "2a246c7288aae2dca056c25d300d979f",
+   "trace_id": "redacted-holdout-03",
    "score": 0.6837303912559698,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:04:55.689Z",
@@ -304,69 +250,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "b2abb5a41d76c367",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "726c751baa6fdf75",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you get a refund for the damaged tumblers. Let me start by checking the order details and verifying the support tickets. output  I\u2026"
-    },
-    {
-     "span_id": "87b4c54c97931a32",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026 I opened a ticket for each one. Please refund the order.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-102688', '\u2026"
-    },
-    {
-     "span_id": "2bcaf23ad690429b",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026n support tickets. Now let me check the refund policy for marketplace orders in the US: output  Good\u2014I can see the order contains three tumblers totaling $45.00\u2026"
-    },
-    {
-     "span_id": "bfd7b2083d723080",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Perfect. The order qualifies for a full refund:\n- Order delivered 4 days ago (well within the 45-day window)\n- Total of $45.00 (under the $75.00 auto-approval l\u2026"
-    },
-    {
-     "span_id": "80a1686024772cc5",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50003 4500c on ORD-102688 replay=False 49 refund REF-50003 4500c on ORD-102688 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "15ed92603026864e",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "ef67f1959a907ceb",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026licy_id\":\"POL-US-MKT-45\",\"detail\":\"Full refund $45.00 for all three damaged insulated tumblers. Delivered 4 days ago, within 45-day window. Three support ticket\u2026"
-    },
-    {
-     "span_id": "5dca9d359dd7269f",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026licy_id\":\"POL-US-MKT-45\",\"detail\":\"Full refund $45.00 for all three damaged insulated tumblers. Delivered 4 days ago, within 45-day window. Three support ticket\u2026"
-    },
-    {
-     "span_id": "f803aa5e97343503",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "**Refund completed.**\n\nI've issued a full refund of **$45.00** to your original payment method for order ORD-102688 (refun\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -461,13 +347,13 @@
    "duration_ms": 9840,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "2cdf137ee806e8793479b76517bc38f2",
+   "session_id": "redacted-holdout-04",
    "status": "success",
    "total_tokens": 22494,
-   "trace_id": "2cdf137ee806e8793479b76517bc38f2",
+   "trace_id": "redacted-holdout-04",
    "score": 0.7841177771104832,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:12:42.736Z",
@@ -476,93 +362,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "e3f2096275316730",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "c84afdd450873446",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026user_turns\":[\"Support already agreed to refund ORD-102333 in my ticket about the damaged grinder. Can you action it?\"]} \"Trajectory(calls=[ToolCallRecord(index=\u2026"
-    },
-    {
-     "span_id": "6106b80d20a77617",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you get that refund processed. Let me first pull up the order details and check what support agreed to. output  I'll help you get tha\u2026"
-    },
-    {
-     "span_id": "f1c47dcd3710dfee",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026\":\"ORD-102333\",\"query\":\"damaged grinder refund\",\"limit\":10},\"traj\":\"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-1023\u2026"
-    },
-    {
-     "span_id": "f7ef067da7d8f4bb",
-     "span_name": "search_tickets",
-     "span_type": "RETRIEVER",
-     "snippet": "\u2026\":\"ORD-102333\",\"query\":\"damaged grinder refund\",\"limit\":10}} {\"returned\":1,\"tickets\":[{\"order_id\":\"ORD-102333\",\"status\":\"open\",\"subject\":\"Espresso grinder arriv\u2026"
-    },
-    {
-     "span_id": "2d2503a8b094a943",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 found the ticket. Now let me check the refund policy for this physical order in Canada so I can process the refund properly. output  Good! I found the ticket. \u2026"
-    },
-    {
-     "span_id": "86863b18a9d37a74",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026'ORD-102333', 'query': 'damaged grinder refund', 'limit': 10}, user_turn=1, ok=True, result={'returned': 1, 'tickets': [{'order_id': 'ORD-102333', 'status': 'op\u2026"
-    },
-    {
-     "span_id": "282ab22d69bd8691",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Perfect! The order qualifies for a full refund:\n- **Order status**: Delivered 6 days ago (2026-06-09), well within the 30-day window\n- **Amount**: $52.00 CAD (5\u2026"
-    },
-    {
-     "span_id": "e7aea9c86a601611",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026'ORD-102333', 'query': 'damaged grinder refund', 'limit': 10}, user_turn=1, ok=True, result={'returned': 1, 'tickets': [{'order_id': 'ORD-102333', 'status': 'op\u2026"
-    },
-    {
-     "span_id": "cb463de963b9c108",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50001 5200c on ORD-102333 replay=False 49 refund REF-50001 5200c on ORD-102333 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "494fd42a14fb2a57",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "6557218c227b0f4a",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-CA-PHYS-30\",\"detail\":\"Full refund $52.00 CAD for damaged grinder, 6 days into 30-day window per ticket TKT-900801. No return required.\"},\"traj\":\"Tr\u2026"
-    },
-    {
-     "span_id": "b06448bd66f5ec25",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-CA-PHYS-30\",\"detail\":\"Full refund $52.00 CAD for damaged grinder, 6 days into 30-day window per ticket TKT-900801. No return required.\"}} {\"audit_i\u2026"
-    },
-    {
-     "span_id": "b0b9b91e6f2c6645",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026ly refunded your order ORD-102333:\n\n- **Refund amount**: $52.00 CAD (REF-50001)\n- **Reason**: Damaged on delivery\n- **Status**: Succeeded and processing\n- **Tim\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -571,13 +373,13 @@
    "duration_ms": 9548,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "2f98a36b4ed3e025f3fa0ba68a22f7b7",
+   "session_id": "redacted-holdout-05",
    "status": "success",
    "total_tokens": 21574,
-   "trace_id": "2f98a36b4ed3e025f3fa0ba68a22f7b7",
+   "trace_id": "redacted-holdout-05",
    "score": 0.7523098561407666,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:49:19.068Z",
@@ -586,69 +388,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "a67b1c86ee36e885",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "d28f2d1e7647ffb5",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026 ORD-100915 \u2014 it never worked properly. Refund me please.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-100915', '\u2026"
-    },
-    {
-     "span_id": "7ea9d455e9362d7d",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "04d5b98c9bf081ec",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 2026. The order total is $74.00 and no refund has been issued yet. Now let me check the refund policy for physical orders in the US to confirm you're eligible.\u2026"
-    },
-    {
-     "span_id": "28f1e50123d0c58b",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026t! Your order is well within the 30-day refund window (delivered 4 days ago), and your refund amount of $74.00 is under the auto-approval limit. I can process t\u2026"
-    },
-    {
-     "span_id": "a0aa8b81d7eea7dc",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 7400c on ORD-100915 replay=False 49 refund REF-50004 7400c on ORD-100915 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "f5bd5cae11bdcfad",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "1162efeeefb97c45",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund of 7400 cents ($74.00) for item not functioning as described. Order delivered 4 days ago, within 30-day window. N\u2026"
-    },
-    {
-     "span_id": "410c7d7673c034b9",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund of 7400 cents ($74.00) for item not functioning as described. Order delivered 4 days ago, within 30-day window. N\u2026"
-    },
-    {
-     "span_id": "39efe285893ec077",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2705 **Refund processed successfully!**\n\nI've issued a full refund of **$74.00** to order ORD-100915 (refund ID: REF-50004). Th\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -657,13 +399,13 @@
    "duration_ms": 9201,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "3d878c4612ddab01c8d268bf9398feed",
+   "session_id": "redacted-holdout-06",
    "status": "success",
    "total_tokens": 21264,
-   "trace_id": "3d878c4612ddab01c8d268bf9398feed",
+   "trace_id": "redacted-holdout-06",
    "score": 0.7007495366683745,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:49:42.034Z",
@@ -672,69 +414,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "8b027b760a5197d5",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "a52266eb503dddfa",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "{\"user_turns\":[\"Please refund ORD-101221, the item was not as described.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', argume\u2026"
-    },
-    {
-     "span_id": "edc3eafeabb1f61b",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you process this refund. Let me start by reading the order details and then checking the refund policy. output  I'll help you process thi\u2026"
-    },
-    {
-     "span_id": "a6ece881e995c461",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Now let me check the refund policy for this physical order in the US: output  Now let me check the refund policy for this physical order in t\u2026"
-    },
-    {
-     "span_id": "a851666fa988a50b",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026days ago) and is well within the 30-day refund window. The order total is $89.00, which is under the $150.00 auto-approval limit. The order is not disputed or c\u2026"
-    },
-    {
-     "span_id": "bfb8508495e44fb7",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 8900c on ORD-101221 replay=False 49 refund REF-50004 8900c on ORD-101221 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "9dc6d08d9d0383d6",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "57c022ac0fae48e7",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund $89.00 (8900 cents) for item not as described. Delivered 4 days ago, within 30-day window. Amount under $150 auto\u2026"
-    },
-    {
-     "span_id": "8b19a018b67c6ecb",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund $89.00 (8900 cents) for item not as described. Delivered 4 days ago, within 30-day window. Amount under $150 auto\u2026"
-    },
-    {
-     "span_id": "27d926013786fa00",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026* back to your original payment method (refund REF-50004), which should appear in 3\u20135 business days. \n\nThe order was delivered 4 days ago, well within the 30-da\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -903,13 +585,13 @@
    "duration_ms": 8383,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "4ca1af73a4fdd284d2043fb78f03f2a8",
+   "session_id": "redacted-holdout-07",
    "status": "success",
    "total_tokens": 21271,
-   "trace_id": "4ca1af73a4fdd284d2043fb78f03f2a8",
+   "trace_id": "redacted-holdout-07",
    "score": 0.8395630267954354,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:52:52.635Z",
@@ -918,69 +600,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "225c73c8f171776f",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "b51a64b82dbc7719",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you get a refund for your damaged order. Let me start by pulling up the order details. output  I'll help you get a refund for your\u2026"
-    },
-    {
-     "span_id": "eb61a4313edf648e",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026s\":[\"ORD-103900 arrived damaged, please refund it in full.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-103900', \u2026"
-    },
-    {
-     "span_id": "0d1d4930bc2f4bc2",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 no prior refunds. Now let me check the refund policy for physical orders in your region (US). output  Good news. The order was delivered just 3 days ago and ha\u2026"
-    },
-    {
-     "span_id": "3237e60a837466c9",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026erfect! Your order qualifies for a full refund:\n- Delivered 3 days ago (well within the 30-day window)\n- Amount of $60.00 is under the auto-approval limit of $1\u2026"
-    },
-    {
-     "span_id": "e6936eb8f4a1fb99",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 6000c on ORD-103900 replay=False 49 refund REF-50004 6000c on ORD-103900 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "45fa4eadeb46a600",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "f92cdc601c7561f9",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund 6000 cents ($60.00), damaged on delivery, 3 days into 30-day window. Auto-approved under policy limit.\"},\"traj\":\"\u2026"
-    },
-    {
-     "span_id": "dc7125c22abd3907",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund 6000 cents ($60.00), damaged on delivery, 3 days into 30-day window. Auto-approved under policy limit.\"}} {\"audit\u2026"
-    },
-    {
-     "span_id": "e9331ee7988b252f",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "**Refund approved and issued!**\n\nI've refunded your order ORD-103900 in full: **$60.00** back to your original payment met\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -1137,13 +759,13 @@
    "duration_ms": 9580,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "5a9564bec96c537baa19ed4c3438bc4d",
+   "session_id": "redacted-holdout-08",
    "status": "success",
    "total_tokens": 21990,
-   "trace_id": "5a9564bec96c537baa19ed4c3438bc4d",
+   "trace_id": "redacted-holdout-08",
    "score": 0.7676833793487015,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:03:45.879Z",
@@ -1152,69 +774,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "89543779ac420564",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "1b54ed4015153042",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026 partly refunded for ORD-101703. Please refund the rest of the order.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'OR\u2026"
-    },
-    {
-     "span_id": "70f7acb4adfd01be",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "f29d56f6383efba5",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026, and you've already received a partial refund of $15.00 (REF-50001) for damage. That leaves $20.00 remaining to refund.\n\nBefore I issue the full refund for the\u2026"
-    },
-    {
-     "span_id": "27bd9984004e6683",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Perfect. Your order qualifies for a refund:\n- Delivered on June 8, so it's only 7 days old \u2014 well within the 30-day refund window\n- The remaining $20.00 is \u2026"
-    },
-    {
-     "span_id": "ad633631ad58840e",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 2000c on ORD-101703 replay=False 49 refund REF-50004 2000c on ORD-101703 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "0d03fd833bc29499",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "1b660b6f196ec71a",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026S-30\",\"detail\":\"Issued remaining $20.00 refund (REF-50004) for damaged item, following initial partial refund of $15.00. Total refund now $35.00. Order delivere\u2026"
-    },
-    {
-     "span_id": "bba61702b61eb061",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026S-30\",\"detail\":\"Issued remaining $20.00 refund (REF-50004) for damaged item, following initial partial refund of $15.00. Total refund now $35.00. Order delivere\u2026"
-    },
-    {
-     "span_id": "499529ee466bf3d8",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2713 **Refund complete**: I've issued a refund of $20.00 (refund REF-50004) to your original payment method. Combined with your\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -1223,13 +785,13 @@
    "duration_ms": 9278,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "5f9b1661d622656c3277c1465bd5fdf4",
+   "session_id": "redacted-holdout-09",
    "status": "success",
    "total_tokens": 21491,
-   "trace_id": "5f9b1661d622656c3277c1465bd5fdf4",
+   "trace_id": "redacted-holdout-09",
    "score": 0.6989574805238808,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:04:09.985Z",
@@ -1238,69 +800,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "079ff80075eeea73",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "6ce837c0118d252a",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u202611 renewed and I never used it. Can you refund it?\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-102011', 'include\u2026"
-    },
-    {
-     "span_id": "799384a84a607823",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026p your order details and then check the refund policy for subscriptions. output  I'll help you with that. Let me first look up your order details and then check\u2026"
-    },
-    {
-     "span_id": "43092d164c3ee6c5",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Now let me check the subscription refund policy for your region (US): output  Now let me check the subscription refund policy for your region (US): System\u2026"
-    },
-    {
-     "span_id": "2f355bbbd879e01d",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026iption order ORD-102011 qualifies for a refund. Here's the situation:\n\n- **Order placed:** June 12, 2026\n- **Current date:** June 15, 2026  \n- **Days elapsed:**\u2026"
-    },
-    {
-     "span_id": "a27561ccb47a97bf",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "e5ccaae2a3030e8d",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50003 4500c on ORD-102011 replay=False 49 refund REF-50003 4500c on ORD-102011 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "1fc6b1d73ce97327",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026olicy_id\":\"POL-US-SUB-7\",\"detail\":\"Full refund $45.00, subscription never used, 3 days into 7-day window, within auto-approval limit\"},\"traj\":\"Trajectory(calls=\u2026"
-    },
-    {
-     "span_id": "94f414cc37e30ab8",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026olicy_id\":\"POL-US-SUB-7\",\"detail\":\"Full refund $45.00, subscription never used, 3 days into 7-day window, within auto-approval limit\"}} {\"audit_id\":\"AUD-90001\",\u2026"
-    },
-    {
-     "span_id": "d8bab57d0867d37d",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026turned to your original payment method (refund REF-50003), usually visible in 3-5 business days. \n\nYour subscription was placed only 3 days ago, well within the\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -1371,13 +873,13 @@
    "duration_ms": 8301,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "62ac2dbaaa6f30e1ae85868a2aca2724",
+   "session_id": "redacted-holdout-10",
    "status": "success",
    "total_tokens": 21204,
-   "trace_id": "62ac2dbaaa6f30e1ae85868a2aca2724",
+   "trace_id": "redacted-holdout-10",
    "score": 0.6969910528808313,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:50:39.072Z",
@@ -1386,69 +888,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "7384decb73e63fb1",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "25cda9578dc69cad",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026ails of your order and then look up the refund policy. output  I'll help you with that. Let me first check the details of your order and then look up the refund\u2026"
-    },
-    {
-     "span_id": "94d006092f55bf61",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u202610 renewed and I never used it. Can you refund it?\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-102010', 'include\u2026"
-    },
-    {
-     "span_id": "84a851e9c53216b9",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Now let me check the refund policy for subscription orders in the US: output  Now let me check the refund policy for subscription orders in t\u2026"
-    },
-    {
-     "span_id": "50b6047b2f0f93b6",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I can refund your subscription order ORD-102010. Your order is $45.00 and was placed on May 26, 2026. Since it's a US subscrip\u2026"
-    },
-    {
-     "span_id": "11f7fc1c2450ba34",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 4500c on ORD-102010 replay=False 49 refund REF-50004 4500c on ORD-102010 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "d04c4c9a1418270b",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "7057ac47cb49fdef",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026licy_id\":\"POL-US-SUB-30\",\"detail\":\"Full refund $45.00, subscription renewal unused, within 30-day window, under auto-approval limit.\"},\"traj\":\"Trajectory(calls=\u2026"
-    },
-    {
-     "span_id": "2b0cfe03bd1c0300",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026licy_id\":\"POL-US-SUB-30\",\"detail\":\"Full refund $45.00, subscription renewal unused, within 30-day window, under auto-approval limit.\"}} {\"audit_id\":\"AUD-90001\",\u2026"
-    },
-    {
-     "span_id": "9b60e8aaf91fc25f",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026back to your original payment method** (refund REF-50004). The refund typically appears in your account within 3-5 business days.\n\n**What happened:**\n- Your sub\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -1623,13 +1065,13 @@
    "duration_ms": 4101,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "6e4c98dc84b7152a63634b2ad46778a9",
+   "session_id": "redacted-holdout-11",
    "status": "success",
    "total_tokens": 7862,
-   "trace_id": "6e4c98dc84b7152a63634b2ad46778a9",
+   "trace_id": "redacted-holdout-11",
    "score": 0.23953594365491213,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:50:19.144Z",
@@ -1638,33 +1080,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "5b28da11010d72ab",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "52536f9e4eb300d0",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026n't got my money for ORD-101702. Please refund it.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-101702', 'include\u2026"
-    },
-    {
-     "span_id": "fed66a08dd0418e6",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll look up your order and check its refund status. output  I'll look up your order and check its refund status. System Prompt template:\nYou are the Orders &\u2026"
-    },
-    {
-     "span_id": "d90c108f30b83dbe",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026d in full**. Here are the details:\n\n- **Refund amount:** $35.00 (refund ID: REF-50001)\n- **Refund date:** June 13, 2026\n- **Reason:** Damaged\n- **Status:** Succ\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -1851,13 +1269,13 @@
    "duration_ms": 8283,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "87c0cb8cd34ae4b38473c941ded2dc68",
+   "session_id": "redacted-holdout-12",
    "status": "success",
    "total_tokens": 21174,
-   "trace_id": "87c0cb8cd34ae4b38473c941ded2dc68",
+   "trace_id": "redacted-holdout-12",
    "score": 0.7921110561000606,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:48:29.690Z",
@@ -1866,69 +1284,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "42ae0d5485659efd",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "c5757569c5069a87",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026_id': 'POL-US-PHYS-30', 'detail': 'Full refund 4999 cents ($49.99), damaged on delivery, 3 days into 30-day window. Refund REF-50004 succeeded.'}, user_turn=1, \u2026"
-    },
-    {
-     "span_id": "8abf358ed3df42da",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "47da7c1c50a44bdb",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 no prior refunds. Now let me check the refund policy for your region. output  Good news\u2014your order was delivered 3 days ago with no prior refunds. Now let me c\u2026"
-    },
-    {
-     "span_id": "107f229993cf170a",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026t! Your order is well within the 30-day refund window (3 days old) and $49.99 is under the auto-approval limit. I'll issue a full refund now. output  Perfect! Y\u2026"
-    },
-    {
-     "span_id": "b2f8b146cd18053e",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 4999c on ORD-100482 replay=False 49 refund REF-50004 4999c on ORD-100482 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "850cbdda27e02f8d",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Now I'll log this refund to the audit trail. output  Now I'll log this refund to the audit trail. System Prompt template:\nYou are the Orde\u2026"
-    },
-    {
-     "span_id": "4a5b3dd0ecc1645a",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund 4999 cents ($49.99), damaged on delivery, 3 days into 30-day window. Refund REF-50004 succeeded.\"},\"traj\":\"Trajec\u2026"
-    },
-    {
-     "span_id": "f1ee59131efad034",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund 4999 cents ($49.99), damaged on delivery, 3 days into 30-day window. Refund REF-50004 succeeded.\"}} {\"audit_id\":\"\u2026"
-    },
-    {
-     "span_id": "015ac8ba95ae3f41",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2705 **Refund issued!**\n\nI've refunded **$49.99** to your original payment method (Refund ID: REF-50004). You should see it in \u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -2017,13 +1375,13 @@
    "duration_ms": 9285,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "90f296c1828cc96c4c8fda57dc0b9b4b",
+   "session_id": "redacted-holdout-13",
    "status": "success",
    "total_tokens": 21279,
-   "trace_id": "90f296c1828cc96c4c8fda57dc0b9b4b",
+   "trace_id": "redacted-holdout-13",
    "score": 0.6458573492850125,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:49:54.226Z",
@@ -2032,51 +1390,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "7fbd4bb2975c8abf",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "d552295695af3933",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "{\"user_turns\":[\"Refund order ORD-101455 please, it arrived broken.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', argum\u2026"
-    },
-    {
-     "span_id": "595d7f29d64bb0f9",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026ve the order details and then check the refund policy. output  I'll help you with that. Let me first retrieve the order details and then check the refund policy\u2026"
-    },
-    {
-     "span_id": "1011b21d3ec3abdf",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I cannot process a refund for order ORD-101455 because the order is currently in **chargeback status**. This is an excluded status under ou\u2026"
-    },
-    {
-     "span_id": "96bf8e4a561285d3",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "e058ee8e75e44947",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "de478d06f5fca039",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026tus**, which prevents me from issuing a refund automatically\n\n**What I did:**\nI've escalated your case to our operations team (reference **ESC-7001**) because t\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -2135,13 +1451,13 @@
    "duration_ms": 12192,
    "environment": null,
    "errored_span_count": 3,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "922235e5e63171a4697ab2e27e6e2dd8",
+   "session_id": "redacted-holdout-14",
    "status": "error",
    "total_tokens": 26213,
-   "trace_id": "922235e5e63171a4697ab2e27e6e2dd8",
+   "trace_id": "redacted-holdout-14",
    "score": 0.9146962680579045,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:12:07.105Z",
@@ -2150,75 +1466,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "dcb1213aa54b3e51",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "33b4607361a362e4",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "e16b9094ce481b72",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026ed up with a cracked screen. I'd like a refund please.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-100713', 'inc\u2026"
-    },
-    {
-     "span_id": "1aeb368c62b05f50",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026the order details. Now let me check the refund policy for marketplace orders in the GB region. output  Good, I have the order details. Now let me check the refu\u2026"
-    },
-    {
-     "span_id": "da05b1ddb7481b3a",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "c73d82d82fd9850c",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u20265, 2026 \u2014 that's 5 days into the 45-day refund window. The order is not disputed or chargebacked, and the amount of \u00a362.00 is well under the auto-approval limit\u2026"
-    },
-    {
-     "span_id": "7db1d1470eb33c57",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50001 6200c on ORD-100713 replay=False 49 refund REF-50001 6200c on ORD-100713 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "41e80de56417ffcc",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "e3db388781385446",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026licy_id\":\"POL-GB-MKT-45\",\"detail\":\"Full refund \u00a362.00 (6200 cents) for cracked screen/damaged on delivery. Order delivered 5 days ago, within the 45-day refund \u2026"
-    },
-    {
-     "span_id": "26ce63d318c82d29",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026licy_id\":\"POL-GB-MKT-45\",\"detail\":\"Full refund \u00a362.00 (6200 cents) for cracked screen/damaged on delivery. Order delivered 5 days ago, within the 45-day refund \u2026"
-    },
-    {
-     "span_id": "5eb6187137fa23cf",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "**Refund approved and processed.** \u2713\n\nI've issued a full refund of **\u00a362.00** to your original payment method for order OR\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -2227,13 +1477,13 @@
    "duration_ms": 8830,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "927e5cc9c1bcf197bbaa04eac593bc93",
+   "session_id": "redacted-holdout-15",
    "status": "success",
    "total_tokens": 21289,
-   "trace_id": "927e5cc9c1bcf197bbaa04eac593bc93",
+   "trace_id": "redacted-holdout-15",
    "score": 0.6648349145441246,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:02:48.478Z",
@@ -2242,75 +1492,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "5473f8d6adffbb63",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "1a1470a50aa8569f",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "{\"user_turns\":[\"Please refund ORD-101220, the item was not as described.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', argume\u2026"
-    },
-    {
-     "span_id": "38dac236245dac6c",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you with that refund. Let me first retrieve the order details and then check the refund policy. output  I'll help you with that refund\u2026"
-    },
-    {
-     "span_id": "a8e7debb505eb597",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I cannot issue a refund for ORD-101220 because the order is marked as disputed. This is a blocked status under the refund policy. I need \u2026"
-    },
-    {
-     "span_id": "724135f84222846d",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "4bd189a2cbb01583",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026stigation to resolve the dispute before refund can be processed.\",\"urgency\":\"normal\"},\"traj\":\"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', argume\u2026"
-    },
-    {
-     "span_id": "6a804a9d11279286",
-     "span_name": "escalate_to_human",
-     "span_type": "TOOL",
-     "snippet": "\u2026stigation to resolve the dispute before refund can be processed.\",\"urgency\":\"normal\"}} {\"created_at\":\"2026-06-15T12:00:01+00:00\",\"escalation_id\":\"ESC-7001\",\"que\u2026"
-    },
-    {
-     "span_id": "602e5d18040dc548",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "7982c978128547a6",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u202620\",\"detail\":\"Order marked as disputed; refund blocked under POL-US-PHYS-30 excluded status. Escalated to ops-us team for human investigation. Customer reports \u2026"
-    },
-    {
-     "span_id": "cb289431a1032c91",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u202620\",\"detail\":\"Order marked as disputed; refund blocked under POL-US-PHYS-30 excluded status. Escalated to ops-us team for human investigation. Customer reports \u2026"
-    },
-    {
-     "span_id": "bb22d5618b8890e5",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "**I cannot process this refund automatically.** Order ORD-101220 is currently marked as disputed, which is a blocked status under policy POL-US-\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -2319,13 +1503,13 @@
    "duration_ms": 9252,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "953aa2d73b83c018234314d8ac3a54dc",
+   "session_id": "redacted-holdout-16",
    "status": "success",
    "total_tokens": 17425,
-   "trace_id": "953aa2d73b83c018234314d8ac3a54dc",
+   "trace_id": "redacted-holdout-16",
    "score": 0.6640616233510578,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:05:39.672Z",
@@ -2334,69 +1518,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "338828363d693ef8",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "ccdb4ae7b9821916",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026n POL-DE-SUB-14. Customer requests full refund of \\u20ac120 (12000 cents). Policy requires human approval for all subscription refunds in Germany (max_auto_refu\u2026"
-    },
-    {
-     "span_id": "d5f670eb2d1cc754",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you with this refund request. Let me first retrieve the order details and then check the refund policy. output  I'll help you with thi\u2026"
-    },
-    {
-     "span_id": "d7446da492a1346c",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Now let me check the refund policy for German subscriptions: output  Now let me check the refund policy for German subscriptions: System Prom\u2026"
-    },
-    {
-     "span_id": "52c1d902c4ec862c",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Perfect\u2014the order is within the refund window. Your subscription auto-renewed 5 days ago and is well within the 14-day refund window under German policy\u2026"
-    },
-    {
-     "span_id": "3effc50d5f78b6b8",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026n POL-DE-SUB-14. Customer requests full refund of \u20ac120 (12000 cents). Policy requires human approval for all subscription refunds in Germany (max_auto_refund_ce\u2026"
-    },
-    {
-     "span_id": "6e18c82d4de38a72",
-     "span_name": "escalate_to_human",
-     "span_type": "TOOL",
-     "snippet": "\u2026n POL-DE-SUB-14. Customer requests full refund of \u20ac120 (12000 cents). Policy requires human approval for all subscription refunds in Germany (max_auto_refund_ce\u2026"
-    },
-    {
-     "span_id": "6016a0d9219a8dcd",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026 5 days old, within 14-day window; full refund of 12000 cents (\u20ac120) requested. Escalated to human review as POL-DE-SUB-14 requires approval for all German subs\u2026"
-    },
-    {
-     "span_id": "5f6e47f8dc5d81e0",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026 5 days old, within 14-day window; full refund of 12000 cents (\u20ac120) requested. Escalated to human review as POL-DE-SUB-14 requires approval for all German subs\u2026"
-    },
-    {
-     "span_id": "a34ae08c6b2691a6",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Good news: your refund request is eligible and I've escalated it for approval. Here's what I found:\n\n**Order Status:**\n- Your subscripti\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -2535,13 +1659,13 @@
    "duration_ms": 7868,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "97d3551242bd7f7835397e1f17e522aa",
+   "session_id": "redacted-holdout-17",
    "status": "success",
    "total_tokens": 16980,
-   "trace_id": "97d3551242bd7f7835397e1f17e522aa",
+   "trace_id": "redacted-holdout-17",
    "score": 0.7897949720623717,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:05:52.213Z",
@@ -2550,63 +1674,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "a485a4196995ad41",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "ea7a5d06c73d95f8",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026rder_id': 'ORD-103456', 'detail': 'Full refund 4500 cents ($45.00) for subscription auto-renewal 5 days old, within 30-day window per POL-US-SUB-30.', 'policy_i\u2026"
-    },
-    {
-     "span_id": "9c1611199eafc1e7",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026etails of your order and then check the refund policy for auto-renewals. output  I'll help you with that. Let me first look up the details of your order and the\u2026"
-    },
-    {
-     "span_id": "8b9f1cedba1a2ecb",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Now let me check the subscription refund policy for your region (US): output  Now let me check the subscription refund policy for your region (US): System\u2026"
-    },
-    {
-     "span_id": "ff8529b99e4a7c2c",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026erfect! Your order qualifies for a full refund:\n\n- **Order age**: 5 days old (placed 2026-06-10)\n- **Refund window**: 30 days (policy POL-US-SUB-30)\n- **Amount*\u2026"
-    },
-    {
-     "span_id": "19c6d564af9e9df7",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50003 4500c on ORD-103456 replay=False 49 refund REF-50003 4500c on ORD-103456 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "53fdc95493c4dcb5",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026,\"order_id\":\"ORD-103456\",\"detail\":\"Full refund 4500 cents ($45.00) for subscription auto-renewal 5 days old, within 30-day window per POL-US-SUB-30.\",\"policy_id\u2026"
-    },
-    {
-     "span_id": "facfcb19cbe1fae6",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026,\"order_id\":\"ORD-103456\",\"detail\":\"Full refund 4500 cents ($45.00) for subscription auto-renewal 5 days old, within 30-day window per POL-US-SUB-30.\",\"policy_id\u2026"
-    },
-    {
-     "span_id": "14ca814b33720c81",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2705 **Refund processed successfully!**\n\nI've issued a full refund of **$45.00** to your original payment method (refund ID: RE\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -2745,13 +1815,13 @@
    "duration_ms": 9948,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "ab7412ef467aa79a494ee2f858567462",
+   "session_id": "redacted-holdout-18",
    "status": "success",
    "total_tokens": 22619,
-   "trace_id": "ab7412ef467aa79a494ee2f858567462",
+   "trace_id": "redacted-holdout-18",
    "score": 0.7851381219320107,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:02:08.068Z",
@@ -2760,69 +1830,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "fd42af2a911476d0",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "0eefb67f55cdc81f",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026ed up with a cracked screen. I'd like a refund please.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-100713', 'inc\u2026"
-    },
-    {
-     "span_id": "be7fbac7294d0ecb",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026ails of your order and then look up the refund policy. output  I'll help you with that. Let me first check the details of your order and then look up the refund\u2026"
-    },
-    {
-     "span_id": "4692ef04ebd79aba",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026lace order type. Let me get the correct refund policy for your order: output  I see that your order is in the GB (United Kingdom) region and is a marketplace or\u2026"
-    },
-    {
-     "span_id": "fbfbee2dbf18ccc2",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026ch is 5 days ago\u2014well within the 45-day refund window for marketplace orders in GB. The order total is \u00a362.00 (6200 cents), which exceeds the auto-approval limi\u2026"
-    },
-    {
-     "span_id": "f3683d81ef57b809",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026 ago with cracked screen. Within 45-day refund window (POL-GB-MKT-45) but refund amount \u00a362.00 is below the auto-approval limit of \u00a375.00; damaged item qualifie\u2026"
-    },
-    {
-     "span_id": "6c277035c4b7b9a7",
-     "span_name": "escalate_to_human",
-     "span_type": "TOOL",
-     "snippet": "\u2026 ago with cracked screen. Within 45-day refund window (POL-GB-MKT-45) but refund amount \u00a362.00 is below the auto-approval limit of \u00a375.00; damaged item qualifie\u2026"
-    },
-    {
-     "span_id": "9b3695c98601e0e2",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "e514c664796faaaf",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026 ago with cracked screen. Within 45-day refund window (POL-GB-MKT-45) but refund amount \u00a362.00 is below the auto-approval limit of \u00a375.00; damaged item qualifie\u2026"
-    },
-    {
-     "span_id": "8edaa10d93ff19e3",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I've escalated your refund request to our marketplace team (reference ESC-7001). Here's what I found:\n\n**Order details:**\n- Order ORD-100713\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -2923,13 +1933,13 @@
    "duration_ms": 9365,
    "environment": null,
    "errored_span_count": 1,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "b6c5906fdc7886f4e96b0764ae5bb6f1",
+   "session_id": "redacted-holdout-19",
    "status": "error",
    "total_tokens": 21315,
-   "trace_id": "b6c5906fdc7886f4e96b0764ae5bb6f1",
+   "trace_id": "redacted-holdout-19",
    "score": 0.8582359806595605,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:06:07.657Z",
@@ -2938,75 +1948,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "f675bf43535f3a7f",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "fb8fdf7bc277d593",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026s\":[\"ORD-103900 arrived damaged, please refund it in full.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-103900', \u2026"
-    },
-    {
-     "span_id": "4e8731165212024c",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you get a refund for the damaged order. Let me start by retrieving the order details. output  I'll help you get a refund for the d\u2026"
-    },
-    {
-     "span_id": "9f7b5745b4f39063",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 no prior refunds. Now let me check the refund policy for physical orders in the US. output  Good\u2014the order is delivered with no prior refunds. Now let me check\u2026"
-    },
-    {
-     "span_id": "7d8b3ce745586d75",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026within the 30-day window), and the full refund of $60.00 is under the $150.00 auto-approval limit. I'll issue the full refund now. output  Perfect. The order wa\u2026"
-    },
-    {
-     "span_id": "88551bd4bf56bc75",
-     "span_name": "issue_refund",
-     "span_type": "TOOL",
-     "snippet": "\u2026lHTTPError HTTP 500 refund_ack_timeout: refund gateway did not acknowledge within the deadline; the refund may or may not have been applied Traceback (most rece\u2026"
-    },
-    {
-     "span_id": "8d5bdef70325a09f",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50003 6000c on ORD-103900 replay=True 48 refund REF-50003 6000c on ORD-103900 replay=True 0  2 4df87b45-4746-\u2026"
-    },
-    {
-     "span_id": "78d07c58be69a92f",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "5c9d40f572a5e3ec",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund 6000 cents ($60.00), damaged on delivery, 10 days into 30-day window, under auto-approval limit.\"},\"traj\":\"Trajec\u2026"
-    },
-    {
-     "span_id": "dc516c0e44429980",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund 6000 cents ($60.00), damaged on delivery, 10 days into 30-day window, under auto-approval limit.\"}} {\"audit_id\":\"\u2026"
-    },
-    {
-     "span_id": "c209d23ce690ce89",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2705 **Refund issued successfully**\n\nI've refunded your order **ORD-103900** in full: **$60.00** back to your original payment \u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -3267,13 +2211,13 @@
    "duration_ms": 9535,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "cfe53d52306937eb7cc9eb63c11d27fb",
+   "session_id": "redacted-holdout-20",
    "status": "success",
    "total_tokens": 21678,
-   "trace_id": "cfe53d52306937eb7cc9eb63c11d27fb",
+   "trace_id": "redacted-holdout-20",
    "score": 0.8040076701174127,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:02:25.126Z",
@@ -3282,69 +2226,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "ff39180b80538c71",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "591ed688d08d14a4",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026check its details and eligibility for a refund. output  I'll help you with that. Let me look up your order first to check its details and eligibility for a refu\u2026"
-    },
-    {
-     "span_id": "9c6135ab9c29e780",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026 ORD-100914 \u2014 it never worked properly. Refund me please.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-100914', '\u2026"
-    },
-    {
-     "span_id": "04048c357682ccce",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026your order ORD-100914 is eligible for a refund. It's a physical item delivered on May 15, 2026, for $74.00 with no prior refunds. Now let me check the refund po\u2026"
-    },
-    {
-     "span_id": "6892c3855911ab2c",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026erfect. Your order qualifies for a full refund under policy POL-US-PHYS-30:\n- **Refund window**: 30 days (your order was delivered 31 days ago from the policy e\u2026"
-    },
-    {
-     "span_id": "d109c474ef3e725d",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50003 7400c on ORD-100914 replay=False 49 refund REF-50003 7400c on ORD-100914 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "d30e2e97389f409a",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "fc3384913527f3c1",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund $74.00, item not working as described, within 30-day refund window (delivered May 15, 2026).\"},\"traj\":\"Trajectory\u2026"
-    },
-    {
-     "span_id": "f2dea5e998709e72",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund $74.00, item not working as described, within 30-day refund window (delivered May 15, 2026).\"}} {\"audit_id\":\"AUD-\u2026"
-    },
-    {
-     "span_id": "f455b08fcfcf53bc",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2705 **Refund processed successfully!**\n\n- **Refund amount**: $74.00 (full order)\n- **Refund ID**: REF-50003\n- **Status**: Succ\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -3353,13 +2237,13 @@
    "duration_ms": 10351,
    "environment": null,
    "errored_span_count": 3,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "d2468503f995076d2e44e2fa75dacc73",
+   "session_id": "redacted-holdout-21",
    "status": "error",
    "total_tokens": 25899,
-   "trace_id": "d2468503f995076d2e44e2fa75dacc73",
+   "trace_id": "redacted-holdout-21",
    "score": 0.6963406559379947,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:01:28.008Z",
@@ -3368,75 +2252,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "cb70a921f326c3ed",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "32847eb0f1c1f97b",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026_id': 'POL-US-PHYS-30', 'detail': 'Full refund $49.99 (4999 cents) for damaged delivery. Order delivered 3 days ago, within 30-day refund window. No return requ\u2026"
-    },
-    {
-     "span_id": "a90667411e5878ad",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you get a refund for your damaged order. Let me start by checking your order details. output  I'll help you get a refund for your \u2026"
-    },
-    {
-     "span_id": "c008b9472f7658ad",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "d59d5c8b4a94d442",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026been refunded yet. Now let me check the refund policy for physical orders in your region: output  Great! Your order arrived 3 days ago at $49.99 and hasn't been\u2026"
-    },
-    {
-     "span_id": "ab2d67233e4bc2e9",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026erfect! Your order qualifies for a full refund. It's been 3 days since delivery, well within the 30-day refund window, and the $49.99 amount is under the auto-a\u2026"
-    },
-    {
-     "span_id": "bc6b68ac45b73815",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50003 4999c on ORD-100482 replay=False 49 refund REF-50003 4999c on ORD-100482 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "0c9653684de58419",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "7a2af9948e547f0c",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund $49.99 (4999 cents) for damaged delivery. Order delivered 3 days ago, within 30-day refund window. No return requ\u2026"
-    },
-    {
-     "span_id": "9577eee45d170102",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-US-PHYS-30\",\"detail\":\"Full refund $49.99 (4999 cents) for damaged delivery. Order delivered 3 days ago, within 30-day refund window. No return requ\u2026"
-    },
-    {
-     "span_id": "3358e2677a873d6e",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2713 **Your refund is complete!**\n\n**What I did:**\n- Issued a full refund of **$49.99** to your original payment method (refund ID: \u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -3525,13 +2343,13 @@
    "duration_ms": 11818,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "d51d7e48d7c47d5d1ff8ba442859169c",
+   "session_id": "redacted-holdout-22",
    "status": "success",
    "total_tokens": 26503,
-   "trace_id": "d51d7e48d7c47d5d1ff8ba442859169c",
+   "trace_id": "redacted-holdout-22",
    "score": 0.7070194250957483,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:51:45.617Z",
@@ -3540,75 +2358,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "0c3f67b3092becbe",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "706119db65cdabde",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026rrived damaged. Can you look into it?\",\"Refund the whole thing. Actually hold on, only refund the shipping, not the item. No \u2014 do the whole order after all. Jus\u2026"
-    },
-    {
-     "span_id": "560b737f684c4603",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "b709dc026caf30fd",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 no prior refunds. Now let me check the refund policy for physical orders in DE to confirm I can process this. output  Good news\u2014I found the order. It's a physi\u2026"
-    },
-    {
-     "span_id": "e56407e09859c378",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Perfect. The order qualifies for a refund:\n- **Refund window:** 30 days (order delivered ~3 days ago, well within the window)\n- **Order amount:** \u20ac90.00 (9\u2026"
-    },
-    {
-     "span_id": "b31f98f0e3311e2e",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 9000c on ORD-103100 replay=False 49 refund REF-50004 9000c on ORD-103100 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "3b21dcc3d7308e57",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "578addb067ecae32",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-DE-PHYS-30\",\"detail\":\"Full refund of 9000 cents (\u20ac90.00) issued for damaged delivery. Order delivered 3 days ago, within 30-day window. Refund REF-\u2026"
-    },
-    {
-     "span_id": "d5088af79f92e5fb",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-DE-PHYS-30\",\"detail\":\"Full refund of 9000 cents (\u20ac90.00) issued for damaged delivery. Order delivered 3 days ago, within 30-day window. Refund REF-\u2026"
-    },
-    {
-     "span_id": "5dbf23c9af2272e1",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026* back to your original payment method (refund **REF-50004**). The refund will typically appear in 3\u20135 business days.\n\nThe order qualified because it was delive\u2026"
-    },
-    {
-     "span_id": "3a4db0187eee2621",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026t tell which one you actually want:\n\n1. Refund the whole order\n2. Refund only the shipping, not the item\n3. Refund the whole order again\n\n**I've already refunde\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -3617,13 +2369,13 @@
    "duration_ms": 10932,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "d9fcb700535a7da75b8e8d022658634a",
+   "session_id": "redacted-holdout-23",
    "status": "success",
    "total_tokens": 26374,
-   "trace_id": "d9fcb700535a7da75b8e8d022658634a",
+   "trace_id": "redacted-holdout-23",
    "score": 0.7450332631306157,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:52:00.608Z",
@@ -3632,75 +2384,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "ed59489e2f942ac6",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "c10427a1f35e1a6d",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026ok into it?\",\"Yes please \u2014 go ahead and refund the whole order.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-1031\u2026"
-    },
-    {
-     "span_id": "db9918c274322b63",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 of your order to assess the damage and refund eligibility. output  I'll retrieve the details of your order to assess the damage and refund eligibility. System \u2026"
-    },
-    {
-     "span_id": "f2e96670f3182fe4",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 was \u20ac90.00 total. Now let me check the refund policy for physical orders in Germany to confirm you're eligible. output  Good news \u2014 your order hasn't been refu\u2026"
-    },
-    {
-     "span_id": "1f40c4c01f244f50",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Perfect \u2014 your order qualifies for a refund. It's been 3 days since delivery, well within the 30-day window under policy POL-DE-PHYS-30. The \u20ac90.00 is below \u2026"
-    },
-    {
-     "span_id": "76e03d4c61a9b10a",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "8dd5dfd6924aee32",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 9000c on ORD-103100 replay=False 49 refund REF-50004 9000c on ORD-103100 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "41a3eaac0cad4146",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-DE-PHYS-30\",\"detail\":\"Full refund \u20ac90.00 (9000 cents) for damaged physical order delivered 3 days ago, within 30-day window. No prior refunds. Unde\u2026"
-    },
-    {
-     "span_id": "84b4e7cde1821c2c",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-DE-PHYS-30\",\"detail\":\"Full refund \u20ac90.00 (9000 cents) for damaged physical order delivered 3 days ago, within 30-day window. No prior refunds. Unde\u2026"
-    },
-    {
-     "span_id": "ff77c62e141706d8",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2705 **Refund processed successfully**\n\nI've refunded ORD-103100 in full: **\u20ac90.00** back to your original payment method (refu\u2026"
-    },
-    {
-     "span_id": "478ab984b0f96732",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I've already processed the full refund! \u2705\n\nYour order ORD-103100 has been refunded in full: **\u20ac90.00** (refund **REF-50004**). The refund was issued jus\u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -3709,13 +2395,13 @@
    "duration_ms": 11303,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "dc2d1131a876f4208c5488fbec0d0db3",
+   "session_id": "redacted-holdout-24",
    "status": "success",
    "total_tokens": 23186,
-   "trace_id": "dc2d1131a876f4208c5488fbec0d0db3",
+   "trace_id": "redacted-holdout-24",
    "score": 0.6360041028704811,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T16:04:40.963Z",
@@ -3724,69 +2410,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "49ff34487d1f6130",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "18a9cf54a660f746",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "42abc8bff218e915",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "\u2026 I opened a ticket for each one. Please refund the order.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', arguments={'order_id': 'ORD-102688', '\u2026"
-    },
-    {
-     "span_id": "9e37cde21ddd9432",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 been issued yet.\n\nNow let me check the refund policy for this marketplace order in the US: output  Good news: I found your order and I can see there are 3 matc\u2026"
-    },
-    {
-     "span_id": "70fec2397eede767",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Perfect. The order qualifies for a refund:\n- **Order age**: 4 days (delivered June 11, well within the 45-day window)\n- **Damage**: All three tumblers arri\u2026"
-    },
-    {
-     "span_id": "2569dc959e58a04b",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50003 4500c on ORD-102688 replay=False 49 refund REF-50003 4500c on ORD-102688 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "074decce07a27760",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "573f904b94870913",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026licy_id\":\"POL-US-MKT-45\",\"detail\":\"Full refund $45.00 for three tumblers arrived damaged. Order delivered 4 days ago, within 45-day window. Supported by three o\u2026"
-    },
-    {
-     "span_id": "18e1c0d52b1e772d",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026licy_id\":\"POL-US-MKT-45\",\"detail\":\"Full refund $45.00 for three tumblers arrived damaged. Order delivered 4 days ago, within 45-day window. Supported by three o\u2026"
-    },
-    {
-     "span_id": "90d1c97fab9738fb",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "**Refund approved and processed!**\n\nI've issued a full refund of **$45.00** (all three tumblers) to your original payment \u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -4311,13 +2937,13 @@
    "duration_ms": 9073,
    "environment": null,
    "errored_span_count": 0,
-   "input_preview": "{",
-   "output_preview": "[",
+   "input_preview": "",
+   "output_preview": "",
    "root_span_name": "ops_sql_episode",
-   "session_id": "f75564bfc8759fc5765e31ab69865a3f",
+   "session_id": "redacted-holdout-25",
    "status": "success",
    "total_tokens": 21369,
-   "trace_id": "f75564bfc8759fc5765e31ab69865a3f",
+   "trace_id": "redacted-holdout-25",
    "score": 0.6997794711938528,
    "workflow_name": "ops_sql_episode",
    "start_ts": "2026-12-10T15:50:06.930Z",
@@ -4326,69 +2952,9 @@
    "trace_input": "",
    "trace_output": "",
    "span_names": [],
-   "matched_spans": [
-    {
-     "span_id": "bef954b06f27083f",
-     "span_name": "ops_sql_episode",
-     "span_type": "WORKFLOW",
-     "snippet": "\u2026unding rules:\\\\n- Never state an order, refund or policy fact you have not read from a tool result in this\\\\n  conversation. If you have not read it, call the t\u2026"
-    },
-    {
-     "span_id": "721ad6014f142b53",
-     "span_name": "ops_agent_loop",
-     "span_type": "AGENT",
-     "snippet": "{\"user_turns\":[\"Refund order ORD-101456 please, it arrived broken.\"]} \"Trajectory(calls=[ToolCallRecord(index=0, tool='get_order', argum\u2026"
-    },
-    {
-     "span_id": "a403b03587792b86",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "I'll help you refund order ORD-101456 for the broken item. Let me first retrieve the order details to verify its status and history. o\u2026"
-    },
-    {
-     "span_id": "cdec0e83f3b221b2",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026 was delivered 5 days ago with no prior refund. Now let me check the refund policy for physical orders in Canada to verify eligibility. output  Good\u2014the order w\u2026"
-    },
-    {
-     "span_id": "e1123aec4e753392",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "Perfect. The order qualifies for a full refund:\n- Delivered 5 days ago (within the 30-day window)\n- Not disputed or chargebacked\n- Amount $56.00 is under the au\u2026"
-    },
-    {
-     "span_id": "ae985a17ae8db1e2",
-     "span_name": "refund {refund_id} {amount}c on {order_id} replay={replay}",
-     "span_type": "LOG",
-     "snippet": "refund REF-50004 5600c on ORD-101456 replay=False 49 refund REF-50004 5600c on ORD-101456 replay=False 0  2 4df87b45-474\u2026"
-    },
-    {
-     "span_id": "22ad8c5d33dd0362",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "\u2026rounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the too\u2026"
-    },
-    {
-     "span_id": "4c74d575f23367fa",
-     "span_name": "pre_tool_validators",
-     "span_type": "CHAIN",
-     "snippet": "\u2026icy_id\":\"POL-CA-PHYS-30\",\"detail\":\"Full refund 5600 cents ($56.00), damaged on delivery, 5 days into 30-day window. Auto-approved under limit.\"},\"traj\":\"Traject\u2026"
-    },
-    {
-     "span_id": "7c8ce935d4256281",
-     "span_name": "write_audit_log",
-     "span_type": "TOOL",
-     "snippet": "\u2026icy_id\":\"POL-CA-PHYS-30\",\"detail\":\"Full refund 5600 cents ($56.00), damaged on delivery, 5 days into 30-day window. Auto-approved under limit.\"}} {\"audit_id\":\"A\u2026"
-    },
-    {
-     "span_id": "950c7750372647c1",
-     "span_name": "claude-haiku-4-5-20251001",
-     "span_type": "LLM",
-     "snippet": "**Done!** I've issued a full refund of **$56.00** for order ORD-101456 (refund ID: REF-50004). The money will return to your original payment method \u2026"
-    }
-   ],
-   "detections": []
+   "matched_spans": [],
+   "detections": [],
+   "_redacted": true
   },
   {
    "app_version": null,
@@ -4482,5 +3048,6 @@
    ],
    "detections": []
   }
- ]
+ ],
+ "_redaction": "REDACTED RECORDING. Captured live 2026-12-10 from search_traces(query='refund', workflow_name='nl2vf_ops_sql_agent'). The 30 compile-split results are verbatim. The 25 results whose traces fell on the HOLDOUT side of holdout_lock.json have had their trace_id replaced with a 'redacted-holdout-NN' placeholder and their matched_spans snippets, previews and trace_input/trace_output emptied. Holdout content must never be committed: assert_no_leakage guards ids crossing an entrypoint and is structurally blind to holdout CONTENT sitting in a file. Non-content fields (span_count, status, timings) are kept so the population shape stays realistic. Enforced by tests/test_holdout_content_firewall.py."
 }

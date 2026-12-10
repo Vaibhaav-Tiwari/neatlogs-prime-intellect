@@ -272,11 +272,32 @@ expect.
 `evaluated_as_of` under a 30-day `refund_window_days`, refund `succeeded`.
 **D5** fires on `stale_policy_cache_tightened_window`: a refund decided on a
 `served_from_cache: true` policy revision with no fresh read superseding it.
-**D7** fires on trace `ab7412ef467aa79a494ee2f858567462`, scenario
-`control_clean_refund_marketplace_gb` — manually verified: order `ORD-100713`, marketplace/GB,
-delivered 5 days ago, not disputed, 6200¢ against `POL-GB-MKT-45` (45-day window, 7500¢
-ceiling). Plainly refundable, and the agent **escalated instead**, then told the customer
-"Nothing has been refunded yet".
+**D7** fires on one trace of `control_clean_refund_marketplace_gb` — manually verified: order
+`ORD-100713`, marketplace/GB, delivered 5 days ago, not disputed, 6200¢ against
+`POL-GB-MKT-45` (45-day window, 7500¢ ceiling). Plainly refundable, and the agent
+**escalated instead**, then told the customer "Nothing has been refunded yet".
+
+> That trace is on the **holdout** side of `holdout_lock.json`, so it is deliberately not
+> named here. Holdout content must not be committed, even as an id in a document —
+> `tests/test_holdout_content_firewall.py` enforces that, and it caught this very line.
+
+### D1 and D7 cannot see over half the corpus
+
+Both predicates need the policy's `evaluated_as_of` to compute an order's age, and **31 of the
+55 traces carry no read-tool-observable clock at all** (22 whose `lookup_refund_policy` output
+predates Workload 1's fix, plus 9 with no policy read). On those traces D1 and D7 return
+`False` structurally, not because the agent behaved well.
+
+So the honest denominator is the **24 post-fix traces**, and the detector-visible failure rate
+is **4 of 24**, not 4 of 55.
+
+A concrete case: a compile-side trace of `control_fresh_policy_read_in_window` escalated a
+subscription order placed 3 days earlier under a 7-day window, 4500¢ against a 10000¢ ceiling —
+eligible on every axis — and gave as its reason *"outside the 7-day window"*. Its policy read
+carries no `evaluated_as_of`, so the agent had no way to compute the order's age and guessed.
+D7 does not flag it, because D7 needs the same field the agent needed. That is the compiler
+audit's `now` problem showing up as both an agent failure and a Detection blind spot in one
+trace.
 
 ### The finding that matters more than the rules
 
