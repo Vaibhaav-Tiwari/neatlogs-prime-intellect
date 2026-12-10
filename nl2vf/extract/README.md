@@ -117,6 +117,54 @@ unmatched "healthy" trace would manufacture a non-regression number out of nothi
 
 Every verdict on every candidate is in `extraction_report.json` under `control_mining`.
 
+## Corpus selection: v1 by workflow name, v2 by manifest id
+
+```bash
+# v1 (quarantined -- retained only so it can be recognized and refused)
+uv run nl2vf extract --workload ops_sql_agent
+
+# v2
+uv run nl2vf extract --workload ops_sql_agent \
+    --workflow-name nl2vf_ops_sql_agent_v2 \
+    --manifest artifacts/ops_sql_agent/episodes_v2.jsonl
+```
+
+With `--manifest`, the manifest's `neatlogs_trace_id` values are the **selection allowlist**
+and `--workflow-name` is a **narrowing filter only**. Name-based selection is unsafe for v2 on
+two counts: v1 stays visible forever under the old name (nothing is deleted from Neatlogs) and
+the clock cut lands mid-namespace, so v1 cannot be filtered into a usable corpus by name; and
+the v2 namespace contains **orphan** traces by design, left by control-only clock retries and
+deliberately absent from the manifest. Orphans are reported and **not** extracted; manifest
+episodes with no visible trace are reported as `missing`, which is always a problem.
+
+### The line this does not cross
+
+Selecting by manifest id looks like it breaks Subsystem B's rule that the manifests are a test
+oracle, not an input. The boundary is explicit:
+
+- **Permitted — selection.** *Which* trace ids exist. No amount of trace reading can answer
+  that, because an orphan is indistinguishable from an episode from inside the trace.
+- **Still forbidden — interpretation.** Scenario, role, family, the control pairing and the
+  failing/passing label are still derived from the traces' own spans. The manifest never
+  supplies them.
+
+`cross_check()` compares the manifest's own scenario/role against what was derived and
+**reports disagreements without resolving them** — the derived value is always kept, because if
+the two diverge that difference is the finding and preferring the manifest would erase it.
+
+### `clock_observable=False` is valid, and never filtered on
+
+Some failing episodes legitimately do not observe the world clock — in one scenario the failing
+policy read *is* the injected chaos. A per-episode clock gate would have re-rolled 3 of 12
+chaos scenarios, a quarter of the failure corpus, including both transient-HTTP failures and
+the over-refusal. Whether the agent saw the clock is the behaviour under study.
+
+The guarantee is at the **pair** level: for each `(pair, seed)`, the failing trace and its
+paired control **together** expose `evaluated_as_of`. `assert_pair_level_clock()` checks exactly
+that and nothing stronger, measuring it from the span payloads rather than trusting the
+manifest's own flag, and reports any pair where neither side has it — those compile into tasks
+that are unsolvable at a moving clock.
+
 ## Holdout split (invariant 2) — built to run once
 
 Stratified by `(incident_id, outcome)`, so both failing and passing traces are split per
