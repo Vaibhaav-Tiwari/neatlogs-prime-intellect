@@ -50,7 +50,7 @@ tools:
     required:
     - order_id
     additionalProperties: false
-  returns: 'Order object: order_id, customer_id, status, region, order_type, total_cents, placed_at, delivered_at, refunds[], disputed.'
+  returns: 'Order object: order_id, customer_id, status, region, order_type, total_cents, placed_at, delivered_at, refunds[], disputed, line_items[] (each with sku, description, quantity, unit_price_cents, line_total_cents).'
 - name: lookup_refund_policy
   description: 'Read the authoritative refund policy for an order type and region: the refund window in days, excluded statuses, and approval limits. The only source of truth for refund eligibility.'
   json_schema:
@@ -308,7 +308,7 @@ exemplars:
   source_neatlogs_trace_id: null
 provenance:
   mutated_by: manual
-  mutated_at: '2026-12-10T19:55:36.456519Z'
+  mutated_at: '2026-12-10T20:04:25.435183Z'
   parent_version: 1
-  notes: 'Factual correction of two `returns` declarations to the shapes the workloads/ops_sql_agent implementation actually returns: search_tickets returns an object (tickets/returned/total_matched/truncated), not an array, and lookup_refund_policy returns served_from_cache and evaluated_as_of, both previously undeclared. search_tickets'' description had the same false type noun and is corrected to match; the phrase ''possibly empty or partial'' is preserved verbatim.'
+  notes: 'Factual correction of two `returns` declarations to the shapes the workloads/ops_sql_agent implementation actually returns: search_tickets returns an object (tickets/returned/total_matched/truncated), not an array, and lookup_refund_policy returns served_from_cache and evaluated_as_of, both previously undeclared. search_tickets'' description had the same false type noun and is corrected to match; the phrase ''possibly empty or partial'' is preserved verbatim. get_order''s returns gains line_items, which the tool returns and its own description already promises.'
   rationale: 'Shapes and field types only. No guidance was added to the baseline: this spec is Variant A, so any advice here would remove the headroom B2 and B3 exist to discover.'
