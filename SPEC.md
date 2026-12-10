@@ -2,6 +2,12 @@
 
 > **Purpose:** Engineering and research specification for parallel coding agents. Save as `SPEC.md` (or `PLAN.md`) in the repository root. Every agent MUST read Sections 1–3 before modifying code and treat Section 3 invariants as hard build-breaking constraints.
 
+> ### ⚠️ **AUTHORITY: [§9 Verified Corrections](#9-verified-corrections) overrides Sections 1–8 wherever they conflict.**
+>
+> Sections 1–8 below were written from memory, before any external API was executed. Pre-flight verification then proved a number of their claims about `verifiers`, `prime-rl` and Neatlogs false — including two load-bearing ones: **`vf-gepa` does not exist anywhere in `verifiers`**, and **invariant 5 names the wrong artifacts directory**. Sections 1–8 are preserved verbatim as the original design intent; §9 carries the authoritative replacement text.
+>
+> Every correction in §9 cites the section of **`docs/PREFLIGHT.md`** that holds the captured, executed-command evidence, so any claim can be checked rather than trusted. Read §9 before implementing against any external surface. Where §9 and an earlier section disagree, **§9 wins**.
+
 ---
 
 ## 1. Core Thesis & Research Question
@@ -208,3 +214,726 @@ Every autonomous coding session MUST obey these four rules:
 - [ ] Complete `k = 5` holdout evaluation matrix across A, B1, B2, B3, B4 (+ dashed oracle `pass@N` ceiling) logged via Neatlogs Experiments (`bench/eval-task.mjs`).
 - [ ] Validated compiled tasksets packaged with `rl.toml` and ready for Prime Intellect Environment Hub upload.
 - [ ] Three publication-grade charts rendered (`gate_funnel.png`, `fix_vs_retention.png`, `zero_gpu_pareto.png`) + 2–3 clickable public Neatlogs trace receipts (including one honest failure/counterevidence trace).
+
+---
+
+## 9. Verified Corrections
+
+> **Status:** authoritative. Overrides Sections 1–8 wherever they conflict.
+> **Evidence:** §9.1–§9.13 come from `docs/PREFLIGHT.md` — commands executed on 2026-12-10
+> against pinned commits, raw captures in `docs/preflight_outputs/` — and each cites the
+> PREFLIGHT section that proves it. §9.14–§9.18 were verified later by the agents building
+> against these surfaces, and each names the agent and the measurement instead. Nothing here
+> is asserted from memory; anything that could not be checked is tagged **[unverified]**.
+> **Scope:** this section corrects *claims about external surfaces*. It does not relax any
+> gate threshold, any invariant's intent, or any anti-cheat requirement.
+
+### 9.0 How to read this section
+
+Each correction states what Sections 1–8 say, what is actually true, and what to do. Tags:
+
+| Tag | Meaning |
+| :-- | :-- |
+| **[verified]** | Proven by an executed command. The tag names the evidence: a `docs/PREFLIGHT.md` section, or the agent that ran the measurement. |
+| **[human decision]** | A design choice made by the project owner, not a verification result. Binding, and overrides any contrary PREFLIGHT recommendation. Also written **[human-ratified decision]** where an agent proposed it and the owner accepted it. |
+| **[open question]** | Genuinely undecided. Do **not** invent a resolution; raise it. |
+| **[unverified]** | Could not be checked. Treat as unknown, not as true. |
+| **[blocker]** | Needs a human or an upstream dependency before it can work at all. |
+
+Replacement text is given verbatim where a sentence in Sections 1–8 has to change, so that
+the correction is actionable without editing the original.
+
+**Pinned environment** (PREFLIGHT §1): Python `3.12.3`; `uv 0.13.13`; Docker `29.1.3`;
+Node `v22.24.0`; `verifiers` at commit `613f98a0281d89d0538d2f6134cf004cd9c507a3`
+(version `0.5.1.dev4`, requires-python `>=3.11,<3.15`); `prime-rl` at
+`940e0ccec686f375c7d91a0aa617e71610307f69`; Neatlogs Python SDK `1.4.32`; `neatlogs-cli`
+npm `0.2.3`; MCP endpoint `https://ingest.neatlogs.com/mcp`; Public API base
+`https://app.neatlogs.com/api/v1/public`. `verifiers` sets `required-version = ">=0.11.1"`
+for `uv`, so an older `uv` refuses to sync.
+
+---
+
+### 9.1 `vf-gepa` does not exist — Variant B2 is redefined
+
+**[verified]** PREFLIGHT §2, §2.1, §9.1. `grep -ril 'gepa'` over the whole `verifiers`
+repository at the pinned commit returns **zero matches** — no binary, no module, no doc, no
+test. `[project.scripts]` declares exactly three binaries: `vf-run`, `vf-validate`,
+`vf-debug`. `uv run vf-gepa` fails with `Failed to spawn: vf-gepa`.
+
+**[human decision] Variant B2 uses the external `gepa` package.** It stays deliberately
+separate from B3 as **prompt-only** evolution — that separation is what makes the B2-vs-B3
+comparison meaningful, so B2 must not quietly grow into B3 by also mutating tool schemas,
+guardrails or exemplars. B2 drives compiled tasksets through `vf-run` on the compile split
+and its evolved system prompt **MUST** still serialize back into `harness_spec.yaml` via
+`nl2vf.harness` (invariant 1 — no sim-to-real drift, no manual translation).
+
+**Nothing in this repository may emit `uv run vf-gepa`**, in code, docs, scripts or CI.
+
+Replacement text for **§2** (day-0 CLI verification list): drop the `vf-gepa --help` line.
+The real list is:
+
+```bash
+uv run vf-validate --help
+uv run vf-debug --help
+uv run vf-run --help
+```
+
+Replacement text for **§5 Subsystem F Variant B2**:
+
+> 2. **Variant B2 — GEPA Prompt Evolution (external `gepa` package):** Drive the compiled
+>    `NeatlogsIncidentTaskset` (compile split only) through the external `gepa` package,
+>    evaluating candidates with `uv run vf-run --runtime.type subprocess`, to evolve **only**
+>    the system prompt against the cheat-proof `@vf.reward` signals (paired passing controls
+>    block over-refusal). Serialize the winning prompt back into `harness_spec.yaml` with
+>    `nl2vf.harness.mutate_harness_spec(..., mutated_by=OptimizerId.B2_GEPA, system_prompt=...)`
+>    so the provenance chain records it. Prompt surface only — tool schemas, guardrails and
+>    exemplars belong to B3.
+
+Replacement row for the **§6** comparison matrix:
+
+| Variant | Description | Uses Compiled Verifier? | Privileged Ground Truth at Test Time? |
+| :--- | :--- | :--- | :--- |
+| **B2 (`nl2vf` + GEPA)** | System prompt only, evolved by the external `gepa` package driving `vf-run` on the compile split, written back to `harness_spec.yaml` | Compile-time only | No |
+
+Replacement text for **invariant 1** (§3.1), penultimate sentence: "Every mutation from
+**GEPA prompt evolution (B2)** or Harness Co-Evolution (B3) MUST serialize back into
+`harness_spec.yaml`…". Same substitution in **invariant 2** (§3.2): the entrypoints that
+must load `holdout_lock.json` are `nl2vf.compiler`, **the B2 GEPA driver**, and
+`nl2vf.optimize`. Same substitution in the §4 layout comment for `nl2vf/optimize/` and in
+§1's bridging sentence (`vf-gepa` → GEPA).
+
+---
+
+### 9.2 Invariant 5 names the wrong artifacts directory
+
+**[verified]** PREFLIGHT §3.3, §9.2. `vf.ARTIFACTS_DIR == '/logs/artifacts'`
+(`verifiers/v1/utils/artifacts.py:29`). The string `/workspace/artifacts` appears **nowhere**
+in the `verifiers` repository. `verifiers/v1/utils/git.py:136` and
+`envs/agentic_judge/env.py:104` both point at `vf.ARTIFACTS_DIR` as the convention.
+
+**Never hardcode either literal.** Build every path from `vf.ARTIFACTS_DIR`, so a future
+upstream move cannot silently split the solver and grading sandboxes.
+
+Replacement text for **invariant 5** (§3.5):
+
+> 5. **Isolated Grading Path Discipline:** Under `ScoringConfig(mode="isolated")`,
+>    standardize all artifact output paths to explicit absolute paths under
+>    **`vf.ARTIFACTS_DIR`** (currently `/logs/artifacts`, read from the constant and never
+>    hardcoded) so solver and fresh grading sandboxes never diverge on `workdir`.
+
+Replacement text for **§5 Subsystem D**, opening sentence: "…so a fresh grading sandbox
+scores declared **`{vf.ARTIFACTS_DIR}/…`** outputs alongside withheld `private_tests.py`
+scripts never mounted in the solver container." Replacement for **§5 Subsystem C Tier 2**
+and the **§6**/**Gate 2B** mechanism column: the same `/workspace/artifacts/...` →
+`{vf.ARTIFACTS_DIR}/...` substitution (three occurrences in total: §3.5, §5.D, Gate 2B).
+
+Also from PREFLIGHT §3.3:
+`Artifact(*, source, destination=None, exclude=[], required=True)`, and
+`TaskData.artifact_max_bytes` defaults to `33554432` (32 MiB) — size the emitted artifacts
+accordingly.
+
+> **Implied code change** (not done in this addendum — see §9.20):
+> `nl2vf.contracts.ARTIFACT_ROOT` currently hardcodes `/workspace/artifacts` and
+> `TaskSpec.artifact_paths` validates against it.
+
+---
+
+### 9.3 Invariant 3 needs two explicit anti-leak sub-clauses for Variant B4
+
+**[verified]** PREFLIGHT §3.6, §9.6. Invariant 3's *intent* is right, but
+`best-of-n-judge` violates it **by default**, silently, in two independent ways:
+
+1. The judge receives "a fresh container holding every attempt's trace **and collected
+   artifacts** under shuffled labels" (`envs/best_of_n_judge/docs/env.md:9`). Anything
+   declared in `TaskData.artifacts` is therefore **visible to the B4 judge**.
+2. `ScoreConfig` defaults to **`task_weight=0.0, judge_weight=1.0`**
+   (`BestOfNJudgeEnvConfig`, `AgenticJudgeEnvConfig`). By default the judge's rank score is
+   the *entire* reward and the task's own Layer 1 signals contribute **nothing**.
+
+Append to **invariant 3** (§3.3):
+
+> **3a. Never declare withheld material as an artifact.** `private_tests.py` and expected-state
+> fixtures MUST NOT appear in `TaskData.artifacts`, because `best-of-n-judge` mounts every
+> attempt's collected artifacts into the judge container. Stage them with
+> `Task.stage_verifier`, which exists precisely to "prepare trusted verifier-only inputs
+> after artifacts are restored".
+>
+> **3b. Always set `score.task_weight` explicitly.** `ScoreConfig` defaults to
+> `task_weight=0.0, judge_weight=1.0`, which makes the judge the whole reward and zeroes
+> Layer 1. Any B4 configuration that does not set `task_weight` explicitly is a silent
+> invariant-3 violation, not a tuning oversight.
+
+Both failure modes are invisible at runtime — they produce plausible numbers — so Agent 4
+should assert on them in Gate 3 rather than trusting configuration review.
+
+---
+
+### 9.4 `vf-validate` / `vf-run` default to the Prime cloud runtime, and networking is open by default
+
+**[verified]** PREFLIGHT §2.3, §9.7.
+
+- The runtime discriminator accepts `subprocess | docker | prime | custom`, and **`prime` is
+  the default everywhere**. Without a credential it hard-exits:
+  `SystemExit: not authenticated with prime - run 'prime login' or set $PRIME_API_KEY`.
+  **Every** `vf-validate` / `vf-run` invocation this project emits must pass
+  `--runtime.type subprocess` explicitly. For a zero-GPU, zero-cost project this is not
+  optional. `docker` is **not** a usable fallback in an AO sandbox — see §9.16.
+- **`PrimeConfig`'s default network policy is `allow=['*']` — unrestricted.** Tier 4's
+  `vf.NetworkPolicyConfig` isolation must therefore be **set explicitly and asserted**;
+  "no external network leakage" is not the default and must never be assumed. Agent 4 should
+  treat network isolation as a checked property, not a configuration comment.
+- `ServicesSpec(services: dict[str, PrimeConfig])` only accepts `PrimeConfig` values, so the
+  `ServicesSpec` branch of Tier 2 **implies the Prime runtime**. Use `ComposeSpec` for local
+  Docker worlds.
+
+Real flags the gates depend on, all verified present (PREFLIGHT §2.2): `--only-gold`,
+`--only-noop`, `--only-setup`, `-r/--num-rollouts` (default 1), `--env.id`,
+`--taskset.task.rewards|.metrics|.stops|.judges`, and
+`--select.include.ids` / `--select.exclude.ids` / `--select.include.keys` /
+`--select.{include,exclude}.files.*`.
+
+**`--select.include.files.ids PATH` reads ids from a file**, which is a direct,
+supported mechanism for enforcing `holdout_lock.json` at the CLI boundary. Invariant 2's
+in-process `assert_no_leakage` chokepoint stays mandatory; this is a second, independent
+layer at the subprocess boundary, and Agents 4 and 5 should use both.
+
+---
+
+### 9.5 `verifiers` import path, packaging and symbol corrections
+
+**[verified]** PREFLIGHT §3.1, §3.2, §4, §9.3, §9.4, §9.15.
+
+- **`import verifiers as vf` yields an empty namespace.** `verifiers/__init__.py` is a
+  version shim: `dir()` exposes only `PackageNotFoundError` and `__all__ == []`. The correct
+  import is **`import verifiers.v1 as vf`**. Every `vf.X` the spec names resolves — but only
+  under `verifiers.v1`. Two symbols are not re-exported there either: import
+  `TrainClient` from `verifiers.v1.clients` and `InterceptionServer` from
+  `verifiers.v1.interception`.
+- **`vf.Toolset` has no `colocated` option.** `ToolsetConfig` has exactly four fields:
+  `runtime`, `url`, `timeout`, `service`. `colocated` is a `DeploymentConfig` value that
+  places the *harness* inside a workspace; per `docs/runtimes.md:192`, "**Toolsets run in
+  their own runtimes or named task services.**" Replacement for **§5 Subsystem C Tier 2**:
+  choose a toolset runtime via `ToolsetConfig.runtime` (`subprocess`/`docker`/`prime`) or
+  bind it to a named task service via `ToolsetConfig.service`.
+- **`Taskset.load()` is an instance method**, not a classmethod:
+  `MyTaskset(config).load()`. Fine as prose in §5.C; must not become `Taskset.load()` in code.
+- **The emitted package must export exactly one `Taskset` subclass** via `__all__`. §5.C's
+  list ("`TaskData`, `TaskConfig`, `TasksetConfig`, `Task`, `Taskset.load()`, `__all__`") is
+  looser than reality: the module **must** define `__all__` (or loading fails with "taskset
+  module 'X' defines no `__all__`") and `__all__` must export **exactly one** `Taskset`
+  subclass — zero raises `TypeError`, two or more raise `ValueError`. A package may also
+  export one `Harness` and/or one `Env` subclass, which `default_harness_id()` and
+  `environment_class()` pick up automatically.
+- **Taskset-id → module resolution** (`utils/loaders.py:84-141`), which the compiler must
+  honour: the id is normalized `name = plugin_id.rsplit("/",1)[-1].split("@",1)[0]`, then
+  `module = name.replace("-","_").lower()`; resolution tries `verifiers.v1.tasksets.<module>`
+  first, then bare `<module>`. So `nl2vf-inc-0001` must live in module `nl2vf_inc_0001`.
+- **Emit the flat package layout** (`<name>/<module>/taskset.py`), not `src/`. `docs/tasksets.md`
+  shows `src/`, but every environment that actually ships in the repo uses flat, so flat is
+  what the repo is built and tested with. A verified minimal template is in PREFLIGHT §4.
+- `runtime.run(argv, env, *, program=None)` — **`env` is a required positional argument**.
+- The **`default` harness was renamed to `bash`**; the loader raises a dedicated error for
+  `--env.agent.harness.id default`. 16 built-in harnesses exist, including `claude-code`,
+  `codex` and `opencode` (which confirms Workload 2's premise) and `null` (the right base for
+  the Gate 3 dummy adversaries).
+
+---
+
+### 9.6 Reward-layer corrections (§5 Subsystem D)
+
+**[verified]** PREFLIGHT §3.4, §3.5, §9.5, §9.11.
+
+- **`ModelCall` is not a `vf.Trace` node type.** The message graph is
+  `Trace.nodes: list[MessageNode]`; `ModelCall` records live in the parallel list
+  `Trace.calls`, one per provider exchange. Replacement for **§5.D Layer 1**: Layer 1
+  assertions read `trace.nodes` (plus `trace.tool_messages`, `trace.assistant_messages`,
+  `trace.transcript`) for tool arguments, `trace.errors` for error records, and
+  `trace.calls` for per-call model metadata.
+- **The real anti-hack hook is `@vf.intercept`**, not the interception server directly.
+  `InterceptionServer` is internal aiohttp plumbing; the user-facing surface is
+  `@vf.intercept(priority=...)` on a `Task` or `Harness`, which inspects a typed boundary
+  (`vf.Request`, `vf.Response`, `vf.Trace`) and returns a replacement or `None`. Rewrites are
+  recorded on the trace as `trace.response_rewrites` / `trace.request_rewrites`
+  (`list[InterceptRecord]`, each carrying `.handler`) — exactly the audit trail Subsystem D
+  wants. `@vf.stop` is the sibling for hard-stopping a rollout. A working example ships at
+  `environments/interception/interception/taskset.py`.
+- **Layer 1's "$0 deterministic Detection parity" does not hold for this project's
+  Detections.** All 15 Detections currently in the project are `"type":"code"` and
+  LLM-evaluated ("…and Jev evaluates that …"); `preview_detection` supports only `regex` and
+  `conditional` types. So Layer 1 is deterministic and free **only** for
+  `regex`/`conditional` Detections. For `code`/`classifier` Detections, parity needs either
+  an LLM call (not $0) or a hand-written deterministic approximation whose agreement with
+  production must be measured — which is what Gate 2A is for. Agent 3 must branch on
+  Detection `type`; Agent 4 should expect **Gate 2A to be the binding constraint** for
+  `code`-type Detections, and must not relax it to compensate (§7 rule 4).
+- **`Task.rescore(trace)` returns `None`** and mutates the trace in place; read
+  `trace.rewards` / `trace.reward` afterwards. `trace.reward` is the **sum of
+  `score * weight`**.
+- **`rescore` requires `trace.ok == True`.** `Trace.has_error` is `not self.ok`, and
+  `rescore` raises `ValueError("the rollout errored: its transcript is incomplete")`. The
+  Neatlogs→`vf.Trace` adapter must set `ok=True`. `TraceTask(*, type, data, key=None,
+  hash=None)` requires `type` and `data`.
+- **The library enforces Gate 2A's layer separation for you** — a genuine gift, verified end
+  to end. `rescore` calls `score(trace)` with `runtime=None, deployment=None`, and
+  `Task.score` filters out any reward/metric/judge whose signature declares a **required**
+  `runtime` or `deployment` parameter (`task.py:275-300`). So declaring Layer 2 rewards as
+  `async def ...(self, trace, runtime)` with **no default** on `runtime` makes them skip
+  automatically during offline rescore while Layer 1 and Layer 3 still run. Gate 2A's
+  "strictly on Layer 1 & Layer 3" requirement is then structural rather than conventional.
+- Determinism verified: 3× `rescore` on an identical trace gave `[1.0, 1.0, 1.0]`,
+  variance 0 — Gate 5's Layer 1/2 variance criterion is achievable as written.
+
+---
+
+### 9.7 Neatlogs SDK corrections (invariant 4, §5 Subsystem A/B)
+
+**[verified]** PREFLIGHT §6.1, §6.2, §6.3, §6.4, §9.9.
+
+- **`@neatlogs.span(kind=...)` accepts exactly seven values:** `WORKFLOW`, `AGENT`, `CHAIN`,
+  `TOOL`, `RETRIEVER`, `EMBEDDING`, `MCP_TOOL`. **`LLM` and `GUARDRAIL` are not valid span
+  kinds.** Replacement for **§5 Subsystem B**, Span-Tree Normalization: model the observed
+  `type` values that `get_trace_context` actually returns (`workflow`, `tool_call`,
+  `retriever`, `log`, and LLM-typed spans produced by auto-instrumentation) rather than the
+  `kind` enum. LLM spans come from auto-instrumentation and surface as `llm_calls` plus
+  LLM-typed spans; they are not a `kind` you can pass. There is no guardrail span kind at all.
+- **`flush()` returns `True` even when delivery failed** — a real trap. Against a rejecting
+  credential: `401 Unauthorized`, `span_export_failures: 3`, and `flush() == True`.
+  `flush()` returning `True` means only that the flush completed within the timeout. Assert
+  on `neatlogs.get_delivery_diagnostics()["span_export_failures"] == 0` **and** read the
+  trace back (§9.18). This **adds to** invariant 4; it does not contradict it.
+- **Invariant 4's "logs outside a span are silently dropped" is CONFIRMED** and the failure
+  mode is invisible: the dropped log produced no span, no search hit, and
+  `log_queue_drops` stayed `0`.
+- **[unverified]** Decorator ordering. Stacking `@neatlogs.span` over a
+  `functools.wraps`-preserving decorator works, but that is a weak test: real framework
+  decorators (`@function_tool`, `@tool`) often replace the function with a tool *object*,
+  which would hide the span entirely. **Keep invariant 4's guidance** (`@neatlogs.span`
+  closest to `def`) — it is sound, free defensive advice — but treat it as unverified against
+  the specific framework decorators until Agent 1 exercises them.
+- Useful symbols the spec does not mention: `neatlogs.identify`,
+  `neatlogs.current_trace_id`, `neatlogs.checkpoint`, `neatlogs.get_delivery_diagnostics`.
+  `capture_logs` is an `init` kwarg (default `False`), as the spec implies.
+
+---
+
+### 9.8 Neatlogs extraction corrections (§5 Subsystem B)
+
+**[verified]** PREFLIGHT §7.1, §7.2, §8.1, §8.4, §9.10, §9.12.
+
+- **There is no Public API read path for Incidents.** The only incident-shaped operations are
+  `POST /incidents/external` and `POST /incidents/reviews` — both writes. Reading triage
+  cards, investigations and steps is **MCP-only** (`triage_list`, `triage_get`,
+  `triage_get_investigation`, `triage_list_steps`). Agent 2 cannot fall back to REST for
+  incident extraction, which makes the MCP path and the project key load-bearing. Trace reads
+  *are* available over REST, but need a credential we do not have (§9.12 below).
+- **All 7 spec-expected MCP tools exist** with the spec's exact names (26 tools total), but
+  two signatures differ: **`triage_get_investigation` takes `thread_id`**, not `triage_id`;
+  and **`search_traces` requires `query`**.
+- **`search_traces` has a `detection_name` filter but no negation.** The control-mining step
+  ("where the incident's Detections did **NOT** fire") must be done by filtering client-side
+  on each candidate's `detections` array, which `search_traces` does return per result.
+- **`search_traces` keyword mode is fuzzy/tokenized.** A query for `OUTSIDE_SPAN marker`
+  returned 10 unrelated traces. Never treat a non-zero `total` as an exact-match hit; verify
+  the literal string in the returned payload.
+- **`get_trace_context` is paginated** (`limit`, `offset`, `next_offset`) and exposes
+  `span_payload_complete`, `span_tree_complete` and `verification_ready`. **Check those flags
+  before compiling**, or you will compile a truncated span tree.
+- **Span type casing differs by endpoint:** `get_trace_context` returns lower snake case
+  (`workflow`, `tool_call`, `retriever`, `log`) while `search_traces` returns upper case
+  (`TOOL`, `LOG`). The normalizer must accept both.
+- **`npx @neatlogs/wizard@latest mcp` is an installer, not a server.** It writes
+  `.mcp.json` / `.cursor/mcp.json`. The MCP server is the remote HTTP endpoint
+  `https://ingest.neatlogs.com/mcp` with `Authorization: Bearer <project key>`, transport
+  streamable HTTP, protocol `2025-06-18`. `nl2vf extract` should speak JSON-RPC to that URL
+  directly; there is no subprocess to spawn, and `nl2vf` must not depend on the wizard at
+  runtime. §2's wiring description is accurate as far as wiring goes.
+- **Install `neatlogs-cli`, not `neatlogs`.** Both npm packages declare the `neatlogs` bin;
+  the JS SDK's version answers *every* subcommand with a doctor usage string. Verify with
+  `neatlogs --version` → `0.2.3`.
+- **Offline bonus:** `neatlogs schema list|search|show` need **no credentials** and emit the
+  embedded OpenAPI contract (418 operations). Use it for contract-driven development while
+  §9.12's credential blocker stands.
+- Useful MCP tools the spec does not mention: `get_trace_evaluations` (Gate 5 judge
+  calibration against Neatlogs ground truth), `preview_detection` (regex/conditional only),
+  `triage_list_versions` / `triage_get_version` (incident brief revisions, directly useful for
+  Variant B1), `get_project_analytics`.
+
+---
+
+### 9.9 Experiments and Datasets authentication — human OAuth CLI, not a service account
+
+**[human decision]** — and this one **overrides PREFLIGHT §10.1's recommendation**, which
+proposed an `nlsa_` service-account token as "strictly better".
+
+Neatlogs Experiments explicitly **rejects `nlsa_` service-account tokens** and requires
+**human OAuth CLI sign-in**. The human's OAuth CLI login **also covers Datasets**. Therefore:
+
+- **§6 (Neatlogs Experiments / `evals run`)** is wired to human OAuth CLI auth
+  (`neatlogs-cli`) with **`neatlogs local connect` running in a dedicated terminal**.
+- **Invariant 2's holdout freezing** (`neatlogs datasets from-traces`) is wired to the **same
+  human OAuth CLI credential**, not to a service-account token.
+
+§2's existing "Neatlogs Dual-Auth Separation" text was **right** and stands: extraction and
+the SDK use the project API key plus project-key MCP; Experiments requires human OAuth CLI
+login plus `neatlogs local connect`, and project API keys and service accounts are rejected.
+PREFLIGHT §10.1's service-account path is superseded for Experiments and Datasets.
+
+**Consequence — the OAuth credential is sandbox-local.** It lives in the OS keychain (or a
+protected file) of whichever machine performed the login, and `neatlogs local connect` is a
+long-lived process in that same session. So **every authenticated Neatlogs operation must run
+in the session that holds the login**: holdout freezing, Experiments rounds and `evals run`
+cannot be delegated to a fresh sandbox that has no credential. Plan the pipeline so these
+steps are either performed interactively in that session or explicitly handed to it; do not
+design a flow that assumes any agent can freeze a Dataset.
+
+One correction to **§2**'s scope check: the CLI's embedded scope enum contains **10** resource
+scopes (`billing:read`, `context:read`, `detection:manage`, `detection:read`,
+`evaluation:read`, `evaluation:write`, `observability:read`, `observability:write`,
+`project:read`, `project:write`), not 6. `detection:manage` (invariant 6) is confirmed real,
+and `offline_access` really is login-only. **[unverified]** how many scopes a given live
+`whoami` reports — so do not assert on a count of 6, or on any count.
+
+---
+
+### 9.10 Bench corrections (§6) — the JS bridge is unnecessary
+
+**[verified]** PREFLIGHT §8.3, §9.13.
+
+§6's premise is false. It asserts that `neatlogs evals run` "executes a **JavaScript module**
+(`.js`/`.mjs`/`.cjs`) … rather than a Python entrypoint", and derives a required
+`bench/eval-task.mjs` plus a localhost HTTP `bench/worker_server.py` from it. In fact the CLI
+branches on `extname(file) === ".py"` and runs Python task files through
+`neatlogs.evals.cli:main`, which requires the same module-level `task(input, context)`
+callable. `neatlogs.evals.cli` exists and imports cleanly in the installed Python SDK 1.4.32.
+
+The JS path is in fact the **weaker** option: it gates on
+`sdk.LOCAL_ROUND_TRACKING_VERSION !== 1`, and the published JS SDK v1.1.31 reports
+`undefined`, so `--experiment`/`--round` raise `SDK_ROUND_TRACKING_UNAVAILABLE`. The Python
+runner has no such gate. The only Python restriction is that `--trace-evidence` is rejected.
+
+**`bench/eval-task.mjs` and `bench/worker_server.py` are REMOVED from the required
+deliverables** (optional at most). Replacement text for **§6 "Required Neatlogs JS Task
+Bridge"**:
+
+> ### Neatlogs Python Task File
+> `neatlogs evals run` natively supports Python task files. Write `bench/eval_task.py`
+> exporting a module-level `task(input, context)` that executes the selected variant
+> (`A`/`B1`/`B2`/`B3`/`B4`) against its `harness_spec.yaml` snapshot in-process, and invoke:
+>
+> ```bash
+> neatlogs evals run bench/eval_task.py \
+>   --dataset <dataset> --label <label> \
+>   --form-version-id <uuid> --evaluator-id <uuid> [--trials 5]
+> ```
+>
+> `task(input, context)` receives `EvalContext(expected, metadata, trial, params, metrics)`
+> and the run returns `EvalResult(run_id, comparison, gate, errors, exit_code, run_state)`
+> (`exit_code`: 0 pass, 1 failed gate, 4 incomplete). No JS bridge, no localhost HTTP hop and
+> no separate worker process. Keep `neatlogs local connect` running in a dedicated terminal
+> (§9.9). `--trace-evidence` is unavailable on the Python path.
+
+Replacement for the **§4** layout, `bench/` block:
+
+```text
+├── bench/
+│   ├── eval_task.py                     # [Agent 6] Python task file: task(input, context) -> variant runner
+│   ├── run_matrix.py                    # [Agent 6] k=5 repeated-trial holdout evaluator (pass@1, pass@5, pass^5, cost/latency)
+│   └── plots.py                         # [Agent 6] Publication charts (Gate Funnel, Fix vs Control Retention, Cost Pareto)
+```
+
+Replacement for the **§8** checklist item: "…logged via Neatlogs Experiments
+(`bench/eval_task.py`)".
+
+**Required options.** `neatlogs evals run` requires `--dataset` and `--label`, and refuses to
+load the task without **both** `--form-version-id` and at least one `--evaluator-id`
+(1–20 evaluator UUIDs). Both must already exist in the project — see §9.12.
+
+---
+
+### 9.11 OPEN QUESTION: the five-way matrix does not fit Neatlogs Experiments' A/B shape
+
+**[open question]** PREFLIGHT §9.14. Recorded deliberately without a resolution — the bench
+agent owns the design decision, and inventing one here would bake in a guess.
+
+Two independent mismatches:
+
+1. **Shape.** `neatlogs evals run` identity is
+   `{experimentId: uuid, roundId: uuid, variant: enum["A","B"], attempt: 1..100}`. §6's five
+   arms (A, B1, B2, B3, B4) plus the oracle reference **cannot be a single round's variants**.
+   They would have to be expressed as multiple rounds (A-vs-B1, A-vs-B2, …) or as separate
+   experiments, with `--trials 5` providing the `k = 5` repetition.
+2. **Verdicts.** The verdicts §6 wants (`B wins` / `Keep A` / `Tie`) depend on quality gates
+   (`new_failures`, `pass_rate(question)`, `delta(question)`) that require saved question pass
+   rules **which the public API cannot configure** — they return `UNCONFIGURED_PASS_RULE`
+   rather than a false pass. Only `cost_per_item` and `error_rate` gates are usable
+   programmatically.
+
+**Direction, not decision** (PREFLIGHT's suggestion, for the bench agent to accept or reject):
+compute the primary metrics (`pass@1`, `pass@5`, `pass^5`, control retention) locally in
+`bench/run_matrix.py` and treat Neatlogs Experiments as a **receipts/registry layer** rather
+than the source of the verdict. Whatever Agent 6 chooses, §6's "Neatlogs Experiments verdicts
+(`B wins`/`Keep A`/`Tie`)" deliverable needs restating to match what the platform can
+actually produce, and the choice should be recorded back into this section.
+
+---
+
+### 9.12 Blockers that gate the schedule
+
+**[blocker]** PREFLIGHT §10. Summarized with owners; the evidence and the exact remediation
+commands are in PREFLIGHT.
+
+| # | Blocker | Blocks | Needs |
+| :-- | :-- | :-- | :-- |
+| 10.1 | **Public API unreachable with the supplied credentials.** 12 credential × carrier combinations tested, all 401. The three supplied values are an org **ID** (not a credential), an SDK **project key** (works for ingest + MCP only) and an **ingest** key (`nlw_`, rejected everywhere). | `datasets from-traces` (invariant 2's holdout freeze), `experiments`/`evals run` (§6), `neatlogs whoami`, `traces list`, all REST trace/detection reads | Human OAuth CLI sign-in per §9.9 (**not** the service-account path PREFLIGHT §10.1 recommends) |
+| 10.2 | **Experiments need pre-created grading objects** — an evaluation **form version** and 1–20 **evaluators**, both UUIDs that must already exist — plus a long-lived `neatlogs local connect` terminal. | §6 end to end | Human dashboard action; a session that keeps `local connect` alive |
+| 10.3 | **The project has zero Incidents** (`triage_list` → `{"total":0}`) and no nl2vf-shaped traces. The 15 existing Detections belong to someone else's workflow. | Agent 2's extractor against live data | Agent 1 must ship both workloads and generate real traffic first. **Sequencing dependency, not a defect** — Agent 2 should build against the recorded MCP fixtures in `docs/preflight_outputs/` and defer live-incident testing |
+| 10.4 | **`best-of-n-judge` requires a container judge runtime that can execute code** — it raises on `subprocess`. | Variant B4 | **Escalated by §9.16:** Docker is unusable in AO sandboxes and no Prime key exists, so B4 has no runtime today. Open question §9.16 Q4 |
+| 10.5 | **`PRIME_API_KEY` absent and the `prime` CLI not installed.** | Environment Hub packaging/upload (§5.F.5, §8), `prime-rl`'s default Prime Inference eval path | A Prime account if Hub upload is a real requirement. Local `subprocess`/`docker` plus any OpenAI-compatible endpoint cover B1–B4 |
+
+**[unverified]** and therefore not plannable against: Environment Hub packaging requirements
+(undocumented in both `verifiers` and `prime-rl`); the live scope count; `@neatlogs.span`
+ordering against real framework decorators; live `datasets from-traces` bodies; live
+`triage_get`/`triage_get_investigation`/`triage_list_steps` payload shapes; Neatlogs
+Experiments comparison/verdict payloads.
+
+---
+
+### 9.13 `prime-rl` and RL-readiness corrections (§5 Subsystem F.5)
+
+**[verified]** PREFLIGHT §5, §9.8.
+
+- **`TrainClient` belongs to `verifiers`, not `prime-rl`.** It is defined at
+  `verifiers/v1/clients/train.py:382`; `prime-rl` merely imports `TrainClientConfig` from
+  `verifiers` and selects it over `EvalClientConfig` when a renderer is configured. Import it
+  as `from verifiers.v1.clients import TrainClient`.
+- **There is no taskset-level "`TrainClient` contract" to validate against.** §5.F.5's
+  "Validate every compiled taskset against `prime-rl`'s `TrainClient` / eval contract" has no
+  discrete artifact behind it. The actionable equivalent: confirm the taskset loads under
+  `env.taskset.id` in a `prime-rl` `rl.toml`, and that `uv run eval <taskset-id>` runs it.
+- **`rl.toml` is real** — 10 recipes under `recipes/*/rl.toml`, run with `uv run rl @ rl.toml`.
+  A verified working template is in PREFLIGHT §5; note the per-source keys
+  `env.taskset.id`, `env.agent.harness.id`, `env.agent.runtime.type` (set this to
+  `subprocess`, per §9.4).
+- **[unverified] Environment Hub packaging requirements.** Zero documentation in either
+  repository; the `prime` CLI is not installed and is not a dependency of either. §8's
+  "packaged for Prime Intellect Environment Hub upload" deliverable **cannot currently be
+  planned against anything verified** — treat it as out of scope until a human supplies a
+  Prime account and it is re-verified.
+
+---
+
+### 9.14 Neatlogs does NOT natively capture Claude Code / Codex / OpenCode (§5.A.2)
+
+**[verified — Workload 2 agent (Agent 1), independently of PREFLIGHT]**
+
+§5.A.2 describes the three coding agents as "natively supported by Neatlogs developer-tool
+hooks and `verifiers` harnesses". The claim is **half true, and the false half is
+load-bearing**:
+
+- **The `verifiers` half is TRUE** (PREFLIGHT §3.6): `claude-code`, `codex` and `opencode`
+  really are built-in harness ids. See §9.19 — do not re-litigate this.
+- **The Neatlogs half is FALSE.** There is no developer-tool hook that captures a coding
+  agent's trajectory into Neatlogs. Three different things were mistaken for tracing:
+  1. **The wizard's `mcp` subcommand** only writes `.mcp.json` so an agent can *query*
+     existing traces (§9.8). Querying is not capturing.
+  2. **`neatlogs coding-tools connect`** is a Public-API **provider-credential registry**
+     (`cursor | claude_code | codex` — note **no `opencode`**) for agents Neatlogs runs
+     *server-side*. It is gated on OAuth `configuration:write`, which our credentials cannot
+     reach (§9.12 blocker 10.1). It does not instrument a locally running agent.
+  3. **The wizard's `PreToolUse` / `PostToolUse` hooks** are the wizard's own YARA safety
+     guardrails. They are not tracing hooks.
+
+**Consequence:** a coding-agent workload must be instrumented **by the runner itself** with
+the Neatlogs Python SDK — `neatlogs.init(..., capture_logs=True)` plus explicit
+`@neatlogs.span` nesting built from the seven valid span kinds (§9.7) — and never by
+installing hooks or calling `coding-tools connect`. Replacement text for the first bullet of
+**§5 Subsystem A, Workload 2**:
+
+> - Run a real coding agent (Claude Code, Codex, or OpenCode — first-class `verifiers`
+>   harnesses, but **not** natively captured by Neatlogs) on an external benchmark subset with
+>   **zero injected traps**. The runner itself must emit the Neatlogs span tree via the Python
+>   SDK from the agent's streamed events (§9.17); there is no hook-based capture path.
+
+---
+
+### 9.15 Workload 2's external benchmark: Aider polyglot, not Harbor or SWE-bench (§5.A.2)
+
+**[verified — Workload 2 agent]** §5.A.2 suggests "Harbor tasks or real open-source GitHub
+issues". Both candidates were evaluated and rejected on the container constraint in §9.16:
+
+- **Harbor is real** (v0.28.0, and it even ships an aider-polyglot dataset), but **every one
+  of its ~40 `--env` backends is a container runtime or a paid cloud sandbox**, so it cannot
+  run here at all.
+- **SWE-bench is Docker-gated** for the same reason.
+
+**[human-ratified decision] The chosen benchmark is Aider polyglot** —
+`Aider-AI/polyglot-benchmark` @ `7e0611e7`, **Python track**: 34 Exercism exercises, each
+shipping its own `unittest` suite. Fully offline, no container runtime required.
+
+**Subset rule, declared up front:** **all 34 exercises, ordered lexicographically by slug.**
+This is recorded here *before* any run precisely so the subset cannot be reselected after
+seeing results — picking a favourable subset post hoc would quietly invalidate every Workload
+2 number (§7 rule 2, and §7 rule 3's counterevidence requirement).
+
+Replacement text for the second bullet of **§5 Subsystem A, Workload 2**: substitute
+"an **external benchmark subset** (e.g. Harbor tasks or real open-source GitHub issues)" with
+"the **Aider polyglot Python track** (`Aider-AI/polyglot-benchmark` @ `7e0611e7`), all 34
+exercises in lexicographic slug order, each graded by the exercise's own bundled unittest
+suite".
+
+---
+
+### 9.16 OPEN CONSTRAINTS: no usable container runtime in any AO sandbox
+
+**[verified — confirmed independently in two AO sandboxes]**
+
+Measured facts:
+
+- The Docker **socket exists**, but the sandbox user is **not in the `docker` group**:
+  `docker ps` → permission denied.
+- `sudo` requires a password, so the group cannot be joined.
+- Therefore **`--runtime.type docker` is unavailable**.
+- **`--runtime.type subprocess` works.**
+- `--runtime.type prime` needs a `PRIME_API_KEY` we do not have (§9.12 blocker 10.5).
+
+This **supersedes PREFLIGHT §10.4's parenthetical** that "Docker 29.1.3 is installed": the
+binary and the socket are present, but **not usable by the sandbox user**. A `docker --version`
+check is not evidence that the Docker runtime works; `docker ps` is.
+
+Four parts of Sections 1–8 depend on a container runtime. **They are recorded here as open
+questions with their measured facts, deliberately without answers.** The reference agent is
+measuring the exact blast radius now and **the human will choose**. Do not invent a
+resolution, and in particular do not resolve any of them by weakening a gate — §7 rule 4
+still binds, and the honest outcome for a task that cannot be validated is an entry in
+`research_log/uncompilable_taxonomy.md`, never a relaxed threshold.
+
+- **Q1 — Subsystem C Tier 2 (synthesized stateful worlds).** Tier 2 offers three backings:
+  a local SQLite DB, a filesystem workspace, or `ServicesSpec`/`ComposeSpec` via
+  `Task.deployment_spec()`. Facts: SQLite and filesystem workspaces need no container;
+  `ComposeSpec` needs Docker; `ServicesSpec` accepts only `PrimeConfig` values and so implies
+  the Prime runtime (§9.4). **Question:** which Tier 2 worlds are in scope without a container
+  runtime, and what happens to incidents whose state genuinely needs a service?
+- **Q2 — Subsystem C Tier 4 (network isolation).** Facts: `vf.NetworkPolicyConfig` exists and
+  `PrimeConfig` defaults to `allow=['*']` (§9.4); container network policy is the mechanism
+  Tier 4 names. **Question:** what actually enforces "no external network leakage" on the
+  `subprocess` runtime, and is that enforcement strong enough to keep Tier 4 meaningful?
+- **Q3 — `ScoringConfig(mode="isolated")` for Gate 2B and reward Layer 2.** Facts: the
+  literal `"isolated"` mode exists and is exact (§9.19); its anti-gaslighting value comes from
+  grading in a **fresh sandbox** that never mounted the solver's inputs (§3.5, §5.D Layer 2).
+  **Question:** does isolated grading work under `subprocess`, and if the fresh-sandbox
+  guarantee weakens there, what preserves the anti-gaslighting property that Gate 2B exists to
+  test?
+- **Q4 — Variant B4 (`best-of-n-judge`).** Facts: it raises "requires a judge harness that can
+  execute code" and "requires a container judge runtime" (PREFLIGHT §10.4); Docker is
+  unusable; no Prime key exists. **Question:** how is B4 run at all — or is it deferred, and
+  if deferred, does the §6 matrix ship with four arms plus a documented gap?
+
+Record each answer back into this section with the evidence that settled it, the way every
+other §9 correction is cited.
+
+---
+
+### 9.17 Practical inference notes (Agents 1, 5, 6)
+
+**[verified — Workload 2 agent]** These cost real debugging time; they are recorded so nobody
+pays twice.
+
+- **Programmatic Anthropic API calls authenticate through `$ANTHROPIC_BASE_URL` with no real
+  key.** The relay supplies the credential.
+- **Use `claude-haiku-4-5-20251001`.** Current-generation model ids are 429-throttled here.
+- **The Claude Code CLI works headless** — `claude -p --output-format stream-json`, v2.1.322 —
+  **but only if `ANTHROPIC_API_KEY` is set to any non-empty placeholder.** The relay injects
+  the real credential; with the variable unset the CLI reports "Not logged in" and does
+  nothing. This is the kind of failure that looks like a broken harness rather than a missing
+  environment variable.
+- **`stream-json` carries enough to build a nested span tree**: per-turn timestamps, per-call
+  token usage, and paired `tool_use` / `tool_result` events. That is the input Workload 2's
+  runner converts into Neatlogs spans (§9.14) and `ForensicTrace` nodes.
+
+---
+
+### 9.18 Ingest credential matrix — only the project auth key works
+
+**[verified twice — PREFLIGHT §8.5, and again by the Workload 1/2 instrumentation runs]**
+
+| Credential | Works for | Fails on |
+| :-- | :-- | :-- |
+| **`NEATLOGS_PROJECT_AUTH_KEY`** (32 chars) | **The only working ingest credential** — `span_export_failures=0`, and traces read back over MCP with `span_tree_complete=true`. Also authenticates the MCP server. | The Public API (401 on every carrier, §9.12 blocker 10.1) |
+| `NEATLOGS_INGEST_KEY` (`nlw_…`) | nothing | **401 on `/v1/traces` and `/v1/logs`**; rejected by the CLI as `INVALID_CREDENTIAL` and by the Public API |
+| `NEATLOGS_ORG_API_KEY` | nothing — **it is not a credential at all.** Its value is byte-identical to the `org_id` that MCP `whoami` returns: an organization **identifier**. | every surface |
+
+Despite its name, the "ingest key" does not work for ingest. Pass
+`NEATLOGS_PROJECT_AUTH_KEY` to `neatlogs.init(api_key=...)`.
+
+**And the trap that goes with it, repeated here because it cost a round trip:**
+**`neatlogs.flush()` returns `True` even when every span failed to export.** It means only
+that the flush completed within the timeout — not that anything was accepted (§9.7). Verify
+delivery two ways before believing a workload is instrumented:
+
+1. `neatlogs.get_delivery_diagnostics()["span_export_failures"] == 0`, and
+2. **read the trace back** via MCP `get_trace_context` and check `span_tree_complete`
+   (and `span_payload_complete` / `verification_ready`, §9.8).
+
+A green `flush()` is not evidence. A trace that reads back complete is.
+
+---
+
+### 9.19 Claims that checked out as correct — do not "correct" these
+
+**[verified]** PREFLIGHT §9.16. Recorded so nobody re-litigates them or "fixes" something
+that was already right:
+
+- `ScoringConfig(mode="isolated")` — exact, including the literal `"isolated"`.
+- All 29 spec-named `verifiers` symbols resolve; **zero are missing** (under
+  `verifiers.v1` — §9.5). That includes `Taskset`, `Toolset`, `Harness`, `TaskData`,
+  `TaskConfig`, `TasksetConfig`, `Task`, `Task.rescore`, `Task.deployment_spec`,
+  `ServicesSpec`, `ComposeSpec`, `NetworkPolicyConfig`, `@vf.reward`, `@vf.metric`,
+  `vf.Trace`, `vf.Runtime`, `runtime.run`, and the interception server.
+- The prohibition on `vf-eval`, `vf-replay`, `vf-init` and `Runtime.run_program` — all four
+  are genuinely absent. **Keep the prohibition.**
+- `user-sim`, `best-of-n-judge` and `agentic-judge` all ship built in (in
+  `verifiers/v1/envs/`, selected with `--env.id`, not in `environments/`).
+- Claude Code, Codex and OpenCode are first-class `verifiers` **harnesses** — that half of
+  Workload 2's premise holds. The other half does not: Neatlogs does **not** natively capture
+  them, so the runner must instrument itself (§9.14).
+- All 7 expected MCP tools exist with the spec's exact names; all 5 expected CLI commands
+  exist (`whoami`, `local connect`, `datasets from-traces`, `experiments`, `evals run`).
+- `neatlogs evals run` does require a task file exporting `task(input, context)` (but see
+  §9.10: Python is supported).
+- `neatlogs local connect` really is required during experiment rounds
+  (`PATCH /experiments/local-connection`).
+- Invariant 4's **500-trace** cap on `datasets from-traces` and **64 KiB** dataset payload
+  limit — both documented verbatim. The Python SDK enforces the 500 cap client-side too.
+- Invariant 4's "logs outside an active span are silently dropped" — reproduced (§9.7).
+- Invariant 4's `capture_logs=True` — a real `init` kwarg, default `False`.
+- Invariant 6's human confirmation boundary — Detections really do have an explicit
+  draft→approve flow (`POST /detection-authoring`, then
+  `POST /detection-authoring/{draftId}/commit`, which "approves the exact reviewed
+  actor-bound revision"), and `detection:manage` is a real scope. `offline_access` really is
+  login-only.
+- §2's Neatlogs dual-auth separation, including that Experiments rejects project API keys and
+  service accounts (§9.9).
+
+---
+
+### 9.20 Follow-up code tasks implied by these corrections
+
+This addendum is documentation only; it deliberately changes no code. Each correction that
+implies a code change is listed here for its owning agent.
+
+| From | Change needed | Where | Owner |
+| :-- | :-- | :-- | :-- |
+| §9.2 | `ARTIFACT_ROOT` hardcodes `/workspace/artifacts`; `TaskSpec.artifact_paths` validates against it. Derive from `vf.ARTIFACTS_DIR` (`/logs/artifacts`) and update the validator message. | `nl2vf/contracts.py` | Agent 0 (contract) + Agent 3 (emitters) |
+| §9.7 | `SpanKind` enum includes `LLM` and `GUARDRAIL`, which are not valid Neatlogs span kinds; `CHAIN`, `EMBEDDING`, `MCP_TOOL` are missing. Decide whether `SpanKind` models span `kind` (seven values) or the `type` values `get_trace_context` returns, and normalize both casings. | `nl2vf/contracts.py`, `nl2vf/extract/` | Agent 0 (contract) + Agent 2 |
+| §9.1 | `OptimizerId.B2_VF_GEPA` names a binary that does not exist — rename to `B2_GEPA`. CLI `--mode` help text likewise. | `nl2vf/contracts.py`, `nl2vf/cli.py` | Agent 0 (contract) + Agent 5 |
+| §9.4 | Every emitted `vf-validate` / `vf-run` invocation must pass `--runtime.type subprocess\|docker`, and Tier 4 network isolation must be set explicitly and asserted. | `nl2vf/validation/`, `nl2vf/optimize/`, `nl2vf/compiler/` | Agents 3, 4, 5 |
+| §9.4 | Emit `--select.include.files.ids` from `holdout_lock.json` as a second firewall layer at the subprocess boundary, in addition to the mandatory in-process `assert_no_leakage`. | `nl2vf/validation/`, `nl2vf/optimize/` | Agents 4, 5 |
+| §9.3 | Gate 3 should assert that no withheld material is declared in `TaskData.artifacts` and that `score.task_weight` is set explicitly — both are silent invariant-3 leaks. | `nl2vf/validation/` | Agent 4 |
+| §9.6 | Declare Layer 2 rewards as `async def ...(self, trace, runtime)` with no default on `runtime`, so offline rescore skips them structurally. Branch Layer 1 on Detection `type`. | `nl2vf/rewards/` | Agent 3 |
+| §9.10 | Replace `bench/eval-task.mjs` + `bench/worker_server.py` with `bench/eval_task.py`. | `bench/` | Agent 6 |
+| §9.11 | Resolve the open design question and record the decision back into §9.11. | `bench/` | Agent 6 |
+| §9.14 | Instrument the coding agent in the runner with the Neatlogs Python SDK from `stream-json` events; do not rely on hooks or `coding-tools connect`. | `workloads/organic_code_agent/` | Agent 1 |
+| §9.15 | Pin `Aider-AI/polyglot-benchmark` @ `7e0611e7`, Python track, all 34 exercises in lexicographic slug order. | `workloads/organic_code_agent/` | Agent 1 |
+| §9.16 | Treat every Docker-dependent path as **blocked pending Q1–Q4**, not as silently substituted. Do not emit `--runtime.type docker`. | `nl2vf/compiler/`, `nl2vf/validation/`, `nl2vf/optimize/` | Agents 3, 4, 5 + human decision |
+| §9.17 | Drive inference through `$ANTHROPIC_BASE_URL` with `claude-haiku-4-5-20251001`; set `ANTHROPIC_API_KEY` to a non-empty placeholder for the headless CLI. | `workloads/`, `nl2vf/optimize/`, `bench/` | Agents 1, 5, 6 |
+| §9.18 | Assert delivery via `get_delivery_diagnostics()` **and** an MCP trace read-back; never trust `flush()`. | `workloads/` | Agent 1 |
