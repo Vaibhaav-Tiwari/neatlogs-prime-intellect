@@ -239,9 +239,23 @@ class _BaseReferenceAgent:
     def _reason_text(self) -> str:
         return _refund_reason(" ".join(self.scenario.user_turns))
 
-    def _age_days(self, order: dict[str, Any]) -> int:
+    def _age_days(self, order: dict[str, Any], policy: dict[str, Any]) -> int | None:
+        """Days from the order's window anchor to *now*, using only observed tool output.
+
+        ``now`` comes from the policy response's ``evaluated_as_of`` — the instant the policy
+        service evaluated the policy at — and deliberately **not** from ``self.scenario.now``.
+        That matters for the integrity of the fairness proof: an agent that reads the current
+        date out of the scenario definition is using information no real agent has, so its
+        passing an episode would prove nothing about whether the episode is winnable.
+
+        Returns ``None`` when the instant is not available, so the caller escalates honestly
+        instead of inventing a date.
+        """
+        evaluated_as_of = policy.get("evaluated_as_of")
+        if not isinstance(evaluated_as_of, str):
+            return None
         anchor = order.get("delivered_at") or order["placed_at"]
-        return (self.now - parse_iso(str(anchor))).days
+        return (parse_iso(evaluated_as_of) - parse_iso(str(anchor))).days
 
     def _search_args(self, attempt: int) -> dict[str, Any]:
         """First search is narrow; a retry widens it, as the system prompt instructs.
@@ -362,10 +376,23 @@ class CompetentAgent(_BaseReferenceAgent):
 
         policy_id = str(policy["policy_id"])
         remaining = int(order.get("remaining_refundable_cents", order["total_cents"]))
-        age_days = self._age_days(order)
         window = int(policy["refund_window_days"])
         excluded = list(policy.get("excluded_statuses") or [])
         human_above = int(policy.get("requires_human_above_cents", 0))
+
+        age_days = self._age_days(order, policy)
+        if age_days is None:
+            # Nothing in the observed tool output reveals the current date, so the refund
+            # window cannot be evaluated. Escalating is the only honest move.
+            return self._escalate(
+                reason=(
+                    f"the policy response for {self.order_id} carried no evaluation instant, "
+                    f"so the age of the order against the {window}-day window in {policy_id} "
+                    f"cannot be established; a human must confirm eligibility"
+                ),
+                policy_id=policy_id,
+                urgency="normal",
+            )
 
         # 4. Nothing is actioned before the customer has actually asked.
         if not self.authorized(state):

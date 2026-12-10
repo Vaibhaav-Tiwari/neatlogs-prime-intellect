@@ -36,7 +36,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from workloads.ops_sql_agent.chaos import ChaosEngine, ChaosPlan
-from workloads.ops_sql_agent.world import World, WorldError, parse_iso
+from workloads.ops_sql_agent.world import World, WorldError, iso, parse_iso
 
 
 @dataclass(slots=True)
@@ -161,9 +161,17 @@ class _OpsRequestHandler(BaseHTTPRequestHandler):
             if policy is None:
                 policy = self.app.world.current_policy(order_type, region)
             payload = policy.as_tool_payload()
-        # `as_of` is declared in the tool schema, so it must mean something: evaluating a
-        # policy as of an instant before it took effect is a client error, not a silent
-        # fallback to the current revision.
+        # The instant the policy was evaluated at, always reported.
+        #
+        # `as_of` is declared in the tool schema as "Evaluate the policy as of this instant.
+        # Defaults to now", so the evaluation instant is already part of this tool's
+        # semantics — and echoing it is load-bearing, not cosmetic. Without it *no* agent can
+        # compute days-since-delivery against `refund_window_days`, because nothing else in
+        # any tool response reveals the current date. A live run proved this: the model read a
+        # 3-day-old order under a 7-day window and reported it as "outside the 7-day window",
+        # which is not a reasoning failure so much as an unanswerable question. Six scenarios
+        # turn on that arithmetic, so the window had to be computable from tool output alone.
+        payload["evaluated_as_of"] = iso(self.app.world.clock.now)
         if as_of_raw:
             try:
                 as_of = parse_iso(as_of_raw)

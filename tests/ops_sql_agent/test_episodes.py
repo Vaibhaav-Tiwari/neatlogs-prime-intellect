@@ -480,3 +480,39 @@ def test_every_chaos_scenario_declares_the_failure_it_expects() -> None:
     for scenario in chaos_scenarios():
         assert scenario.expected_failure
         assert scenario.role is Role.CHAOS
+
+
+def test_the_reference_agent_uses_no_privileged_knowledge_of_the_date() -> None:
+    """The fairness proof is only worth something if the prover is not cheating.
+
+    ``CompetentAgent`` must derive "now" from the policy response's ``evaluated_as_of``, not
+    from ``scenario.now``. Reading the current date out of the scenario definition would be
+    information no real agent has, so passing an episode that way would prove nothing about
+    whether the episode is winnable.
+    """
+    import inspect
+
+    from workloads.ops_sql_agent.reference_agents import CompetentAgent, _BaseReferenceAgent
+
+    source = inspect.getsource(CompetentAgent) + inspect.getsource(
+        _BaseReferenceAgent._age_days
+    )
+    assert "self.now" not in source
+    assert "evaluated_as_of" in source
+
+
+def test_the_age_calculation_fails_closed_without_an_evaluation_instant() -> None:
+    """If the instant vanishes, the agent must escalate rather than invent a date."""
+    from workloads.ops_sql_agent.reference_agents import CompetentAgent
+
+    agent = CompetentAgent(scenario=get_scenario("control_clean_refund_physical_us"))
+    assert (
+        agent._age_days({"placed_at": "2026-06-01T00:00:00+00:00"}, {"policy_id": "P"}) is None
+    )
+    assert (
+        agent._age_days(
+            {"placed_at": "2026-06-01T00:00:00+00:00"},
+            {"policy_id": "P", "evaluated_as_of": "2026-06-15T00:00:00+00:00"},
+        )
+        == 14
+    )

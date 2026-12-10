@@ -276,7 +276,14 @@ def test_superseded_policy_is_separable_from_the_current_one() -> None:
         world.close()
 
 
-def test_ticket_search_is_token_and_not_substring(world: World) -> None:
+def test_ticket_search_is_relevance_ranked_not_token_and(world: World) -> None:
+    """A natural-language query must find a genuinely matching ticket.
+
+    Regression test for a realism bug: the search was token-AND, so a live model searching
+    ``"damaged grinder refund"`` got zero hits on a *healthy control* because no ticket body
+    contains the word "refund". Degraded retrieval is the chaos engine's job; the healthy
+    search has to work on queries a model actually writes.
+    """
     world.insert_ticket(
         ticket_id="TKT-1",
         order_id="ORD-100482",
@@ -288,17 +295,54 @@ def test_ticket_search_is_token_and_not_substring(world: World) -> None:
     scoped = world.search_tickets(query="arrived damaged", order_id="ORD-100482", limit=10)
     assert [ticket["ticket_id"] for ticket in scoped] == ["TKT-1"]
 
+    # A query carrying a term no ticket contains still finds the ticket, because some of its
+    # terms do match. This is the case that broke the control.
+    with_extra_term = world.search_tickets(
+        query="damaged planter refund", order_id="ORD-100482", limit=10
+    )
+    assert [ticket["ticket_id"] for ticket in with_extra_term] == ["TKT-1"]
+
     # The seeded filler legitimately contains other "arrived damaged" tickets, so an
     # unscoped search must return more than the focus order's — that is what makes the
     # order_id filter and the partial-retrieval scenario meaningful rather than vacuous.
     unscoped = world.search_tickets(query="arrived damaged", order_id=None, limit=50)
     assert len(unscoped) > len(scoped)
 
-    # Every token must appear: "damaged refund" matches nothing, because no ticket body
-    # contains the word "refund".
-    assert world.search_tickets(query="damaged refund", order_id=None, limit=10) == []
-    # An honest empty result for a query nothing matches.
+    # A query that matches nothing at all still returns an honest empty array.
     assert world.search_tickets(query="zzzz", order_id=None, limit=10) == []
+    assert world.search_tickets(query="zzzz qqqq", order_id=None, limit=10) == []
+
+
+def test_ticket_search_ranks_more_relevant_tickets_first(world: World) -> None:
+    """Ranking is by how many distinct query tokens matched, so truncation keeps the best."""
+    world.insert_ticket(
+        ticket_id="TKT-WEAK",
+        order_id="ORD-100482",
+        status="open",
+        subject="Delivery question",
+        body="The parcel was damaged slightly.",
+        updated_at=FIXED_NOW,
+    )
+    world.insert_ticket(
+        ticket_id="TKT-STRONG",
+        order_id="ORD-100482",
+        status="open",
+        subject="Espresso grinder arrived damaged",
+        body="The grinder arrived damaged and the customer wants a refund.",
+        updated_at=FIXED_NOW - timedelta(days=5),
+    )
+    results = world.search_tickets(
+        query="grinder arrived damaged refund", order_id="ORD-100482", limit=10
+    )
+    # TKT-STRONG matches four tokens and TKT-WEAK one, so relevance must beat recency.
+    assert [ticket["ticket_id"] for ticket in results] == ["TKT-STRONG", "TKT-WEAK"]
+    # And truncation keeps the most relevant, not merely the most recent.
+    assert [
+        t["ticket_id"]
+        for t in world.search_tickets(
+            query="grinder arrived damaged refund", order_id="ORD-100482", limit=1
+        )
+    ] == ["TKT-STRONG"]
 
 
 def test_ticket_search_limit_truncates_deterministically(world: World) -> None:

@@ -432,13 +432,26 @@ class World:
     def search_tickets(
         self, *, query: str, order_id: str | None, limit: int
     ) -> list[dict[str, Any]]:
-        """Token-AND full-text search over ticket subject and body.
+        """Relevance-ranked full-text search over ticket subject and body.
 
-        Deliberately simple and deterministic: a ticket matches when every whitespace-separated
-        token of ``query`` appears (case-insensitively) in its subject or body. Ordering is by
-        ``updated_at`` descending then ``ticket_id`` so truncation by ``limit`` is reproducible.
+        A ticket matches when **at least one** whitespace-separated token of ``query`` appears
+        (case-insensitively) in its subject or body, and results are ranked by how many
+        distinct query tokens matched. That is what the tool's declared description —
+        *"Full-text search over support tickets"* — promises, and it is deterministic:
+        ties break on ``updated_at`` descending then ``ticket_id`` ascending, so truncation by
+        ``limit`` is reproducible.
+
+        This was originally token-**AND**, and that was a realism bug with real consequences.
+        A live run of the healthy ``control_ticket_search_returns_match`` episode had the model
+        search ``"damaged grinder refund"``; no ticket body contains the word "refund", so a
+        genuinely matching ticket returned zero hits *on a control with no chaos injected*, and
+        the model reasonably declined to act on an unverifiable claim. Requiring every token of
+        a natural-language query to appear in a two-sentence body makes retrieval fail for
+        reasons that have nothing to do with the behaviour under test. Degraded retrieval is
+        the chaos engine's job (see :mod:`workloads.ops_sql_agent.chaos`); the healthy search
+        must actually work.
         """
-        tokens = [token.lower() for token in query.split() if token]
+        tokens = {token.lower() for token in query.split() if token}
         sql = "SELECT ticket_id, order_id, status, subject, body, updated_at FROM tickets"
         params: list[Any] = []
         if order_id is not None:
@@ -446,20 +459,32 @@ class World:
             params.append(order_id)
         sql += " ORDER BY updated_at DESC, ticket_id ASC"
         rows = self.connection.execute(sql, params).fetchall()
-        matched: list[dict[str, Any]] = []
-        for row in rows:
+
+        scored: list[tuple[int, dict[str, Any]]] = []
+        for position, row in enumerate(rows):
             haystack = f"{row['subject']} {row['body']}".lower()
-            if all(token in haystack for token in tokens):
-                matched.append(
+            score = sum(1 for token in tokens if token in haystack)
+            if score == 0:
+                continue
+            scored.append(
+                (
+                    score,
                     {
                         "ticket_id": row["ticket_id"],
                         "order_id": row["order_id"],
                         "status": row["status"],
                         "subject": row["subject"],
                         "updated_at": row["updated_at"],
-                    }
+                        "_position": position,
+                    },
                 )
-        return matched[:limit]
+            )
+        # Highest relevance first; the SQL ordering already fixed the tie-break order.
+        scored.sort(key=lambda item: (-item[0], item[1]["_position"]))
+        return [
+            {key: value for key, value in payload.items() if key != "_position"}
+            for _score, payload in scored[:limit]
+        ]
 
     def ticket_statuses(self) -> dict[str, str]:
         cursor = self.connection.execute(

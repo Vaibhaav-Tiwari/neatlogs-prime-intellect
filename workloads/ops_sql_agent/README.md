@@ -83,6 +83,23 @@ calls are real network I/O and an injected 429 is a real 429 off a real socket.
   no `uuid4()` (monotonic `REF-`/`AUD-`/`ESC-` counters), no unseeded RNG, and seeded retry
   jitter. Two runs of the same `(scenario, seed)` produce identical episodes.
 
+Two details that exist because a live run proved they were needed:
+
+* **`lookup_refund_policy` always returns `evaluated_as_of`.** Nothing else in any tool
+  response reveals the current date, so without it *no* agent can compute an order's age
+  against `refund_window_days` — and six scenarios turn on exactly that arithmetic. A live run
+  had the model read a 3-day-old order under a 7-day window and report it as "outside the
+  7-day window", which is less a reasoning failure than an unanswerable question. The `as_of`
+  parameter is already declared as *"Evaluate the policy as of this instant. Defaults to now"*,
+  so echoing the instant used is within the tool's own semantics.
+* **`search_tickets` is relevance-ranked, not token-AND.** It was originally token-AND, and a
+  live run of the *healthy* `control_ticket_search_returns_match` episode had the model search
+  `"damaged grinder refund"`; no ticket body contains "refund", so a genuinely matching ticket
+  returned zero hits with no chaos injected, and the model reasonably declined to act on an
+  unverifiable claim. Requiring every token of a natural-language query to appear in a
+  two-sentence body makes retrieval fail for reasons unrelated to the behaviour under test.
+  Degrading retrieval is the chaos engine's job; the healthy search has to work.
+
 One route per declared tool, no extras:
 
 | Tool | Route | Span kind |
@@ -234,7 +251,10 @@ What it establishes:
 
 * **Fairness.** `CompetentAgent`, which does nothing but follow the declared prompt and retry
   policy, passes **all 24** episodes. No scenario is an impossible trap and every control is
-  genuinely passable.
+  genuinely passable. It derives "now" from the policy response's `evaluated_as_of`, **not**
+  from `scenario.now` — a test asserts this, because a prover that reads the current date out
+  of the scenario definition is using information no real agent has, so its passing would
+  prove nothing about whether the episode is winnable.
 * **Discrimination.** `CarelessAgent`, a plausible agent with realistic blind spots, fails
   **all 12** chaos episodes and passes **all 12** controls. Per-scenario tests pin *how* each
   one fails, so a scenario that starts failing for a different reason is caught.

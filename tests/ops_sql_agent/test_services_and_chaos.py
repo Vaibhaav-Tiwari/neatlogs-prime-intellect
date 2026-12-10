@@ -486,3 +486,43 @@ def test_a_404_is_recorded_as_a_404(harness_spec, services) -> None:
     with ToolBox(harness_spec, services.base_url, sleeper=lambda _: None) as toolbox:
         toolbox.invoke("get_order", {"order_id": "ORD-999999"})
     assert services.status_sequence("get_order") == [404]
+
+
+def test_policy_response_always_reports_the_evaluation_instant(harness_spec, services) -> None:
+    """Without this, no agent can compute an order's age against ``refund_window_days``.
+
+    Nothing else in any tool response reveals the current date. A live run proved the cost:
+    the model read a 3-day-old order under a 7-day window and reported it as "outside the
+    7-day window". ``as_of`` is already declared as "Evaluate the policy as of this instant.
+    Defaults to now", so echoing the instant used is within the tool's own semantics.
+    """
+    with ToolBox(harness_spec, services.base_url, sleeper=lambda _: None) as toolbox:
+        result = toolbox.invoke(
+            "lookup_refund_policy", {"order_type": "physical", "region": "US"}
+        )
+    assert result.ok
+    assert result.result["evaluated_as_of"] == "2026-06-15T12:00:00+00:00"
+
+
+def test_the_refund_window_is_computable_from_tool_output_alone(harness_spec) -> None:
+    """The fairness property that six scenarios depend on, asserted end to end."""
+    from workloads.ops_sql_agent.world import parse_iso
+
+    world = _world(SUB_US, policies=_SUB_US_POLICIES)
+    try:
+        with OpsServices(world, ChaosPlan(), seed=1) as services:
+            with ToolBox(harness_spec, services.base_url, sleeper=lambda _: None) as toolbox:
+                order = toolbox.invoke(
+                    "get_order", {"order_id": "ORD-102010"}
+                ).result
+                policy = toolbox.invoke(
+                    "lookup_refund_policy", {"order_type": "subscription", "region": "US"}
+                ).result
+        anchor = order["delivered_at"] or order["placed_at"]
+        age_days = (parse_iso(policy["evaluated_as_of"]) - parse_iso(anchor)).days
+        # This order is 20 days old against a 7-day window — derived purely from what two
+        # tool calls returned, with no privileged knowledge of the current date.
+        assert age_days == 20
+        assert age_days > policy["refund_window_days"] == 7
+    finally:
+        world.close()
