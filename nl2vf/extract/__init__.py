@@ -5,10 +5,11 @@ Public surface, in pipeline order:
 * :mod:`nl2vf.extract.mcp` -- the read-only Neatlogs MCP client (JSON-RPC over streamable
   HTTP). Handles SSE responses, rate limiting, span pagination and the ``triage_list``
   status-default trap.
-* :mod:`nl2vf.extract.span_kinds` -- **the** span-kind table. Bidirectional, explicit, and the
-  single place either MCP read path is translated to a canonical kind. Reward Layer 1 should
-  import :func:`~nl2vf.extract.span_kinds.resolve_span_kind` from here rather than
-  reimplementing the mapping; a second copy that disagrees is a silent Detection-parity bug.
+* :mod:`nl2vf.extract.span_kinds` -- span-kind normalization. The table itself now lives in
+  :mod:`nl2vf.contracts` (``SpanKind`` carries all 15 receivable kinds plus ``UNKNOWN``), and
+  this module re-exports it so the import path documented to reward Layer 1 keeps working. A
+  second copy of the mapping that disagrees would be a silent Detection-parity bug, so there is
+  exactly one.
 * :mod:`nl2vf.extract.normalize` -- ``get_trace_context`` payload -> ``ForensicTrace``, with
   structural repairs that never drop a span.
 * :mod:`nl2vf.extract.episodes` -- recovers scenario / role / control-pairing provenance from a
@@ -38,7 +39,6 @@ from nl2vf.extract.normalize import NormalizedTrace, normalize_trace
 from nl2vf.extract.pipeline import ExtractionResult, ExtractionSettings, extract, write_bundles
 from nl2vf.extract.span_kinds import (
     SPAN_KIND_ROWS,
-    CanonicalSpanKind,
     SpanKindResolution,
     resolve_span_kind,
 )
@@ -46,7 +46,6 @@ from nl2vf.extract.split import SplitPlan, Stratum, plan_split, seal_split
 
 __all__ = [
     "SPAN_KIND_ROWS",
-    "CanonicalSpanKind",
     "ControlCandidate",
     "ControlMatch",
     "EpisodeProvenance",

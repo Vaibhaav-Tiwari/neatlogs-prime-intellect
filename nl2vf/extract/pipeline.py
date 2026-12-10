@@ -40,7 +40,12 @@ from nl2vf.contracts import (
 )
 from nl2vf.extract.controls import ControlCandidate, ControlMiningResult, rank_controls
 from nl2vf.extract.episodes import EpisodeProvenance, parse_episode_provenance
-from nl2vf.extract.errors import ExtractionError, IncompleteTraceError, SpanTreeError
+from nl2vf.extract.errors import (
+    ExtractionError,
+    IncompleteTraceError,
+    McpError,
+    SpanTreeError,
+)
 from nl2vf.extract.incidents import (
     IncidentSource,
     RawIncident,
@@ -153,6 +158,19 @@ class ExtractionResult:
     unextractable: list[dict[str, object]] = field(default_factory=list)
     """Every incident or trace that could NOT be extracted, with the reason. Never empty-ish
     by accident: this is the honest half of the report."""
+    transport_losses: list[dict[str, object]] = field(default_factory=list)
+    """Traces lost to a RATE LIMIT or transport error rather than to their own content.
+
+    Tracked separately from :attr:`unextractable` because the two mean opposite things. A trace
+    that cannot be normalized because its span tree is truncated is a fact about the corpus. A
+    trace lost to a rate limit is a fact about *this run*, and a split computed without it is
+    silently a split of a different corpus -- which is exactly how a smaller corpus becomes
+    indistinguishable from a corpus that was always small.
+
+    Measured: at ``min_interval_s=0.5`` a full 55-trace extraction lost 3 traces to
+    ``McpRateLimitError`` after exhausting the retry budget, and produced a 52-trace split with
+    a different digest. At 0.6 the same run lost none. Hence :attr:`corpus_complete`.
+    """
     warnings: list[str] = field(default_factory=list)
     query_coverage: dict[str, int] = field(default_factory=dict)
     manifest: ManifestSelection | None = None
@@ -164,15 +182,21 @@ class ExtractionResult:
     manifest_disagreements: list[dict[str, object]] = field(default_factory=list)
     started_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
+    @property
+    def corpus_complete(self) -> bool:
+        """``False`` if any trace was lost to a rate limit or transport error.
+
+        The splitter must not be sealed from an incomplete corpus: the partition is a function
+        of the trace-id set, so a run that silently dropped traces yields a valid-looking lock
+        over the wrong corpus.
+        """
+        return not self.transport_losses
+
     def report(self) -> dict[str, object]:
         """The ``extraction_report.json`` sidecar: every decision, inspectable."""
         unknown_kinds = sorted(
             {k for n in self.normalization.values() for k in n.unknown_span_types}
         )
-        inexact: dict[str, int] = {}
-        for norm in self.normalization.values():
-            for kind, count in norm.inexact_kind_counts.items():
-                inexact[kind] = inexact.get(kind, 0) + count
         return {
             "schema_version": SCHEMA_VERSION,
             "generated_at": self.started_at.isoformat(),
@@ -210,12 +234,13 @@ class ExtractionResult:
             },
             "span_kinds": {
                 "unknown_raw_types": unknown_kinds,
-                "inexact_contract_projections": inexact,
                 "note": (
-                    "inexact_contract_projections counts spans whose canonical Neatlogs kind "
-                    "has no exact member in contracts.SpanKind, so SpanNode.kind holds a "
-                    "declared projection. The measured kind is on every span under "
-                    "attributes['nl2vf.span_kind']; no span was dropped."
+                    "contracts.SpanKind now carries all 15 receivable kinds plus UNKNOWN, so "
+                    "every recognized kind is represented exactly and no projection is "
+                    "involved. A raw type listed here was not recognized at all: its span is "
+                    "still kept, with kind=UNKNOWN and its raw spelling under "
+                    "attributes['nl2vf.span_type_raw'], so the contract table can be "
+                    "corrected from committed evidence. No span is ever dropped."
                 ),
             },
             "structural_anomalies": {
@@ -247,6 +272,8 @@ class ExtractionResult:
             "manifest_disagreements": list(self.manifest_disagreements),
             "split": self.split.as_record() if self.split else None,
             "unextractable": self.unextractable,
+            "corpus_complete": self.corpus_complete,
+            "transport_losses": list(self.transport_losses),
             "warnings": self.warnings,
         }
 
@@ -311,9 +338,21 @@ def _normalize_one(
     try:
         payload = client.get_trace_context(trace_id)
     except ExtractionError as exc:
-        result.unextractable.append(
-            {"kind": "trace", "trace_id": trace_id, "reason": f"{type(exc).__name__}: {exc}"}
-        )
+        record = {
+            "kind": "trace",
+            "trace_id": trace_id,
+            "reason": f"{type(exc).__name__}: {exc}",
+        }
+        result.unextractable.append(record)
+        # A rate limit or transport fault says nothing about the trace; it says this run did
+        # not finish reading the corpus. Seal nothing from it.
+        if isinstance(exc, McpError):
+            result.transport_losses.append(record)
+            result.warnings.append(
+                f"trace {trace_id} was lost to {type(exc).__name__}, not to its own content. "
+                f"The corpus is INCOMPLETE and must not be sealed; re-run with a larger "
+                f"--rate-limit-interval."
+            )
         return None
 
     provenance = parse_episode_provenance(payload)

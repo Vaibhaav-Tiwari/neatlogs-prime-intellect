@@ -176,6 +176,19 @@ def extract(
     for item in result.unextractable:
         typer.secho(f"NOT extracted: {item}", fg=typer.colors.RED)
 
+    if not result.corpus_complete:
+        typer.secho(
+            f"REFUSING TO SEAL: {len(result.transport_losses)} trace(s) were lost to a rate "
+            f"limit or transport error, not to their own content, so this run did not finish "
+            f"reading the corpus. A split sealed now would be a valid-looking lock over the "
+            f"WRONG corpus (SPEC.md §3 invariant 2). Re-run; the bundles and report above are "
+            f"still written for inspection.",
+            fg=typer.colors.RED,
+        )
+        for loss in result.transport_losses:
+            typer.secho(f"  lost: {loss}", fg=typer.colors.RED)
+        raise typer.Exit(code=3)
+
     plan = result.split
     if plan is None:
         typer.secho(

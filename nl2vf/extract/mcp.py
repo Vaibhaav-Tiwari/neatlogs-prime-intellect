@@ -144,6 +144,10 @@ class NeatlogsMcpClient:
         url: MCP endpoint.
         transport: injectable ``httpx`` transport, for offline tests.
         min_interval_s: floor on the gap between requests, to stay under the rate limiter.
+            Default measured, not guessed: a full 55-trace extraction at ``0.5`` lost 3 traces
+            to an exhausted rate-limit retry budget and produced a split over 52 traces; at
+            ``0.6`` it lost none. ``0.75`` leaves headroom, because the cost of being slow is
+            seconds and the cost of being fast is a silently smaller corpus.
         max_attempts: attempts per call before a rate limit becomes fatal.
         sleeper: injectable sleep, so tests exercise the real backoff without waiting.
     """
@@ -155,8 +159,8 @@ class NeatlogsMcpClient:
         url: str = DEFAULT_MCP_URL,
         transport: httpx.BaseTransport | None = None,
         timeout: float = 90.0,
-        min_interval_s: float = 0.35,
-        max_attempts: int = 5,
+        min_interval_s: float = 0.75,
+        max_attempts: int = 7,
         sleeper: Any = time.sleep,
         rng: random.Random | None = None,
         client: httpx.Client | None = None,

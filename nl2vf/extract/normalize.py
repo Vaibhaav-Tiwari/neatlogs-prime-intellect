@@ -47,10 +47,8 @@ from nl2vf.extract.errors import IncompleteTraceError, SpanTreeError
 from nl2vf.extract.span_kinds import (
     ATTR_CAPTURED_LOGS,
     ATTR_SPAN_KIND,
-    ATTR_SPAN_KIND_EXACT,
     ATTR_SPAN_KIND_SOURCE,
     ATTR_SPAN_TYPE_RAW,
-    CanonicalSpanKind,
     resolve_span_kind,
 )
 
@@ -111,9 +109,13 @@ class NormalizedTrace:
     """Human-readable structural repairs, e.g. ``"dangling parent_span_id"``. Reported, never
     swallowed: an empty list is the only clean extraction."""
     unknown_span_types: list[str] = field(default_factory=list)
-    """Raw ``type`` strings the span-kind table did not recognize. Spans are kept anyway."""
-    inexact_kind_counts: dict[str, int] = field(default_factory=dict)
-    """Canonical kind -> span count, for spans whose contract ``kind`` is a projection."""
+    """Raw ``type`` strings the span-kind table did not recognize.
+
+    Spans are kept anyway, with ``kind=UNKNOWN`` and their raw spelling preserved, because a
+    dropped span is a silently corrupted forensic graph and the server may rename more kinds
+    later. A non-empty list here is a signal to correct the contract table from the committed
+    evidence.
+    """
     span_count_reported: int = 0
     span_count_received: int = 0
 
@@ -316,18 +318,14 @@ def _break_cycles(
 def _build_node(span: Mapping[str, Any], result: NormalizedTrace) -> SpanNode:
     """Build one :class:`SpanNode`, recording the span-kind provenance on it."""
     resolution = resolve_span_kind(span.get("type", span.get("span_type")))
-    if resolution.canonical is None and resolution.raw is not None:
+    if not resolution.is_known and resolution.raw is not None:
         if resolution.raw not in result.unknown_span_types:
             result.unknown_span_types.append(resolution.raw)
-    if resolution.canonical is not None and not resolution.contract_kind_exact:
-        key = resolution.canonical.value
-        result.inexact_kind_counts[key] = result.inexact_kind_counts.get(key, 0) + 1
 
     attributes: dict[str, Any] = {
-        ATTR_SPAN_KIND: resolution.canonical.value if resolution.canonical else None,
+        ATTR_SPAN_KIND: resolution.kind.value,
         ATTR_SPAN_TYPE_RAW: resolution.raw,
         ATTR_SPAN_KIND_SOURCE: resolution.source,
-        ATTR_SPAN_KIND_EXACT: resolution.contract_kind_exact,
     }
     status = span.get("status")
     if status is not None:
@@ -344,7 +342,7 @@ def _build_node(span: Mapping[str, Any], result: NormalizedTrace) -> SpanNode:
     return SpanNode(
         span_id=str(span["span_id"]),
         parent_span_id=str(parent) if parent not in (None, "") else None,
-        kind=resolution.contract_kind,
+        kind=resolution.kind,
         name=name_text,
         # Neatlogs' span payload carries no filepath/lineno on either MCP read path (measured:
         # the only span keys are span_id, parent_span_id, name, type, status, duration_ms,
@@ -371,7 +369,7 @@ def _mirror_captured_logs(nodes: Mapping[str, SpanNode]) -> None:
     consumer can use whichever representation fits.
     """
     for node in nodes.values():
-        if node.attributes.get(ATTR_SPAN_KIND) != CanonicalSpanKind.LOG.value:
+        if node.attributes.get(ATTR_SPAN_KIND) != SpanKind.LOG.value:
             continue
         parent = nodes.get(node.parent_span_id or "")
         if parent is None or parent is node:
@@ -519,7 +517,12 @@ def normalize_trace(
             parent_span_id=None,
             kind=SpanKind.WORKFLOW,
             name=str(payload.get("name") or "nl2vf synthetic root"),
-            attributes={ATTR_SYNTHETIC_ROOT: True, ATTR_SPAN_KIND: None},
+            attributes={
+                ATTR_SYNTHETIC_ROOT: True,
+                ATTR_SPAN_KIND: SpanKind.WORKFLOW.value,
+                ATTR_SPAN_TYPE_RAW: None,
+                ATTR_SPAN_KIND_SOURCE: "synthesized",
+            },
             children=root_nodes,
         )
     else:
