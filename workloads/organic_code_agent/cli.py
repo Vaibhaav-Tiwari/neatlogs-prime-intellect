@@ -23,6 +23,7 @@ from rich.console import Console
 from rich.table import Table
 
 from . import benchmark as bench
+from .agent import DEFAULT_TRIES
 from .config import (
     DEFAULT_CHECKOUT,
     DEFAULT_OUTPUT_DIR,
@@ -163,6 +164,13 @@ def run(
         int,
         typer.Option(help="Agent turn cap (a runaway guard, not a hint)."),
     ] = 40,
+    tries: Annotated[
+        int,
+        typer.Option(
+            help="Attempts per exercise. 2 matches upstream aider (one retry with the "
+            "test output fed back); 1 is the stricter single-attempt protocol."
+        ),
+    ] = DEFAULT_TRIES,
     clone: Annotated[
         bool,
         typer.Option(help="Clone the benchmark if it is not present."),
@@ -210,6 +218,7 @@ def run(
         limit=limit,
         keep_workspaces=keep_workspaces,
         verify_traces=verify_traces,
+        tries=tries,
         harness_spec_version=_harness_spec_version(),
     )
     agent = ClaudeCodeAgent(model=model, max_turns=max_turns)
@@ -217,7 +226,11 @@ def run(
 
     console.print(f"[bold]subset rule:[/bold] {bench.subset_rule(limit)}")
     console.print(f"[bold]agent:[/bold] {agent.agent_id} {agent.version()} model={model}")
-    console.print(f"[bold]episodes:[/bold] {len(tasks)}  ->  {config.manifest_path}")
+    console.print(
+        f"[bold]episodes:[/bold] {len(tasks)}  tries={tries}"
+        f"{' (upstream parity)' if tries == DEFAULT_TRIES else ' (single attempt)'}"
+        f"  ->  {config.manifest_path}"
+    )
 
     reader_cm = NeatlogsReader(api_key) if verify_traces else None
     reader = reader_cm.__enter__() if reader_cm is not None else None

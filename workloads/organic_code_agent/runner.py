@@ -38,7 +38,14 @@ from typing import Any
 from nl2vf.contracts import TokenUsage
 
 from . import benchmark as bench
-from .agent import AgentRun, CodingAgent, ToolSchemaContaminationError, build_prompt
+from .agent import (
+    DEFAULT_TRIES,
+    AgentRun,
+    CodingAgent,
+    ToolSchemaContaminationError,
+    build_prompt,
+    build_retry_prompt,
+)
 from .episode import EpisodeManifest, EpisodeRecord, new_episode_id, write_episode_artifact
 from .tracing import (
     NeatlogsReader,
@@ -60,6 +67,8 @@ class RunnerConfig:
     python_executable: str = sys.executable
     keep_workspaces: bool = False
     verify_traces: bool = True
+    tries: int = DEFAULT_TRIES
+    """Attempts per exercise. Upstream's default is 2 (one retry with the test output)."""
     trace_verify_attempts: int = 6
     trace_verify_delay_s: float = 5.0
     """Spans are batched in the SDK and finalized asynchronously by the backend.
@@ -98,6 +107,15 @@ class RunnerConfig:
 
 
 @dataclass
+class _Attempt:
+    """One attempt within an episode: the agent ran, then the benchmark graded it."""
+
+    number: int
+    agent_run: AgentRun
+    score: bench.ScoreResult
+
+
+@dataclass
 class _EpisodeState:
     """What the WORKFLOW span body observed. Populated in place, read after the span closes."""
 
@@ -106,7 +124,16 @@ class _EpisodeState:
     workspace_files: list[str] = field(default_factory=list)
     agent_run: AgentRun | None = None
     score: bench.ScoreResult | None = None
+    attempts: list[_Attempt] = field(default_factory=list)
     harness_error: str | None = None
+
+    @property
+    def total_cost_usd(self) -> float:
+        return sum(a.agent_run.cost_usd for a in self.attempts)
+
+    @property
+    def total_tool_calls(self) -> int:
+        return sum(len(a.agent_run.tool_calls) for a in self.attempts)
 
 
 class EpisodeRunner:
@@ -200,14 +227,59 @@ class EpisodeRunner:
 
             try:
                 self._setup(task, workspace, state)
-                state.agent_run = self._run_agent(task, prompt, workspace)
-                solution = bench.collect_solution(task, workspace)
-                state.score = self._score(task, solution)
+                self._attempt_loop(task, prompt, workspace, state)
             finally:
                 if cleanup:
                     shutil.rmtree(parent, ignore_errors=True)
 
         return body
+
+    def _attempt_loop(
+        self,
+        task: bench.BenchmarkTask,
+        prompt: str,
+        workspace: Path,
+        state: _EpisodeState,
+    ) -> None:
+        """Run up to ``tries`` attempts, matching upstream's retry protocol.
+
+        ``aider/benchmark/benchmark.py:848-906``: a ``for i in range(tries)`` loop that
+        runs the coder, runs the unit tests, **breaks on success**, and otherwise sets
+        ``instructions`` to the test output followed by the ``test_failures`` template.
+        Upstream's default is ``--tries 2`` (line 200).
+
+        The attempt happens in the **same workspace**, so the agent sees the code it wrote,
+        and resumes the **same session**, which is the equivalent of upstream continuing
+        with one shared coder. Scoring is still a fresh sandbox with pristine tests every
+        time: a retry gets the agent's own code back, never the graded copy.
+        """
+        tries = max(1, self.config.tries)
+        resume: str | None = None
+
+        for attempt in range(1, tries + 1):
+            run = self._run_agent(task, prompt, workspace, attempt=attempt, resume=resume)
+            solution = bench.collect_solution(task, workspace)
+            score = self._score(task, solution, attempt=attempt)
+
+            state.attempts.append(_Attempt(number=attempt, agent_run=run, score=score))
+            state.agent_run = run
+            state.score = score
+
+            if score.passed:
+                break
+            if attempt < tries:
+                # The test output, then upstream's template -- the task statement is not
+                # repeated, because the resumed conversation still carries it.
+                prompt = build_retry_prompt(score.feedback_output, task.solution_files)
+                resume = run.session_id or None
+                self.emitter.log(
+                    "attempt {n} failed ({summary}); retrying with the test output",
+                    level="info",
+                    n=attempt,
+                    summary=score.summary,
+                    feedback_chars=len(score.feedback_output),
+                    resuming=bool(resume),
+                )
 
     def _setup(self, task: bench.BenchmarkTask, workspace: Path, state: _EpisodeState) -> None:
         def body(**_: Any) -> dict[str, Any]:
@@ -229,7 +301,15 @@ class EpisodeRunner:
             inputs={"task_slug": task.slug, "solution_files": list(task.solution_files)},
         )
 
-    def _run_agent(self, task: bench.BenchmarkTask, prompt: str, workspace: Path) -> AgentRun:
+    def _run_agent(
+        self,
+        task: bench.BenchmarkTask,
+        prompt: str,
+        workspace: Path,
+        *,
+        attempt: int = 1,
+        resume: str | None = None,
+    ) -> AgentRun:
         """Run the agent.
 
         When the agent carries its own Neatlogs instrumentation (the real
@@ -239,13 +319,25 @@ class EpisodeRunner:
         to the tree production emits.
         """
         if getattr(self.agent, "self_instruments", False):
-            run = self.agent.run(prompt=prompt, workspace=workspace, task_slug=task.slug)
-            self._check_tool_schema(run)
-            self._log_agent_summary(run)
+            run = self.agent.run(
+                prompt=prompt,
+                workspace=workspace,
+                task_slug=task.slug,
+                resume_session=resume,
+            )
+            # Checked on EVERY attempt: the retry is a second agent invocation, which is a
+            # fresh opportunity for host configuration to leak in.
+            self._check_tool_schema(run, attempt=attempt)
+            self._log_agent_summary(run, attempt=attempt)
             return run
 
         def body(**_: Any) -> AgentRun:
-            run = self.agent.run(prompt=prompt, workspace=workspace, task_slug=task.slug)
+            run = self.agent.run(
+                prompt=prompt,
+                workspace=workspace,
+                task_slug=task.slug,
+                resume_session=resume,
+            )
             for call in run.tool_calls:
                 # `output=call.output` binds the value now; a bare closure over `call`
                 # would read whatever the loop variable happens to hold later.
@@ -256,19 +348,20 @@ class EpisodeRunner:
                     inputs={"tool_use_id": call.tool_use_id, "input": call.input},
                     tool_name=call.name,
                 )
-            self._log_agent_summary(run)
+            self._check_tool_schema(run, attempt=attempt)
+            self._log_agent_summary(run, attempt=attempt)
             return run
 
         return self.emitter.span(
             "AGENT",
-            f"agent:{self.agent.agent_id}",
+            f"agent:{self.agent.agent_id}:attempt-{attempt}",
             body,
-            inputs={"task_slug": task.slug},
+            inputs={"task_slug": task.slug, "attempt": attempt},
             role="coding agent",
             goal=f"solve benchmark task {task.slug}",
         )
 
-    def _check_tool_schema(self, run: AgentRun) -> None:
+    def _check_tool_schema(self, run: AgentRun, *, attempt: int = 1) -> None:
         """Record the agent's effective environment, and refuse a contaminated one.
 
         The measured failure this guards against is silent: with SDK defaults the agent
@@ -283,8 +376,10 @@ class EpisodeRunner:
             return
 
         self.emitter.log(
-            "agent environment tools={tools} mcp={mcp} dirs={dirs} slash={slash} skills={skills}",
+            "attempt {attempt} environment tools={tools} mcp={mcp} dirs={dirs} "
+            "slash={slash} skills={skills}",
             level="info",
+            attempt=attempt,
             tools=run.effective_tools,
             mcp=run.effective_mcp_servers,
             dirs=run.effective_additional_directories,
@@ -299,14 +394,16 @@ class EpisodeRunner:
         problems = run.tool_schema_problems(declared)
         if problems:
             raise ToolSchemaContaminationError(
-                "the agent did not run with the declared tool schema: " + "; ".join(problems)
+                f"attempt {attempt}: the agent did not run with the declared tool "
+                f"schema: " + "; ".join(problems)
             )
 
-    def _log_agent_summary(self, run: AgentRun) -> None:
+    def _log_agent_summary(self, run: AgentRun, *, attempt: int = 1) -> None:
         """Record measured per-tool wall-clock, which the native TOOL spans cannot carry."""
         self.emitter.log(
-            "agent finished turns={turns} tools={tools} cost_usd={cost} ok={ok}",
+            "attempt {attempt} finished turns={turns} tools={tools} cost_usd={cost} ok={ok}",
             level="info" if run.ok else "error",
+            attempt=attempt,
             turns=run.num_turns,
             tools=len(run.tool_calls),
             cost=round(run.cost_usd, 6),
@@ -355,7 +452,13 @@ class EpisodeRunner:
             self._expected_cache[task.slug] = expected
         return expected
 
-    def _score(self, task: bench.BenchmarkTask, solution: dict[str, str]) -> bench.ScoreResult:
+    def _score(
+        self,
+        task: bench.BenchmarkTask,
+        solution: dict[str, str],
+        *,
+        attempt: int = 1,
+    ) -> bench.ScoreResult:
         """Score in a fresh sandbox with pristine, benchmark-owned tests."""
 
         def chain(**_: Any) -> bench.ScoreResult:
@@ -398,9 +501,9 @@ class EpisodeRunner:
 
         return self.emitter.span(
             "CHAIN",
-            "score:benchmark_tests",
+            f"score:benchmark_tests:attempt-{attempt}",
             chain,
-            inputs={"task_slug": task.slug},
+            inputs={"task_slug": task.slug, "attempt": attempt},
             tags=["scoring", "benchmark-owned"],
         )
 
@@ -442,16 +545,26 @@ class EpisodeRunner:
             wall_clock_s=round(wall_clock, 3),
             agent_duration_s=round(run.duration_s, 3) if run else 0.0,
             scoring_duration_s=round(score.duration_s, 3) if score else 0.0,
-            cost_usd=run.cost_usd if run else 0.0,
+            tries=max(1, self.config.tries),
+            attempts_used=max(1, len(state.attempts)),
+            attempt_outcomes=[
+                "passed" if a.score.passed else "failed" for a in state.attempts
+            ],
+            resolved_on_retry=(
+                len(state.attempts) > 1
+                and not state.attempts[0].score.passed
+                and state.attempts[-1].score.passed
+            ),
+            cost_usd=state.total_cost_usd if state.attempts else (run.cost_usd if run else 0.0),
             tokens=TokenUsage(
                 prompt_tokens=run.input_tokens if run else 0,
                 completion_tokens=run.output_tokens if run else 0,
+                cache_read_input_tokens=run.cache_read_tokens if run else 0,
+                cache_creation_input_tokens=run.cache_creation_tokens if run else 0,
             ),
-            cache_read_tokens=run.cache_read_tokens if run else 0,
-            cache_creation_tokens=run.cache_creation_tokens if run else 0,
             harness_spec_version=self.config.harness_spec_version,
             agent_turns=run.num_turns if run else 0,
-            agent_tool_calls=len(run.tool_calls) if run else 0,
+            agent_tool_calls=state.total_tool_calls if state.attempts else 0,
             agent_tool_counts=run.tool_name_counts() if run else {},
             agent_stop_reason=run.stop_reason if run else None,
             agent_error=run.error if run else None,
@@ -519,6 +632,22 @@ class EpisodeRunner:
                 "prompt_sha256": state.prompt_sha256,
                 "workspace_files": state.workspace_files,
                 "agent_run": state.agent_run.to_dict() if state.agent_run else None,
+                "attempts": [
+                    {
+                        "number": a.number,
+                        "agent_run": a.agent_run.to_dict(),
+                        "score": {
+                            "passed": a.score.passed,
+                            "returncode": a.score.returncode,
+                            "summary": a.score.summary,
+                            "timed_out": a.score.timed_out,
+                            "verdict_problems": a.score.verdict_problems,
+                            "failed_tests": a.score.failed_tests,
+                            "feedback_chars": len(a.score.feedback_output),
+                        },
+                    }
+                    for a in state.attempts
+                ],
                 "score": {
                     "passed": score.passed,
                     "returncode": score.returncode,

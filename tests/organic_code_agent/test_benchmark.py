@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from organic_code_agent import benchmark as bench
+from workloads.organic_code_agent import benchmark as bench
 
 PY = sys.executable
 
@@ -138,7 +138,7 @@ class TestOracleContainment:
         assert "return a + b" not in stub
 
     def test_prompt_contains_no_solution_text(self, adder_task) -> None:
-        from organic_code_agent.agent import build_prompt
+        from workloads.organic_code_agent.agent import build_prompt
 
         prompt = build_prompt(bench.read_instructions(adder_task), adder_task.solution_files)
         assert "UNIQUE_REFERENCE_SOLUTION_MARKER" not in prompt
@@ -147,7 +147,7 @@ class TestOracleContainment:
 
     def test_prompt_leaks_no_test_assertion_text(self, adder_task) -> None:
         """The suite is withheld, so none of its assertions may appear in the prompt."""
-        from organic_code_agent.agent import build_prompt
+        from workloads.organic_code_agent.agent import build_prompt
 
         prompt = build_prompt(bench.read_instructions(adder_task), adder_task.solution_files)
         suite = (adder_task.source_dir / "tiny_adder_test.py").read_text(encoding="utf-8")

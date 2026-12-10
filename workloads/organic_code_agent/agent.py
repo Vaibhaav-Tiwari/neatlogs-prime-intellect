@@ -117,6 +117,8 @@ class AgentRun:
     effective_agents: list[str] = field(default_factory=list)
     effective_plugins: list[str] = field(default_factory=list)
     cli_version: str = ""
+    session_id: str = ""
+    """Captured so a retry can ``resume`` this conversation, as upstream's shared coder does."""
 
     @property
     def total_tokens(self) -> int:
@@ -176,7 +178,14 @@ class CodingAgent(Protocol):
 
     def version(self) -> str: ...
 
-    def run(self, *, prompt: str, workspace: Path, task_slug: str) -> AgentRun: ...
+    def run(
+        self,
+        *,
+        prompt: str,
+        workspace: Path,
+        task_slug: str,
+        resume_session: str | None = None,
+    ) -> AgentRun: ...
 
 
 def resolve_agent_executable(executable: str = "claude") -> tuple[str, str]:
@@ -253,6 +262,31 @@ cannot see the suite, so the stub's signatures are the only statement of the con
 """
 
 
+TEST_FAILURES_PROMPT = """
+####
+
+See the testing errors above.
+The tests are correct, don't try and change them.
+Fix the code in {file_list} to resolve the errors.
+"""
+"""Verbatim from ``aider/benchmark/prompts.py`` (``test_failures``).
+
+Used for the retry attempt. Upstream builds the follow-up message as the test output
+followed by this template (``aider/benchmark/benchmark.py:904-906``:
+``instructions = errors`` then ``instructions += prompts.test_failures.format(...)``), so
+the original task statement is **not** repeated -- the conversation carries it.
+"""
+
+DEFAULT_TRIES = 2
+"""Attempts per exercise, matching upstream's ``--tries`` default of 2
+(``aider/benchmark/benchmark.py:200``). Attempt 2 happens only if attempt 1 fails."""
+
+
+def build_retry_prompt(test_output: str, solution_files: tuple[str, ...]) -> str:
+    """The follow-up message for a retry: the test output, then upstream's template."""
+    return test_output + TEST_FAILURES_PROMPT.format(file_list=" ".join(solution_files))
+
+
 def build_prompt(instructions: str, solution_files: tuple[str, ...]) -> str:
     """The episode prompt: the benchmark's own task statement plus upstream's addendum.
 
@@ -292,12 +326,27 @@ class ClaudeCodeAgent:
             self._version = claude_code_version(self.executable)
         return self._version
 
-    def run(self, *, prompt: str, workspace: Path, task_slug: str) -> AgentRun:
+    def run(
+        self,
+        *,
+        prompt: str,
+        workspace: Path,
+        task_slug: str,
+        resume_session: str | None = None,
+    ) -> AgentRun:
         import anyio
 
-        return anyio.run(self._run_async, prompt, str(workspace), task_slug)
+        return anyio.run(
+            self._run_async, prompt, str(workspace), task_slug, resume_session
+        )
 
-    async def _run_async(self, prompt: str, workspace: str, task_slug: str) -> AgentRun:
+    async def _run_async(
+        self,
+        prompt: str,
+        workspace: str,
+        task_slug: str,
+        resume_session: str | None = None,
+    ) -> AgentRun:
         # Imported here, after neatlogs.init() has patched the module. Called as a module
         # attribute below so the lookup also happens post-patch.
         import claude_agent_sdk
@@ -321,6 +370,9 @@ class ClaudeCodeAgent:
             agents={},
             plugins=[],
             extra_args={"disable-slash-commands": None, "strict-mcp-config": None},
+            # Upstream's retry continues the same coder, so the model still sees its own
+            # previous reasoning. Resuming the session is the equivalent here.
+            resume=resume_session or None,
         )
 
         pending: dict[str, ToolCall] = {}
@@ -365,6 +417,7 @@ class ClaudeCodeAgent:
                 for p in (data.get("plugins") or [])
             )
             run.cli_version = str(data.get("claude_code_version") or "")
+            run.session_id = str(data.get("session_id") or "")
 
         elif name == "AssistantMessage":
             if getattr(message, "model", None):
@@ -401,6 +454,8 @@ class ClaudeCodeAgent:
                     call.output = _stringify(block.content)
 
         elif name == "ResultMessage":
+            if getattr(message, "session_id", None):
+                run.session_id = str(message.session_id)
             run.num_turns = int(getattr(message, "num_turns", 0) or 0)
             run.duration_api_ms = int(getattr(message, "duration_api_ms", 0) or 0)
             run.stop_reason = getattr(message, "stop_reason", None) or getattr(
@@ -468,6 +523,9 @@ class ReplayAgent:
 
     def __init__(self, transcripts: dict[str, dict[str, Any]]) -> None:
         self._transcripts = transcripts
+        self._calls: dict[str, int] = {}
+        self.resumed: list[str | None] = []
+        """Session id passed on each call, so tests can assert the retry resumed."""
 
     @classmethod
     def from_dir(cls, directory: Path) -> ReplayAgent:
@@ -486,21 +544,42 @@ class ReplayAgent:
         }
         return f"replay({','.join(sorted(versions))})"
 
-    def run(self, *, prompt: str, workspace: Path, task_slug: str) -> AgentRun:
+    def run(
+        self,
+        *,
+        prompt: str,
+        workspace: Path,
+        task_slug: str,
+        resume_session: str | None = None,
+    ) -> AgentRun:
         transcript = self._transcripts.get(task_slug)
         if transcript is None:
             raise AgentError(f"no recorded transcript for task {task_slug!r}")
 
-        for name, text in (transcript.get("workspace_writes") or {}).items():
+        # A transcript may record several attempts, so the retry protocol can be exercised
+        # offline: attempt N is replayed on the Nth call for this task. A single-attempt
+        # transcript (no "attempts" key) is used for every call, which keeps the older
+        # fixtures valid.
+        attempts = transcript.get("attempts")
+        if attempts:
+            index = min(self._calls.get(task_slug, 0), len(attempts) - 1)
+            source = attempts[index]
+        else:
+            source = transcript
+        self._calls[task_slug] = self._calls.get(task_slug, 0) + 1
+
+        for name, text in (source.get("workspace_writes") or {}).items():
             target = Path(workspace) / Path(name).name
             target.write_text(text, encoding="utf-8")
 
-        observed = dict(transcript.get("run") or {})
+        observed = dict(source.get("run") or {})
         run = AgentRun(
             agent_version=transcript.get("agent", {}).get("version", "unknown"),
             model=transcript.get("agent", {}).get("model", ""),
             **{k: v for k, v in observed.items() if k in AgentRun.__dataclass_fields__},
         )
-        run.tool_calls = [ToolCall(**call) for call in transcript.get("tool_calls") or []]
+        run.tool_calls = [ToolCall(**call) for call in source.get("tool_calls") or []]
         run.message_count = observed.get("message_count", len(run.tool_calls) * 2 + 2)
+        run.session_id = run.session_id or f"replay-{task_slug}"
+        self.resumed.append(resume_session)
         return run

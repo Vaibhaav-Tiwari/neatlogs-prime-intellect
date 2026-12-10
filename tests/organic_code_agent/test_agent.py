@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from organic_code_agent.agent import (
+from workloads.organic_code_agent.agent import (
     DEFAULT_ALLOWED_TOOLS,
     DEFAULT_DISALLOWED_TOOLS,
     PLACEHOLDER_API_KEY,
@@ -226,7 +226,7 @@ class TestBuildPrompt:
         assert "will grade you" not in lowered
 
     def test_uses_upstreams_addendum_verbatim(self) -> None:
-        from organic_code_agent.agent import INSTRUCTIONS_ADDENDUM
+        from workloads.organic_code_agent.agent import INSTRUCTIONS_ADDENDUM
 
         prompt = build_prompt("Implement add.", ("a.py", "b.py"))
         assert prompt.endswith(INSTRUCTIONS_ADDENDUM.format(file_list="a.py b.py"))
@@ -474,7 +474,7 @@ class TestExecutableResolution:
     """The SDK prefers its own bundled CLI, and the two versions really do differ here."""
 
     def test_prefers_the_bundled_cli_over_path(self) -> None:
-        from organic_code_agent.agent import resolve_agent_executable
+        from workloads.organic_code_agent.agent import resolve_agent_executable
 
         path, source = resolve_agent_executable()
         assert source == "bundled"
@@ -482,7 +482,7 @@ class TestExecutableResolution:
         assert Path(path).is_file()
 
     def test_version_records_which_binary_it_came_from(self) -> None:
-        from organic_code_agent.agent import claude_code_version
+        from workloads.organic_code_agent.agent import claude_code_version
 
         version = claude_code_version()
         assert version.endswith("(bundled CLI)")
@@ -492,14 +492,14 @@ class TestExecutableResolution:
         """Regression: reading the version from PATH records a binary that never ran."""
         import subprocess as sp
 
-        from organic_code_agent.agent import claude_code_version, resolve_agent_executable
+        from workloads.organic_code_agent.agent import claude_code_version, resolve_agent_executable
 
         bundled_path, _ = resolve_agent_executable()
         bundled = sp.run([bundled_path, "--version"], capture_output=True, text=True).stdout.strip()
         assert claude_code_version().startswith(bundled)
 
     def test_missing_binary_is_reported(self) -> None:
-        from organic_code_agent.agent import resolve_agent_executable
+        from workloads.organic_code_agent.agent import resolve_agent_executable
 
         with pytest.raises(AgentError, match="neither bundled .* nor on PATH"):
             resolve_agent_executable("definitely-not-a-real-binary-xyz")

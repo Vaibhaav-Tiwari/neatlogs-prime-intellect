@@ -17,7 +17,7 @@ import pytest
 from pydantic import ValidationError
 
 from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
-from organic_code_agent.episode import (
+from workloads.organic_code_agent.episode import (
     EpisodeManifest,
     EpisodeRecord,
     audit_tool_call_evidence,
@@ -40,6 +40,7 @@ def make_record(
     cost: float = 0.01,
     prompt_tokens: int = 10,
     completion_tokens: int = 20,
+    cache_read: int = 0,
 ) -> EpisodeRecord:
     return EpisodeRecord(
         episode_id=episode_id or f"20261210T120000Z-{slug}",
@@ -62,7 +63,11 @@ def make_record(
         agent_duration_s=0.8,
         scoring_duration_s=0.2,
         cost_usd=cost,
-        tokens=TokenUsage(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens),
+        tokens=TokenUsage(
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            cache_read_input_tokens=cache_read,
+        ),
     )
 
 
@@ -276,6 +281,11 @@ class TestSummarize:
         stats = summarize([make_record("a", prompt_tokens=41, completion_tokens=288)])
         assert stats["total_prompt_tokens"] == 41
         assert stats["total_completion_tokens"] == 288
+
+    def test_cache_tokens_come_from_the_shared_contract(self) -> None:
+        """TokenUsage now carries them, so the workload keeps no local copies."""
+        stats = summarize([make_record("a", cache_read=18044), make_record("b", cache_read=9002)])
+        assert stats["total_cache_read_tokens"] == 27046
 
 
 class TestOracleAccessAudit:

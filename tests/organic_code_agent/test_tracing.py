@@ -12,6 +12,8 @@ nothing, so each has an explicit failing-path test.
 
 from __future__ import annotations
 
+import inspect
+import re
 import sys
 import types
 from typing import Any
@@ -19,7 +21,7 @@ from typing import Any
 import httpx
 import pytest
 
-from organic_code_agent.tracing import (
+from workloads.organic_code_agent.tracing import (
     VALID_SPAN_KINDS,
     WORKFLOW_NAME,
     NeatlogsEmitter,
@@ -71,39 +73,49 @@ def _fake_neatlogs(
 
 
 class TestSpanKinds:
-    def test_exactly_the_seven_the_sdk_accepts(self) -> None:
-        assert VALID_SPAN_KINDS == {
-            "WORKFLOW",
-            "AGENT",
-            "CHAIN",
-            "TOOL",
-            "RETRIEVER",
-            "EMBEDDING",
-            "MCP_TOOL",
-        }
+    def test_comes_from_the_shared_contract_not_a_local_copy(self) -> None:
+        from nl2vf.contracts import DECORATOR_ACCEPTED_KINDS
 
-    @pytest.mark.parametrize("kind", ["LLM", "GUARDRAIL"])
-    def test_llm_and_guardrail_are_refused(self, kind: str) -> None:
-        """They are in the normalized read-side vocabulary but are NOT emittable."""
+        assert VALID_SPAN_KINDS == {k.value for k in DECORATOR_ACCEPTED_KINDS}
+        assert len(VALID_SPAN_KINDS) == 12
+
+    def test_the_sdk_really_accepts_all_twelve(self) -> None:
+        """Guards against the error this module once shipped.
+
+        An earlier version hard-coded seven kinds, taken from the decorator's docstring.
+        Its runtime ``valid_kinds`` set accepts twelve. Read the implementation, not the
+        prose -- so this asserts against the SDK itself.
+        """
+        import neatlogs.decorators.orchestration as orch
+
+        source = inspect.getsource(orch)
+        start = source.index("valid_kinds = {")
+        sdk_kinds = set(re.findall(r'"([A-Z_]+)"', source[start : source.index("}", start)]))
+        assert sdk_kinds == VALID_SPAN_KINDS
+
+    def test_guardrail_is_emittable_and_llm_is_not(self) -> None:
+        """GUARDRAIL is valid (my earlier claim that it was not is retracted in SPEC §9.21)."""
         emitter = RecordingEmitter()
+        emitter.span("GUARDRAIL", "check", lambda **_: None)
+        assert emitter.roots[0].kind == "GUARDRAIL"
+
         with pytest.raises(TracingError, match="not a valid neatlogs span kind"):
-            emitter.span(kind, "x", lambda **_: None)
+            emitter.span("LLM", "x", lambda **_: None)
 
-    def test_contracts_spankind_is_a_superset_of_what_we_may_emit(self) -> None:
-        """Document the relationship rather than let the two drift apart silently."""
-        from nl2vf.contracts import SpanKind
+    def test_llm_is_receivable_but_not_emittable(self) -> None:
+        """The asymmetry is the real rule: LLM spans come from auto-instrumentation."""
+        from nl2vf.contracts import RECEIVABLE_KINDS, SpanKind
 
-        read_side = {k.value for k in SpanKind}
-        assert {"LLM", "GUARDRAIL"} <= read_side
-        assert not {"LLM", "GUARDRAIL"} & VALID_SPAN_KINDS
-        assert {"WORKFLOW", "AGENT", "TOOL", "RETRIEVER"} <= VALID_SPAN_KINDS
+        receivable = {str(getattr(k, "value", k)) for k in RECEIVABLE_KINDS}
+        assert SpanKind.LLM.value in receivable
+        assert SpanKind.LLM.value not in VALID_SPAN_KINDS
 
     def test_workflow_name_is_the_stable_agreed_value(self) -> None:
         assert WORKFLOW_NAME == "nl2vf_organic_code_agent"
 
     def test_workload_id_matches_the_shared_contract(self) -> None:
         from nl2vf.contracts import WorkloadId
-        from organic_code_agent.tracing import WORKLOAD_ID
+        from workloads.organic_code_agent.tracing import WORKLOAD_ID
 
         assert WORKLOAD_ID == WorkloadId.ORGANIC_CODE_AGENT.value
 
@@ -292,6 +304,24 @@ class TestVerifyTraceRetrievable:
         with pytest.raises(TraceVerificationInconclusive, match="status is unknown"):
             verify_trace_retrievable(_StubReader(httpx.ReadTimeout("slow")), "t1")
 
+    def test_endpoint_404_is_inconclusive_not_a_missing_trace(self) -> None:
+        """A missing trace arrives as a 200 with trace_id=null; a 404 is a stale session.
+
+        Measured: three complete traces (31 spans each) were reported as unretrievable
+        because the long-lived MCP session outlived its TTL once episodes got longer.
+        """
+        request = httpx.Request("POST", "https://example.invalid")
+        error = httpx.HTTPStatusError(
+            "boom", request=request, response=httpx.Response(404, request=request)
+        )
+        with pytest.raises(TraceVerificationInconclusive, match="HTTP 404"):
+            verify_trace_retrievable(_StubReader(error), "t1")
+
+    def test_a_genuinely_missing_trace_still_is_a_real_verdict(self) -> None:
+        """The payload path, not the HTTP path, is how absence is reported."""
+        with pytest.raises(TraceNotRetrievableError, match="not found in the project"):
+            verify_trace_retrievable(_StubReader({"trace_id": None}), "t1")
+
     @pytest.mark.parametrize("status", [429, 500, 503])
     def test_rate_limit_and_server_errors_are_inconclusive(self, status: int) -> None:
         """Measured: a 429 once flagged a trace that was in fact complete (23 spans)."""
@@ -302,9 +332,9 @@ class TestVerifyTraceRetrievable:
         with pytest.raises(TraceVerificationInconclusive, match=f"HTTP {status}"):
             verify_trace_retrievable(_StubReader(error), "t1")
 
-    @pytest.mark.parametrize("status", [401, 403, 404])
-    def test_client_errors_are_a_real_verdict(self, status: int) -> None:
-        """A credential or missing-resource error is about the trace, not the reader."""
+    @pytest.mark.parametrize("status", [401, 403])
+    def test_only_auth_failures_are_a_real_verdict(self, status: int) -> None:
+        """Nothing can be read at all under a rejected credential, so that is actionable."""
         request = httpx.Request("POST", "https://example.invalid")
         error = httpx.HTTPStatusError(
             "boom", request=request, response=httpx.Response(status, request=request)
@@ -347,6 +377,83 @@ class TestVerifyTraceRetrievable:
         assert "workflow is" in message
         assert "not informative" in message
         assert "root_span_count" in message
+
+
+class TestStaleSessionRecovery:
+    """A stale `mcp-session-id` must be re-established, not reported as a failure."""
+
+    def _reader(self, handler):
+        reader = NeatlogsReader("key")
+        reader._client = httpx.Client(transport=httpx.MockTransport(handler))
+        reader._initialize()
+        return reader
+
+    def test_a_session_404_is_retried_after_reinitialising(self) -> None:
+        state = {"calls": 0, "inits": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = request.read().decode()
+            if '"initialize"' in body:
+                state["inits"] += 1
+                return httpx.Response(
+                    200,
+                    text='data: {"result":{}}\n',
+                    headers={"mcp-session-id": f"s{state['inits']}"},
+                )
+            if '"notifications/initialized"' in body:
+                return httpx.Response(202, text="")
+            state["calls"] += 1
+            if state["calls"] == 1:  # stale session on the first tool call
+                return httpx.Response(404, text="no such session")
+            return httpx.Response(
+                200,
+                text='data: {"result":{"content":[{"text":"{\\"trace_id\\":\\"t1\\"}"}]}}\n',
+            )
+
+        reader = self._reader(handler)
+        assert reader.get_trace_context("t1") == {"trace_id": "t1"}
+        assert reader.reinitialized == 1
+        assert state["inits"] == 2  # re-established
+        assert reader._session_id == "s2"
+        reader.close()
+
+    def test_a_persistent_404_eventually_surfaces(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = request.read().decode()
+            if '"initialize"' in body:
+                return httpx.Response(
+                    200, text='data: {"result":{}}\n', headers={"mcp-session-id": "s"}
+                )
+            if '"notifications/initialized"' in body:
+                return httpx.Response(202, text="")
+            return httpx.Response(404, text="gone")
+
+        reader = self._reader(handler)
+        with pytest.raises(httpx.HTTPStatusError):
+            reader.get_trace_context("t1")
+        assert reader.reinitialized == 1  # retried exactly once, not forever
+        reader.close()
+
+    def test_other_statuses_are_not_retried(self) -> None:
+        state = {"calls": 0}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            body = request.read().decode()
+            if '"initialize"' in body:
+                return httpx.Response(
+                    200, text='data: {"result":{}}\n', headers={"mcp-session-id": "s"}
+                )
+            if '"notifications/initialized"' in body:
+                return httpx.Response(202, text="")
+            state["calls"] += 1
+            return httpx.Response(429, text="slow down")
+
+        reader = self._reader(handler)
+        with pytest.raises(httpx.HTTPStatusError):
+            reader.get_trace_context("t1")
+        assert reader.reinitialized == 0
+        assert state["calls"] == 1
+        reader.close()
 
 
 class TestNeatlogsReader:

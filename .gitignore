@@ -18,8 +18,15 @@ dist/
 workloads/organic_code_agent/uv.lock
 # Episode outputs: the append-only manifest IS a deliverable and is committed; the bulky
 # per-episode artifacts and the agent workspaces are working material and are not.
+# Two corpora are kept: `runs/` is upstream-parity (tries=2) and
+# `runs-single-attempt/` is the stricter tries=1 protocol. The delta between them
+# measures how many Exercism failures are underspecification rather than reasoning, so
+# neither is overwritten by the other.
 workloads/organic_code_agent/runs/*
+workloads/organic_code_agent/runs-single-attempt/*
 !workloads/organic_code_agent/runs/episodes.jsonl
+!workloads/organic_code_agent/runs-single-attempt/episodes.jsonl
 # The reference-solution audit's evidence is committed too, so a third party can re-run
 # `organic-code-agent audit` without re-running the episodes.
 !workloads/organic_code_agent/runs/tool_calls.jsonl
+!workloads/organic_code_agent/runs-single-attempt/tool_calls.jsonl

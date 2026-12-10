@@ -44,7 +44,7 @@ def transcripts(transcripts_dir: Path) -> dict[str, dict]:
 
 @pytest.fixture
 def adder_task(fixture_checkout: Path):
-    from organic_code_agent import benchmark as bench
+    from workloads.organic_code_agent import benchmark as bench
 
     return bench.load_task(
         fixture_checkout / "python" / "exercises" / "practice" / "tiny-adder"
@@ -53,7 +53,7 @@ def adder_task(fixture_checkout: Path):
 
 @pytest.fixture
 def multi_task(fixture_checkout: Path):
-    from organic_code_agent import benchmark as bench
+    from workloads.organic_code_agent import benchmark as bench
 
     return bench.load_task(
         fixture_checkout / "python" / "exercises" / "practice" / "tiny-multi"

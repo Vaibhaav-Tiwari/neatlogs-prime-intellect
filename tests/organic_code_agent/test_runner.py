@@ -17,11 +17,11 @@ from typing import Any
 
 import pytest
 
-from organic_code_agent import benchmark as bench
-from organic_code_agent.agent import AgentError, AgentRun, ReplayAgent
-from organic_code_agent.episode import EpisodeManifest
-from organic_code_agent.runner import EpisodeRunner, RunnerConfig
-from organic_code_agent.tracing import RecordingEmitter, TracingError
+from workloads.organic_code_agent import benchmark as bench
+from workloads.organic_code_agent.agent import AgentError, AgentRun, ReplayAgent
+from workloads.organic_code_agent.episode import EpisodeManifest
+from workloads.organic_code_agent.runner import EpisodeRunner, RunnerConfig
+from workloads.organic_code_agent.tracing import RecordingEmitter, TracingError
 
 
 @pytest.fixture
@@ -77,7 +77,8 @@ class TestPassingControl:
         assert record.cost_usd == pytest.approx(0.0344)
         assert record.tokens.prompt_tokens == 41
         assert record.tokens.completion_tokens == 288
-        assert record.cache_creation_tokens == 21522
+        assert record.tokens.cache_creation_input_tokens == 21522
+        assert record.tokens.cache_read_input_tokens == 18044
         assert record.agent_turns == 3
         assert record.agent_tool_calls == 4
         assert record.agent_tool_counts == {"Bash": 1, "Read": 2, "Write": 1}
@@ -90,8 +91,10 @@ class TestPassingControl:
 
 
 class TestOrganicFailure:
+    """Single-attempt protocol (tries=1): the stricter arm, kept as its own corpus."""
+
     def test_a_wrong_answer_is_recorded_as_failed_not_errored(self, setup) -> None:
-        runner, _, _, tasks = setup()
+        runner, _, _, tasks = setup(tries=1)
         record = runner.run_episode(tasks["tiny-multi"])
         assert record.outcome == "failed"
         assert record.is_organic_failure
@@ -99,7 +102,7 @@ class TestOrganicFailure:
         assert record.agent_error is None  # the agent did not break; it was simply wrong
 
     def test_the_benchmarks_own_failing_tests_are_named(self, setup) -> None:
-        runner, _, _, tasks = setup()
+        runner, _, _, tasks = setup(tries=1)
         record = runner.run_episode(tasks["tiny-multi"])
         assert record.tests_failed == 2
         assert record.failed_tests
@@ -107,16 +110,16 @@ class TestOrganicFailure:
 
     def test_the_verdict_is_not_taken_from_the_transcript(self, setup, transcripts) -> None:
         """Proof the test suite decided: the transcript claims ok=True for a failing run."""
-        assert transcripts["tiny-multi"]["run"]["ok"] is True
-        runner, _, _, tasks = setup()
+        assert transcripts["tiny-multi"]["attempts"][0]["run"]["ok"] is True
+        runner, _, _, tasks = setup(tries=1)
         assert runner.run_episode(tasks["tiny-multi"]).outcome == "failed"
 
 
 class TestBothArmsRecorded:
     def test_a_mixed_verified_subset_has_no_integrity_problems(self, setup) -> None:
-        from organic_code_agent.tracing import WORKFLOW_NAME
+        from workloads.organic_code_agent.tracing import WORKFLOW_NAME
 
-        runner, _, config, tasks = setup(verify_traces=True)
+        runner, _, config, tasks = setup(verify_traces=True, tries=1)
         runner.reader = _Reader(
             {
                 "workflow": WORKFLOW_NAME,
@@ -133,7 +136,7 @@ class TestBothArmsRecorded:
     def test_disabling_verification_is_reported_as_unproven_not_as_failure(
         self, setup
     ) -> None:
-        runner, _, config, tasks = setup(verify_traces=False)
+        runner, _, config, tasks = setup(verify_traces=False, tries=1)
         runner.run_subset([tasks["tiny-adder"], tasks["tiny-multi"]])
         problems = EpisodeManifest(config.manifest_path).integrity_problems()
         assert any("delivery is unproven" in p for p in problems)
@@ -148,7 +151,7 @@ class TestBothArmsRecorded:
         assert len(artifacts) == 2
 
     def test_the_artifact_carries_tool_timings_and_test_output(self, setup) -> None:
-        runner, _, config, tasks = setup()
+        runner, _, config, tasks = setup(tries=1)
         record = runner.run_episode(tasks["tiny-multi"])
         payload = json.loads(
             (config.episodes_dir / f"{record.episode_id}.json").read_text(encoding="utf-8")
@@ -171,7 +174,8 @@ class TestSpanTree:
         assert [c.kind for c in root.children] == ["CHAIN", "AGENT", "CHAIN"]
         setup_span, agent_span, score_span = root.children
         assert setup_span.name == "setup:workspace"
-        assert score_span.name == "score:benchmark_tests"
+        assert agent_span.name.endswith(":attempt-1")
+        assert score_span.name == "score:benchmark_tests:attempt-1"
         assert [c.name for c in agent_span.children] == ["Read", "Read", "Write", "Bash"]
         assert all(c.kind == "TOOL" for c in agent_span.children)
         assert [c.kind for c in score_span.children] == ["TOOL"]
@@ -186,7 +190,7 @@ class TestSpanTree:
         assert max(len(root.outline().splitlines()), 0) >= 8
 
     def test_only_valid_span_kinds_are_emitted(self, setup) -> None:
-        from organic_code_agent.tracing import VALID_SPAN_KINDS
+        from workloads.organic_code_agent.tracing import VALID_SPAN_KINDS
 
         runner, emitter, _, tasks = setup()
         runner.run_subset([tasks["tiny-adder"], tasks["tiny-multi"]])
@@ -222,7 +226,7 @@ class TestSpanTree:
         runner, emitter, _, tasks = setup()
         runner.run_episode(tasks["tiny-adder"])
         (root,) = emitter.roots
-        agent_logs = [log for log in root.children[1].logs if "agent finished" in log["template"]]
+        agent_logs = [log for log in root.children[1].logs if "finished turns=" in log["template"]]
         assert len(agent_logs) == 1
         timings = agent_logs[0]["data"]["tool_timings_s"]
         assert [t["name"] for t in timings] == ["Read", "Read", "Write", "Bash"]
@@ -240,17 +244,114 @@ class TestSpanTree:
         assert not any(span.kind == "AGENT" for span in root.descendants())
 
 
+class TestRetryProtocol:
+    """Upstream's `--tries 2`: one retry with the test output fed back."""
+
+    def test_the_retry_resolves_an_underspecification_failure(self, setup) -> None:
+        """Attempt 1 returns a generator where a list is wanted; attempt 2 fixes it."""
+        runner, _, _, tasks = setup(tries=2)
+        record = runner.run_episode(tasks["tiny-multi"])
+        assert record.attempt_outcomes == ["failed", "passed"]
+        assert record.outcome == "passed"
+        assert record.attempts_used == 2
+        assert record.resolved_on_retry
+        assert record.tries == 2
+
+    def test_the_same_task_fails_under_single_attempt(self, setup) -> None:
+        """The delta between the two protocols is the measurement we care about."""
+        runner, _, _, tasks = setup(tries=1)
+        record = runner.run_episode(tasks["tiny-multi"])
+        assert record.outcome == "failed"
+        assert record.attempts_used == 1
+        assert not record.resolved_on_retry
+
+    def test_a_first_attempt_pass_does_not_retry(self, setup) -> None:
+        """Upstream breaks out of the loop on success; a needless retry costs money."""
+        runner, _, _, tasks = setup(tries=2)
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.outcome == "passed"
+        assert record.attempts_used == 1
+        assert record.attempt_outcomes == ["passed"]
+        assert not record.resolved_on_retry
+
+    def test_the_retry_resumes_the_same_session(self, setup) -> None:
+        """Upstream continues one shared coder, so the model keeps its own reasoning."""
+        runner, _, _, tasks = setup(tries=2)
+        runner.run_episode(tasks["tiny-multi"])
+        assert runner.agent.resumed == [None, "sess-tiny-multi-1"]
+
+    def test_the_retry_prompt_is_the_test_output_plus_upstreams_template(self) -> None:
+        from workloads.organic_code_agent.agent import TEST_FAILURES_PROMPT, build_retry_prompt
+
+        prompt = build_retry_prompt("E   AssertionError: nope\n", ("a.py",))
+        assert prompt.startswith("E   AssertionError: nope")
+        assert prompt.endswith(TEST_FAILURES_PROMPT.format(file_list="a.py"))
+        assert "The tests are correct, don't try and change them." in prompt
+
+    def test_the_retry_prompt_does_not_repeat_the_task_statement(self, setup) -> None:
+        """Upstream sets `instructions = errors`; the conversation carries the rest."""
+        from workloads.organic_code_agent.agent import build_retry_prompt
+
+        prompt = build_retry_prompt("some errors\n", ("a.py",))
+        assert "Use the above instructions to modify the supplied files" not in prompt
+
+    def test_cost_and_tool_calls_are_summed_across_attempts(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=2)
+        record = runner.run_episode(tasks["tiny-multi"])
+        assert record.cost_usd == pytest.approx(0.0191 + 0.0098)
+        assert record.agent_tool_calls == 3  # 2 on attempt 1, 1 on attempt 2
+
+    def test_each_attempt_gets_its_own_agent_and_scoring_spans(self, setup) -> None:
+        runner, emitter, _, tasks = setup(tries=2)
+        runner.run_episode(tasks["tiny-multi"])
+        (root,) = emitter.roots
+        names = [c.name for c in root.children]
+        assert names == [
+            "setup:workspace",
+            "agent:claude-code:attempt-1",
+            "score:benchmark_tests:attempt-1",
+            "agent:claude-code:attempt-2",
+            "score:benchmark_tests:attempt-2",
+        ]
+
+    def test_the_retry_is_announced_in_the_trace(self, setup) -> None:
+        runner, emitter, _, tasks = setup(tries=2)
+        runner.run_episode(tasks["tiny-multi"])
+        (root,) = emitter.roots
+        retry_logs = [
+            log for log in root.logs if "retrying with the test output" in log["template"]
+        ]
+        assert len(retry_logs) == 1
+        assert retry_logs[0]["data"]["feedback_chars"] > 0
+        assert retry_logs[0]["data"]["resuming"] is True
+
+    def test_scoring_still_uses_pristine_tests_on_the_retry(self, setup) -> None:
+        """A retry must get the agent's own code back, never the graded copy."""
+        runner, _, config, tasks = setup(tries=2, keep_workspaces=True)
+        record = runner.run_episode(tasks["tiny-multi"])
+        workspace = config.workspaces_dir / record.episode_id
+        assert sorted(p.name for p in workspace.iterdir()) == ["tiny_multi.py"]
+        assert record.outcome == "passed"
+
+
 class TestToolSchemaEnforcement:
     """A contaminated schema must fail the episode, not merely be noted."""
 
     def _self_instrumenting(self, runner, init: dict | None):
         """Make the replay agent look like the real self-instrumenting agent."""
-        from organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
+        from workloads.organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
 
         inner = runner.agent.run
 
-        def run(*, prompt: str, workspace, task_slug: str) -> AgentRun:
-            result = inner(prompt=prompt, workspace=workspace, task_slug=task_slug)
+        def run(
+            *, prompt: str, workspace, task_slug: str, resume_session: str | None = None
+        ) -> AgentRun:
+            result = inner(
+                prompt=prompt,
+                workspace=workspace,
+                task_slug=task_slug,
+                resume_session=resume_session,
+            )
             if init is not None:
                 result.effective_tools = sorted(init["tools"])
                 result.effective_mcp_servers = list(init.get("mcp_servers") or [])
@@ -266,7 +367,7 @@ class TestToolSchemaEnforcement:
         runner.agent.allowed_tools = DEFAULT_ALLOWED_TOOLS  # type: ignore[attr-defined]
 
     def test_a_clean_schema_passes_and_is_recorded(self, setup) -> None:
-        from organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
+        from workloads.organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
 
         runner, emitter, _, tasks = setup()
         self._self_instrumenting(runner, {"tools": list(DEFAULT_ALLOWED_TOOLS)})
@@ -275,7 +376,7 @@ class TestToolSchemaEnforcement:
         assert record.effective_tools == sorted(DEFAULT_ALLOWED_TOOLS)
         # ...and the environment is in the trace, so contamination cannot be invisible.
         (root,) = emitter.roots
-        env = [log for log in root.logs if "agent environment" in log["template"]]
+        env = [log for log in root.logs if "environment tools=" in log["template"]]
         assert len(env) == 1
         assert env[0]["data"]["tools"] == sorted(DEFAULT_ALLOWED_TOOLS)
 
@@ -300,7 +401,7 @@ class TestToolSchemaEnforcement:
         assert "never reported its tool list" in (record.harness_error or "")
 
     def test_leaked_host_directory_fails_the_episode(self, setup) -> None:
-        from organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
+        from workloads.organic_code_agent.agent import DEFAULT_ALLOWED_TOOLS
 
         runner, _, _, tasks = setup()
         self._self_instrumenting(
@@ -342,7 +443,7 @@ class TestExpectedTestCount:
         assert calls == []  # served from cache
 
     def test_a_failing_episode_records_why(self, setup) -> None:
-        runner, _, _, tasks = setup()
+        runner, _, _, tasks = setup(tries=1)
         record = runner.run_episode(tasks["tiny-multi"])
         assert record.outcome == "failed"
         assert record.verdict_problems
@@ -421,7 +522,7 @@ class _Reader:
 
 class TestTraceVerification:
     def test_a_retrievable_trace_is_marked_verified(self, setup) -> None:
-        from organic_code_agent.tracing import WORKFLOW_NAME
+        from workloads.organic_code_agent.tracing import WORKFLOW_NAME
 
         runner, _, _, tasks = setup(verify_traces=True)
         runner.reader = _Reader(
@@ -465,7 +566,7 @@ class TestTraceVerification:
 
     def test_verification_retries_until_the_backend_finalizes_the_trace(self, setup) -> None:
         """Measured: a complete trace reads back as span_count=0 for a few seconds."""
-        from organic_code_agent.tracing import WORKFLOW_NAME
+        from workloads.organic_code_agent.tracing import WORKFLOW_NAME
 
         runner, _, _, tasks = setup(verify_traces=True, trace_verify_attempts=3)
         reader = _Reader(
@@ -510,7 +611,7 @@ class TestTraceVerification:
     def test_a_transient_rate_limit_resolves_on_retry(self, setup) -> None:
         import httpx
 
-        from organic_code_agent.tracing import WORKFLOW_NAME
+        from workloads.organic_code_agent.tracing import WORKFLOW_NAME
 
         request = httpx.Request("POST", "https://example.invalid")
         runner, _, _, tasks = setup(verify_traces=True, trace_verify_attempts=3)
@@ -538,7 +639,7 @@ class TestTraceVerification:
 
     def test_telemetry_is_flushed_before_reading_back(self, setup) -> None:
         """Nothing is queryable until the batch is exported, so flush must come first."""
-        from organic_code_agent.tracing import WORKFLOW_NAME
+        from workloads.organic_code_agent.tracing import WORKFLOW_NAME
 
         runner, emitter, _, tasks = setup(verify_traces=True)
         order: list[str] = []

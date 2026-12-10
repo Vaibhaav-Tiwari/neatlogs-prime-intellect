@@ -65,6 +65,26 @@ _PYTEST_RUNNER = (
 
 _COUNT_RE = re.compile(r"(\d+) (passed|failed|error|errors|skipped)")
 
+# Upstream's `cleanup_test_output` (aider/benchmark/benchmark.py:1049-1054) strips elapsed
+# times "to avoid randomizing the response to GPT" and shortens the test directory to its
+# basename. Both matter for us too: the timings make the fed-back text nondeterministic,
+# and the full path would leak our temp-sandbox layout into the agent's context.
+_TIMING_RE = re.compile(r"\bin \d+\.\d+s\b")
+
+FEEDBACK_MAX_CHARS = 30_000
+"""Cap on the test output fed back on a retry.
+
+Upstream feeds the whole thing; a 54-assertion failure can be long, so this bounds it
+while staying far above anything observed (the largest here was well under the cap).
+Truncation is marked in the text so the agent is never silently shown a partial log.
+"""
+
+
+def cleanup_test_output(output: str, score_dir: Path) -> str:
+    """Match upstream's cleanup: drop elapsed times, shorten the sandbox path."""
+    cleaned = _TIMING_RE.sub("", output)
+    return cleaned.replace(str(score_dir), Path(score_dir).name)
+
 
 class BenchmarkError(RuntimeError):
     """The benchmark checkout or an exercise is not in the shape we require."""
@@ -109,6 +129,8 @@ class ScoreResult:
     """Assertions the reference solution produces for this exercise, when known."""
     verdict_problems: list[str] = field(default_factory=list)
     """Why this is not a pass. Empty exactly when :attr:`passed` is true."""
+    feedback_output: str = ""
+    """Cleaned test output, as upstream feeds back on a retry. Empty when it passed."""
     duration_s: float = 0.0
     timed_out: bool = False
     summary: str = ""
@@ -387,6 +409,9 @@ def run_benchmark_tests(
             returncode=-1,
             expected_tests=expected_tests,
             verdict_problems=[f"the test suite timed out after {timeout_s:.0f}s"],
+            # Upstream substitutes exactly this string for a timeout
+            # (aider/benchmark/benchmark.py:884-886).
+            feedback_output="Tests timed out!",
             duration_s=time.monotonic() - started,
             timed_out=True,
             summary=f"timed out after {timeout_s:.0f}s",
@@ -418,9 +443,17 @@ def run_benchmark_tests(
             f"for this exercise: tests went missing"
         )
 
+    cleaned = cleanup_test_output(stdout + ("\n" + proc.stderr if proc.stderr else ""), score_dir)
+    if len(cleaned) > FEEDBACK_MAX_CHARS:
+        cleaned = (
+            cleaned[:FEEDBACK_MAX_CHARS]
+            + f"\n... [test output truncated at {FEEDBACK_MAX_CHARS} characters]\n"
+        )
+
     return ScoreResult(
         passed=not verdict_problems,
         returncode=proc.returncode,
+        feedback_output="" if not verdict_problems else cleaned,
         tests_passed=passed_n,
         tests_failed=failed_n,
         tests_errored=errored_n,

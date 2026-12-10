@@ -50,7 +50,17 @@ is not representable. `tests/test_benchmark.py::TestNoPostHocSelection` asserts 
 4. The agent gets exactly `Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash` — asserted, not
    assumed (see *Tool-schema isolation*). `WebFetch`, `WebSearch` and `Task` are denied:
    fetching a published Exercism solution would make a pass meaningless rather than organic.
-5. One `query()` per episode. No harness-level retry loop, no second chance, no nudge.
+5. **Up to two attempts**, matching upstream's `--tries 2` default
+   (`aider/benchmark/benchmark.py:200`). Its loop
+   (`benchmark.py:848-906`) runs the agent, runs the tests, **breaks on success**, and
+   otherwise sets the next message to the test output followed by the `test_failures`
+   template (`instructions = errors`, then
+   `instructions += prompts.test_failures.format(...)`, lines 904-906). Both are
+   reproduced verbatim. The retry runs in the **same workspace** so the agent sees the
+   code it wrote, and **resumes the same session** — the equivalent of upstream continuing
+   with one shared coder. Fed-back output goes through upstream's `cleanup_test_output`
+   (`benchmark.py:1049-1054`): elapsed times stripped "to avoid randomizing the response",
+   sandbox path shortened to its basename.
 6. Scoring happens in a **separate fresh sandbox**: pristine test files copied from the
    pinned checkout, plus only the exact filenames `files.solution` declares. A pass needs
    **both** a zero exit status **and** the full set of the exercise's tests to have run.
@@ -71,10 +81,20 @@ the failures this project exists to collect. The first run under the relaxed pro
 scored **34/34**; under the real protocol `beer-song` fails, and it is a task the agent had
 "passed" before.
 
-**Declared deviation from upstream:** aider's default is `--tries 2`, i.e. one retry in
-which the test output is fed back via its `test_failures` prompt. This workload runs a
-**single attempt**, which is *stricter* than upstream. That is stated here rather than
-claimed as parity — the mistake above was claiming parity without checking.
+### Two corpora, deliberately
+
+Both protocols are kept, because the delta between them is itself a result:
+
+| Corpus | Protocol | Path |
+| :-- | :-- | :-- |
+| **Upstream parity** | `--tries 2` (one retry with the test output) | `runs/` |
+| **Single attempt** | `tries = 1`, stricter than upstream | `runs-single-attempt/` |
+
+Select with `--tries`. Neither overwrites the other. The difference measures how many
+Exercism failures are **underspecification** (the agent could not have known the contract
+without seeing the suite) rather than reasoning errors — which matters beyond leaderboard
+comparability, because compiling an underspecified failure produces a task whose correct
+behaviour is unknowable from the agent's own observations.
 
 ---
 
@@ -211,13 +231,18 @@ counts as contamination: silence must not read as cleanliness.
 
 ### Only valid span kinds are emitted
 
-`@neatlogs.span(kind=…)` accepts exactly seven values: `WORKFLOW`, `AGENT`, `CHAIN`,
-`TOOL`, `RETRIEVER`, `EMBEDDING`, `MCP_TOOL`. **`LLM` and `GUARDRAIL` are not valid** —
-real `llm` spans come from auto-instrumentation (SPEC.md §9.7). `tracing.VALID_SPAN_KINDS`
-enforces this at the emit boundary and raises on `LLM`/`GUARDRAIL`.
-`nl2vf.contracts.SpanKind` is the *read-side* normalized vocabulary and legitimately
-includes both; `tests/test_tracing.py` pins the relationship so the two cannot drift
-silently.
+`VALID_SPAN_KINDS` is derived from `nl2vf.contracts.DECORATOR_ACCEPTED_KINDS` rather than
+restated locally, so it cannot drift from the project's span-kind table: **twelve** of the
+fifteen receivable kinds are emittable. `LLM` is the one that is not — real `llm` spans
+come from auto-instrumentation, never from a `kind` you pass. Enforced at the emit
+boundary.
+
+> **Correction.** An earlier version of this workload hard-coded *seven* kinds and claimed
+> `GUARDRAIL` was invalid. That was wrong, and it was my error: I read the decorator's
+> **docstring**, which lists seven, instead of its runtime `valid_kinds` set
+> (`neatlogs/decorators/orchestration.py:311-324`), which accepts twelve including
+> `GUARDRAIL`. Retracted in SPEC.md §9.7 and §9.21. A test now asserts our set against the
+> SDK's own source, so the docstring cannot mislead us again.
 
 ---
 
@@ -374,8 +399,8 @@ write/truncate path). Each row carries: `episode_id`, `task_id`, `task_slug`, `b
 + `benchmark_commit`, `subset_rule`, `agent_id` + `agent_version` + `model`, `outcome`,
 the benchmark's own `tests_passed`/`tests_failed`/`failed_tests`, `trace_id` +
 `trace_verified` + `trace_span_count`, `wall_clock_s`, `agent_duration_s`,
-`scoring_duration_s`, `cost_usd`, `tokens` (the shared `nl2vf.contracts.TokenUsage`),
-cache-token counts, the agent's `turns`/`tool_calls`/`tool_counts`/`stop_reason`, the
+`scoring_duration_s`, `cost_usd`, `tokens` (the shared `nl2vf.contracts.TokenUsage`, cache fields included),
+the agent's `turns`/`tool_calls`/`tool_counts`/`stop_reason`, the
 `expected_tests` floor and `verdict_problems` (why it was not a pass — empty exactly when
 it was), and the effective agent environment (`effective_tools`, `effective_mcp_servers`,
 `effective_additional_directories`, `agent_cli_version`).
@@ -463,19 +488,25 @@ What the suite deliberately covers beyond the happy path:
 
 ## Files
 
+Laid out like `workloads/ops_sql_agent` (Workload 1): the package is
+`workloads.organic_code_agent` and its tests live under `tests/`.
+
 ```
 workloads/organic_code_agent/
 ├── README.md
 ├── .env.example
-├── organic_code_agent/
-│   ├── benchmark.py   # Aider polyglot adapter: discover, materialize, score
-│   ├── agent.py       # Claude Code driver + offline ReplayAgent
-│   ├── tracing.py     # Neatlogs init, span emission, delivery verification, MCP reader
-│   ├── episode.py     # EpisodeRecord + append-only manifest + integrity checks
-│   ├── runner.py      # episode orchestration and the span tree
-│   ├── config.py      # .env / credential resolution
-│   └── cli.py         # discover | gold-check | run | summary | audit | reverify | verify-trace
-└── tests/             # fully offline: fixture benchmark + recorded transcripts
+├── benchmark.py            # Aider polyglot adapter: discover, materialize, score
+├── agent.py                # Claude Code driver + offline ReplayAgent
+├── tracing.py              # Neatlogs init, spans, delivery verification, MCP reader
+├── episode.py              # EpisodeRecord + append-only manifest + integrity checks
+├── runner.py               # episode orchestration, the attempt loop, the span tree
+├── config.py               # .env / credential resolution
+├── cli.py                  # discover | gold-check | run | summary | audit | reverify
+│                           #   | verify-trace
+├── runs/                   # upstream-parity corpus (tries=2)
+└── runs-single-attempt/    # stricter corpus (tries=1)
+
+tests/organic_code_agent/   # fully offline: fixture benchmark + recorded transcripts
 ```
 
 ## Known limitations

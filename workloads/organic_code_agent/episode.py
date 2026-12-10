@@ -80,13 +80,12 @@ class EpisodeRecord(BaseModel):
 
     tokens: TokenUsage = Field(
         default_factory=lambda: TokenUsage(prompt_tokens=0, completion_tokens=0),
-        description="Shared token accounting from nl2vf.contracts.",
+        description=(
+            "Shared token accounting from nl2vf.contracts, cache fields included. The "
+            "cache numbers dominate for a coding agent: a single Claude Code turn cached "
+            "~21.5k prompt tokens in measurement."
+        ),
     )
-    # Not expressible in TokenUsage, and far from negligible for a coding agent: a single
-    # Claude Code turn cached ~21.5k prompt tokens in measurement. Reported as a gap in
-    # the contract surface rather than worked around by redefining TokenUsage.
-    cache_read_tokens: int = 0
-    cache_creation_tokens: int = 0
 
     harness_spec_version: int | None = Field(
         default=None,
@@ -112,6 +111,24 @@ class EpisodeRecord(BaseModel):
     effective_mcp_servers: list[str] = Field(default_factory=list)
     effective_additional_directories: list[str] = Field(default_factory=list)
     agent_cli_version: str = ""
+
+    tries: int = Field(
+        default=1, ge=1, description="Attempts allowed by the protocol for this run."
+    )
+    attempts_used: int = Field(default=1, ge=1, description="Attempts actually run.")
+    attempt_outcomes: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Per-attempt benchmark verdict, in order, e.g. ['failed', 'passed'] when the "
+            "retry resolved it. Lets the single-attempt and tries-2 protocols be compared "
+            "from one manifest."
+        ),
+    )
+    resolved_on_retry: bool = Field(
+        default=False,
+        description="Attempt 1 failed and a later attempt passed -- an underspecification "
+        "failure rather than a reasoning failure.",
+    )
 
     expected_tests: int | None = Field(
         default=None,
@@ -252,7 +269,13 @@ def summarize(records: list[EpisodeRecord]) -> dict[str, Any]:
         "total_cost_usd": round(sum(r.cost_usd for r in records), 6),
         "total_prompt_tokens": sum(r.tokens.prompt_tokens for r in records),
         "total_completion_tokens": sum(r.tokens.completion_tokens for r in records),
-        "total_cache_read_tokens": sum(r.cache_read_tokens for r in records),
+        # The cache fields are `int | None` on the shared contract, so coalesce.
+        "total_cache_read_tokens": sum(
+            r.tokens.cache_read_input_tokens or 0 for r in records
+        ),
+        "total_cache_creation_tokens": sum(
+            r.tokens.cache_creation_input_tokens or 0 for r in records
+        ),
         "total_wall_clock_s": round(sum(r.wall_clock_s for r in records), 2),
         "failed_tasks": sorted(r.task_slug for r in failed),
         "passed_tasks": sorted(r.task_slug for r in passed),

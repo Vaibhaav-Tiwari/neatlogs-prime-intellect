@@ -16,10 +16,10 @@ assumed (see ``docs/PREFLIGHT.md`` §6):
    ``query`` bound to a local name, the patch misses and the run produces **zero spans**
    with no error at all. :func:`init_tracing` fails loudly on that ordering.
 
-Valid span kinds are exactly the seven the SDK accepts. ``LLM`` and ``GUARDRAIL`` --
-which the *normalized* ``nl2vf.contracts.SpanKind`` read-side vocabulary includes -- are
-**not** accepted by ``@neatlogs.span(kind=...)``; real ``llm`` spans come from
-auto-instrumentation. :data:`VALID_SPAN_KINDS` enforces that at the emit boundary.
+Emittable span kinds come from :data:`nl2vf.contracts.DECORATOR_ACCEPTED_KINDS` (twelve of
+the fifteen receivable kinds). ``LLM`` is the one kind ``@neatlogs.span(kind=...)`` cannot
+be given -- real ``llm`` spans are produced by auto-instrumentation.
+:data:`VALID_SPAN_KINDS` enforces that at the emit boundary.
 """
 
 from __future__ import annotations
@@ -32,16 +32,26 @@ from typing import Any, Protocol
 
 import httpx
 
+from nl2vf.contracts import DECORATOR_ACCEPTED_KINDS
+
 WORKFLOW_NAME = "nl2vf_organic_code_agent"
 """Stable workflow name so the extractor can find these traces and mine matched controls."""
 
 # Mirrors nl2vf.contracts.WorkloadId.ORGANIC_CODE_AGENT. Asserted in tests once PR #1 lands.
 WORKLOAD_ID = "organic_code_agent"
 
-VALID_SPAN_KINDS = frozenset(
-    {"WORKFLOW", "AGENT", "CHAIN", "TOOL", "RETRIEVER", "EMBEDDING", "MCP_TOOL"}
-)
-"""The only values ``@neatlogs.span(kind=...)`` accepts (PREFLIGHT §6.1)."""
+VALID_SPAN_KINDS = frozenset(k.value for k in DECORATOR_ACCEPTED_KINDS)
+"""The kinds ``@neatlogs.span(kind=...)`` accepts, from the shared contract.
+
+Derived from :data:`nl2vf.contracts.DECORATOR_ACCEPTED_KINDS` rather than restated, so
+this cannot drift from the project's table. **Twelve** kinds, not seven: an earlier
+version of this module hard-coded seven, because that is what the SDK decorator's
+*docstring* lists -- its ``valid_kinds`` set in
+``neatlogs/decorators/orchestration.py:311-324`` actually accepts twelve, and
+``GUARDRAIL`` is among them. That error of mine is retracted in SPEC.md §9.7/§9.21.
+``LLM`` remains the one kind that cannot be passed: LLM spans come from
+auto-instrumentation.
+"""
 
 NEATLOGS_MCP_URL = "https://ingest.neatlogs.com/mcp"
 MIN_EPISODE_SPANS = 3
@@ -296,6 +306,8 @@ class NeatlogsReader:
         self._timeout = timeout
         self._session_id: str | None = None
         self._client: httpx.Client | None = None
+        self.reinitialized = 0
+        """How many times a stale MCP session had to be re-established."""
 
     def __enter__(self) -> NeatlogsReader:
         self._client = httpx.Client(timeout=self._timeout)
@@ -355,16 +367,27 @@ class NeatlogsReader:
         self._post({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        envelope = self._parse(
-            self._post(
-                {
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/call",
-                    "params": {"name": name, "arguments": arguments},
-                }
-            )
-        )
+        payload = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+        try:
+            response = self._post(payload)
+        except httpx.HTTPStatusError as exc:
+            # A session-level 404 means our `mcp-session-id` expired, not that anything is
+            # missing. Measured: a run whose episodes got longer outlived the session TTL
+            # and three complete traces (31 spans each) were reported as unretrievable.
+            # Re-initialize once and retry; the session is a transport detail.
+            if exc.response.status_code != 404:
+                raise
+            self.reinitialized += 1
+            self._session_id = None
+            self._initialize()
+            response = self._post(payload)
+
+        envelope = self._parse(response)
         result = envelope.get("result") or {}
         contents = result.get("content") or []
         text = contents[0].get("text", "") if contents else ""
@@ -397,14 +420,20 @@ def verify_trace_retrievable(
         context = reader.get_trace_context(trace_id)
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
-        if status == 429 or status >= 500:
-            raise TraceVerificationInconclusive(
-                f"trace {trace_id}: the MCP reader failed with HTTP {status}, so the "
-                f"trace's status is unknown (this is a reader problem, not evidence that "
-                f"the trace is missing): {exc}"
+        # A missing trace is reported by the MCP API *in the payload* (a 200 whose
+        # `trace_id` is null, handled below), never as an HTTP error. So every HTTP status
+        # here is a reader/transport problem, and 404 in particular means the session
+        # expired -- it is not evidence about the trace. Only an auth failure is a
+        # genuine, actionable verdict, because nothing can be read at all under it.
+        if status in (401, 403):
+            raise TraceNotRetrievableError(
+                f"trace {trace_id} could not be read back over MCP -- the credential was "
+                f"rejected (HTTP {status}): {exc}"
             ) from exc
-        raise TraceNotRetrievableError(
-            f"trace {trace_id} could not be read back over MCP: {exc}"
+        raise TraceVerificationInconclusive(
+            f"trace {trace_id}: the MCP reader failed with HTTP {status}, so the trace's "
+            f"status is unknown (this is a reader problem, not evidence that the trace is "
+            f"missing): {exc}"
         ) from exc
     except (httpx.TimeoutException, httpx.TransportError) as exc:
         raise TraceVerificationInconclusive(
