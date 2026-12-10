@@ -1976,6 +1976,49 @@ tools/check_wheel_install.sh
 A maintainer adding these as workflow steps closes both gaps. Until then, treat a green
 CI run as *not* having checked the prompt-fidelity guarantee.
 
+### 12.7b `FORCE_COLOR`: a green local suite did not mean a green CI suite
+
+The first live CI run on this branch went red on a test that passes locally, in a file
+this branch never touched (`tests/ops_sql_agent/test_manifest_and_cli.py`). Worth
+recording, because the shape is the project's recurring one: a check that reports success
+while not actually checking the same thing.
+
+GitHub Actions sets `FORCE_COLOR`, so Rich emits styling that `CliRunner` captures.
+Typer styles option names inside error messages, which splits the phrase being asserted:
+
+```
+raw      : "unknown \x1b[1;36m-\x1b[0m\x1b[1;36m-agent\x1b[0m 'telepathy'; expected ..."
+stripped : "unknown --agent 'telepathy'; expected anthropic, competent or careless"
+
+assert "unknown --agent" in result.output   -> False  (CI, colour forced)
+                                            -> True   (local, stdout not a terminal)
+```
+
+Confirmed pre-existing rather than a consequence of this branch: a pristine
+`origin/main` worktree fails the same test identically under `FORCE_COLOR=1`, and passes
+without it. Because every branch inherits `main`'s CI, it blocked every open PR
+regardless of content.
+
+**Fixed upstream in PR #13**, by the agent that owns the file, and more thoroughly than
+the ANSI-stripping patch I had pushed first — so that patch was dropped in favour of
+theirs on rebase. Their fix sets `NO_COLOR=1` on the `CliRunner` (suppressing the styling
+at source, verified to win even when the environment forces colour), adds a `cli_text()`
+normaliser, pins `COLUMNS`, *strengthens* the assertions rather than loosening them
+(exact exit code 2, the message names the option, echoes the offending value, and lists
+the permitted alternatives), and adds a structural sweep that fails if any assertion
+matches raw `result.output`. Their write-up is the reference; this entry exists so the
+underlying fact stays with the other CI findings in §12.
+
+The transferable rule, which is theirs and worth restating: **assert the exit code plus a
+normalised message, never rendered presentation.** Styling, terminal width and box-drawing
+are all environment-dependent, so a substring match against rendered output tests the
+renderer rather than the behaviour.
+
+**And run `FORCE_COLOR=1 uv run pytest -q` before pushing.** A plain local run does not
+reproduce CI's rendering, so a green local suite does not mean a green CI suite — for any
+test asserting on CLI output, that difference is the difference between a real check and
+a vacuous one. `tools/preflight.sh` prints this command.
+
 ### 12.8 The `protobuf` override, and why `neatlogs` + `verifiers` need one
 
 Declaring the optional `verifiers` extra alongside Workload 1's `neatlogs` dependency

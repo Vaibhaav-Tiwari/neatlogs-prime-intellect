@@ -333,6 +333,7 @@ fi
 printf '\n\033[32mPREFLIGHT OK\033[0m — %d checks passed.\n' "$CHECKS"
 printf 'Ground truth: docs/PREFLIGHT.md   Raw captures: docs/preflight_outputs/\n'
 printf 'Packaging check (needs network): tools/check_wheel_install.sh\n'
+printf 'Reproduce CI test rendering: FORCE_COLOR=1 uv run pytest -q\n'
 if [ "$SKIP_NETWORK" != "1" ]; then
   printf '\nReminder: the Neatlogs Public API (datasets/experiments/evals) is still\n'
   printf 'blocked -- it needs a service-account token. See BLOCKERS 10.1.\n'
