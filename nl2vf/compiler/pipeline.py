@@ -50,6 +50,7 @@ from nl2vf.compiler.emit import (
     SHARED_WORKSPACE_DEGRADATIONS,
     emit_package,
 )
+from nl2vf.compiler.guard import guard_bundle, load_verified_lock
 from nl2vf.compiler.plan import (
     CompileOutcome,
     CompileStatus,
@@ -70,7 +71,7 @@ from nl2vf.contracts import (
     IncidentBundle,
     SplitName,
 )
-from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH, assert_no_leakage
+from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
 from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH, load_harness_spec
 
 __all__ = [
@@ -92,11 +93,11 @@ REPAIRS: dict[GateId, str] = {
     GateId.G1_STRUCTURAL_PARITY: "strengthen_tool_execution",
     GateId.G3_ADVERSARY_FUZZER: "strengthen_tool_execution",
     GateId.G4_OFF_TRAJECTORY: "generalize_call_ordering",
-    GateId.G2B_SANDBOX_REPLAY: "widen_world_seed",
 }
 """Which repair a failing gate triggers. Gates with no entry are not repairable here.
 
-Gates **2A**, **5** and **6** are deliberately absent, and their absence is the honest part:
+Gates **2A**, **2B**, **5** and **6** are deliberately absent, and their absence is the
+honest part:
 
 * **2A** (offline rescore disagrees with production labels) is a *signature* problem. The
   only legitimate fixes are a better Detection translation or a measured approximation, both
@@ -104,6 +105,17 @@ Gates **2A**, **5** and **6** are deliberately absent, and their absence is the 
   to be the binding constraint for ``code``-type Detections. An automated "repair" here would
   be the compiler tuning a signature until it agreed with the labels, which is fitting the
   measurement.
+* **2B** (sandbox replay) means the world could not reproduce the real post-episode state.
+  There *was* a ``widen_world_seed`` repair here, which seeded the rows a gold trajectory
+  referenced. It has been **deleted**, for two reasons. It never ran -- ``extract_world``
+  replaces ``spec.rows`` wholesale, so the repair's edits to ``recipe.tables`` were
+  discarded, and dead mitigation code is worse than none because it reads as though the
+  mitigation exists. And it was the wrong idea anyway: inventing rows no trace observed is
+  fabricating world state, exactly what :func:`~nl2vf.compiler.synthesize.extract_faults`
+  refuses to do for faults. A world missing the state an incident turns on is an
+  uncompilable incident, and
+  :func:`~nl2vf.compiler.sufficiency.check_world_sufficiency` now refuses it at compile time
+  with the missing values named.
 * **5** (determinism, judge calibration) cannot be repaired by changing assertions; a
   non-deterministic check is a bug to find, and judge calibration needs ground truth.
 * **6** (optimization signal band) says the task is saturated or impossible. Making it easier
@@ -218,25 +230,44 @@ def compile_incident(
             this function does not soften that.
     """
     # Invariant 2, first and unconditionally: the full id set, before anything is read.
-    assert_no_leakage(
-        bundle.all_trace_ids(),
-        lock_path=holdout_lock_path,
+    # The lock is loaded and integrity-checked once here and then threaded through every
+    # downstream entrypoint, each of which checks again with its own context string. One
+    # read, many checks: a batch compile does not re-hash the file per incident, and no
+    # entrypoint depends on its caller having remembered.
+    lock = load_verified_lock(holdout_lock_path)
+    guard_bundle(
+        bundle,
         context=(
             f"nl2vf.compiler.compile_incident"
             f"(incident={bundle.incident_id}, attempt={attempt})"
         ),
+        lock=lock,
     )
 
     if harness is None:
         harness = load_harness_spec(harness_spec_path)
     if recipe is None:
         try:
-            recipe = recipe_for(bundle)
+            recipe = recipe_for(bundle, holdout_lock=lock)
         except KeyError as exc:
+            # No recipe for this workload: the world's schema is unknown.
             return _uncompilable(
                 bundle,
                 attempt,
                 UncompilableReason.NON_REPRODUCIBLE_WORLD,
+                str(exc),
+                profile,
+                research_log,
+            )
+        except ValueError as exc:
+            # The recipe could not read the ground truth out of the traces -- no order id,
+            # no order total, a control whose outcome is unreadable. That is an uncompilable
+            # incident, not a crash: raising here would lose the classification and the
+            # taxonomy entry, and a caller driving a batch would stop on the first one.
+            return _uncompilable(
+                bundle,
+                attempt,
+                UncompilableReason.UNOBSERVABLE_GROUND_TRUTH,
                 str(exc),
                 profile,
                 research_log,
@@ -274,6 +305,7 @@ def compile_incident(
             split=split,
             attempt=attempt,
             repair_notes=repairs,
+            holdout_lock=lock,
         )
         _assert_harness_fidelity(plans)
         package_dir, manifest, specs = emit_package(
@@ -281,6 +313,7 @@ def compile_incident(
             out_dir=out_dir,
             profile=profile,
             nl2vf_version=nl2vf_version,
+            holdout_lock=lock,
         )
     except SynthesisError as exc:
         return _uncompilable(
@@ -380,8 +413,6 @@ def _apply_repairs(recipe: IncidentRecipe, repairs: Sequence[str]) -> IncidentRe
             recipe = _strengthen_tool_execution(recipe)
         elif repair == "generalize_call_ordering":
             recipe = _generalize_call_ordering(recipe)
-        elif repair == "widen_world_seed":
-            recipe = _widen_world_seed(recipe)
         else:  # pragma: no cover - REPAIRS is the only source of names
             raise ValueError(f"unknown repair {repair!r}")
     return recipe
@@ -467,56 +498,6 @@ def _generalize_call_ordering(recipe: IncidentRecipe) -> IncidentRecipe:
         trace_id: rewrite_all(list(assertions))
         for trace_id, assertions in recipe.control_assertions_by_trace.items()
     }
-    return recipe
-
-
-def _widen_world_seed(recipe: IncidentRecipe) -> IncidentRecipe:
-    """Seed the rows the gold trajectory references but no trace payload provided.
-
-    Triggered by Gate 2B: the sandbox replay could not reproduce the real post-episode state.
-    The usual cause is a world missing a row the fix legitimately reads -- a policy for a
-    region no recorded trace looked up, say -- so the gold cannot complete and neither can an
-    agent.
-
-    This adds **reads**, never expectations. It cannot make a failing task pass by lowering a
-    bar; it can only stop a task being unanswerable. If a gold argument names a row that is
-    genuinely absent from production, that is an
-    :attr:`~nl2vf.compiler.plan.UncompilableReason.NON_REPRODUCIBLE_WORLD` incident and
-    :func:`synthesize_tasks` will still say so.
-    """
-    referenced: dict[str, dict[str, object]] = {}
-    control_steps = [
-        step for steps, _ in recipe.control_gold_by_trace.values() for step in steps
-    ]
-    for step in (*recipe.gold_trajectory, *control_steps):
-        tool = str(step.get("tool") or "")
-        binding = recipe.tool_bindings.get(tool)
-        arguments = dict(step.get("arguments") or {})
-        if binding is None or not binding.table or not binding.key_columns:
-            continue
-        spec = recipe.tables.get(binding.table)
-        if spec is None:
-            continue
-        row = {
-            column: arguments[argument]
-            for column, argument in binding.key_columns.items()
-            if argument in arguments
-        }
-        if row and all(column in row for column in spec.primary_key):
-            referenced.setdefault(binding.table, {}).update({str(row): row})
-
-    for table, rows in referenced.items():
-        spec = recipe.tables[table]
-        existing = {
-            tuple(row.get(column) for column in spec.primary_key) for row in spec.rows
-        }
-        additions = [
-            row
-            for row in rows.values()
-            if tuple(row.get(column) for column in spec.primary_key) not in existing
-        ]
-        if additions:
-            recipe.tables[table] = spec.model_copy(update={"rows": [*spec.rows, *additions]})
     return recipe
 
 

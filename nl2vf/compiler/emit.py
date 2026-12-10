@@ -57,6 +57,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nl2vf.compiler.engine import engine_digest
+from nl2vf.compiler.guard import guard_trace_ids
 from nl2vf.compiler.plan import (
     PLAN_FORMAT_VERSION,
     DegradationRecord,
@@ -64,7 +65,8 @@ from nl2vf.compiler.plan import (
     PackagePlan,
     TaskPlan,
 )
-from nl2vf.contracts import ARTIFACT_ROOT, SCHEMA_VERSION, TaskSpec
+from nl2vf.contracts import ARTIFACT_ROOT, SCHEMA_VERSION, HoldoutLock, TaskSpec
+from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
 
 __all__ = [
     "ARTIFACT_PATH_CONTRACT_BLOCKER",
@@ -268,6 +270,8 @@ def emit_package(
     profile: GradingProfile,
     nl2vf_version: str,
     overwrite: bool = True,
+    holdout_lock: HoldoutLock | None = None,
+    holdout_lock_path: Path | str = DEFAULT_HOLDOUT_LOCK_PATH,
 ) -> tuple[Path, PackagePlan, list[TaskSpec]]:
     """Write an installable package for ``plans`` and return its path, manifest and TaskSpecs.
 
@@ -279,6 +283,15 @@ def emit_package(
     """
     if not plans:
         raise ValueError("emit_package() needs at least one compiled TaskPlan")
+    # The last check before anything reaches disk. Writing a package for a holdout trace is
+    # as invalidating as compiling one, and this is the step that makes it durable.
+    guard_trace_ids(
+        [plan.source_neatlogs_trace_id for plan in plans]
+        + [tid for plan in plans for tid in plan.paired_control_trace_ids],
+        context="nl2vf.compiler.emit.emit_package",
+        lock=holdout_lock,
+        lock_path=holdout_lock_path,
+    )
     incidents = {plan.incident_id for plan in plans}
     if len(incidents) != 1:
         raise ValueError(

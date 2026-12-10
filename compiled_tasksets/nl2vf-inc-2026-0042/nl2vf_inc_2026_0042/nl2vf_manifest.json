@@ -1,6 +1,6 @@
 {
   "compile_attempt": 1,
-  "created_at": "2026-12-10T16:29:56.369287+00:00",
+  "created_at": "2026-12-10T17:09:54.388865+00:00",
   "degradations": [
     {
       "evidence": "SPEC.md §9.16 Q3; verifiers/v1/grading.py:101; runtimes/backends/*.py",
@@ -17,7 +17,7 @@
       "tier_or_layer": "Tier 4"
     }
   ],
-  "engine_digest": "7865920aaa4ba8c4a9d289116d9846893ed848124769a13b7da8698b119a130f",
+  "engine_digest": "cf0e280298c6ce82d6f7128a8ad770569fbb251f0a5673f4847a83b853beb176",
   "grading_profile": "shared_workspace",
   "harness_spec_digest": "eb38b6ae0f38cb646bdf4896a95053b939fc6b1c192b95326e847a04ee868fbb",
   "harness_version": 1,

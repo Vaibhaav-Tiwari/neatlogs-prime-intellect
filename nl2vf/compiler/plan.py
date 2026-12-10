@@ -500,6 +500,7 @@ class Predicate(PlanModel):
         "not",
         "tool_called",
         "tool_succeeded",
+        "tool_succeeded_with_args",
         "tool_arg_matches",
         "tool_result_matches",
         "tool_call_count_at_least",
@@ -522,6 +523,14 @@ class Predicate(PlanModel):
         default=None, description="Python regex, searched case-insensitively unless anchored."
     )
     argument: str | None = Field(default=None, description="Argument name for tool_arg_matches.")
+    arg_patterns: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "tool_succeeded_with_args: argument name -> regex, ALL of which must match on "
+            "ONE successful call. Distinct from and-ing several tool_arg_matches, which two "
+            "different calls could satisfy between them."
+        ),
+    )
     count: int | None = Field(default=None, ge=0, description="Threshold for count operators.")
     error_type: str | None = Field(default=None, description="Error class for error_recorded.")
     table: str | None = Field(default=None, description="World table for world_* operators.")
@@ -548,6 +557,7 @@ class Predicate(PlanModel):
         requirements: dict[str, tuple[str, ...]] = {
             "tool_called": ("tool",),
             "tool_succeeded": ("tool",),
+            "tool_succeeded_with_args": ("tool",),
             "tool_arg_matches": ("tool", "argument", "pattern"),
             "tool_result_matches": ("tool", "pattern"),
             "tool_call_count_at_least": ("tool", "count"),
@@ -562,6 +572,17 @@ class Predicate(PlanModel):
         for field in requirements.get(self.op, ()):
             if getattr(self, field) is None:
                 raise ValueError(f"Predicate(op={self.op!r}) requires {field!r} to be set")
+        if self.op == "tool_succeeded_with_args" and not self.arg_patterns:
+            raise ValueError(
+                "Predicate(op='tool_succeeded_with_args') requires `arg_patterns`; without "
+                "it the operator is just tool_succeeded and the argument constraint that "
+                "was the point of using it would be silently absent"
+            )
+        if self.arg_patterns and self.op != "tool_succeeded_with_args":
+            raise ValueError(
+                f"`arg_patterns` only applies to op='tool_succeeded_with_args', not "
+                f"{self.op!r}; it would be silently ignored"
+            )
         return self
 
     def referenced_tools(self) -> set[str]:

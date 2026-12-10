@@ -453,11 +453,18 @@
         ],
         "rows": [
           {
-            "order_id": "ORD-100482"
+            "customer_id": "CUS-30188",
+            "delivered_at": "2026-10-22T14:41:00+00:00",
+            "disputed": 0,
+            "order_id": "ORD-100482",
+            "order_type": "physical",
+            "placed_at": "2026-10-16T11:02:00+00:00",
+            "region": "US",
+            "status": "delivered",
+            "total_cents": 4999
           },
           {
             "customer_id": "CUS-21740",
-            "delivered_at": null,
             "disputed": 0,
             "order_id": "ORD-100133",
             "order_type": "subscription",

@@ -212,6 +212,25 @@ def _evaluate_tool(op: str, predicate: dict[str, Any], view: dict[str, Any]) -> 
     tool = _require(predicate, "tool")
     matching = [call for call in calls if call.get("tool") == tool]
 
+    if op == "tool_succeeded_with_args":
+        # Every pattern must match on ONE successful call. And-ing several
+        # `tool_arg_matches` would let two different calls satisfy the clauses between them,
+        # which is how "the agent read the applicable policy" degrades into "the agent read
+        # some policy and also mentioned the right region somewhere".
+        patterns = predicate.get("arg_patterns") or {}
+        if not patterns:
+            raise PredicateError(
+                "predicate op='tool_succeeded_with_args' requires a non-empty 'arg_patterns'"
+            )
+        return any(
+            all(
+                _search(pattern, _stringify((call.get("arguments") or {}).get(argument)))
+                for argument, pattern in patterns.items()
+            )
+            for call in matching
+            if call.get("ok")
+        )
+
     if op == "tool_called":
         return bool(matching)
     if op == "tool_succeeded":

@@ -32,8 +32,10 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
+from nl2vf.compiler.guard import guard_bundle, guard_traces
 from nl2vf.compiler.plan import (
     AntiHackSignature,
     FaultScript,
@@ -57,12 +59,14 @@ from nl2vf.contracts import (
     DetectionRuleType,
     ForensicTrace,
     HarnessSpec,
+    HoldoutLock,
     IncidentBundle,
     SpanKind,
     SpanNode,
     SplitName,
     TraceOutcome,
 )
+from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
 from nl2vf.rewards.span_roles import (
     MODEL_OUTPUT_KINDS,
     OBSERVABLE_CALL_KINDS,
@@ -267,6 +271,8 @@ def extract_world(
     *,
     tables: dict[str, TableSpec],
     contracts: Sequence[ToolContract],
+    holdout_lock: HoldoutLock | None = None,
+    holdout_lock_path: Path | str = DEFAULT_HOLDOUT_LOCK_PATH,
 ) -> WorldSpec:
     """Seed a world from the entities observed across *all* of the bundle's traces.
 
@@ -289,6 +295,14 @@ def extract_world(
     world extraction could get wrong, so it is excluded structurally rather than by
     convention -- the contract's own ``mutating`` flag decides.
     """
+    # Invariant 2, before a single payload is read. This is a public entrypoint, so it
+    # carries its own check rather than trusting its caller to have made one.
+    guard_bundle(
+        bundle,
+        context="nl2vf.compiler.synthesize.extract_world",
+        lock=holdout_lock,
+        lock_path=holdout_lock_path,
+    )
     seeded: dict[str, dict[tuple[Any, ...], dict[str, Any]]] = {name: {} for name in tables}
     by_table: dict[str, list[ToolContract]] = {}
     for contract in contracts:
@@ -306,7 +320,7 @@ def extract_world(
                     key = tuple(row.get(column) for column in spec.primary_key)
                     if any(part is None for part in key):
                         continue
-                    seeded[table_name].setdefault(key, row)
+                    _merge_row(seeded[table_name], key, row)
 
     return WorldSpec(
         tables={
@@ -315,6 +329,39 @@ def extract_world(
         },
         files={},
     )
+
+
+def _merge_row(
+    seeded: dict[tuple[Any, ...], dict[str, Any]],
+    key: tuple[Any, ...],
+    observed: dict[str, Any],
+) -> None:
+    """Merge one observation into the seeded row for ``key``, **field by field**.
+
+    This is not a detail. The previous version used ``setdefault``, which is first-wins *per
+    row*, and failing traces are iterated first -- so an incident whose ``get_order`` errored
+    seeded ``{order_id: "ORD-100482"}`` and then *discarded* the paired passing control that
+    carried the order's ``total_cents``, ``order_type`` and ``region``. The compiled task's
+    withheld assertion then required an amount that was **unreachable from the world**: it
+    was solvable only by knowing the gold literal, or by reading the withheld assertions off
+    disk. A task like that measures memorization or filesystem access, not repair, and every
+    optimizer arm run against it would produce numbers that look like learning and mean
+    nothing.
+
+    Field-level merge is also the reason SPEC.md §5.C says to extract from both sides. A
+    failing trace frequently records only the *arguments* of the call that failed; the fields
+    come from the healthy control that completed the same read.
+
+    Precedence is **first non-null wins**, with failing traces visited first, so where the
+    incident trace did observe a value it keeps it (that value is the state at incident
+    time), and controls fill the gaps rather than overwriting them.
+    """
+    row = seeded.setdefault(key, {})
+    for column, value in observed.items():
+        if value is None:
+            continue
+        if row.get(column) is None:
+            row[column] = value
 
 
 def _rows_from_span(
@@ -364,7 +411,12 @@ def _candidate_records(span: SpanNode) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------------------
 
 
-def extract_faults(trace: ForensicTrace) -> list[FaultScript]:
+def extract_faults(
+    trace: ForensicTrace,
+    *,
+    holdout_lock: HoldoutLock | None = None,
+    holdout_lock_path: Path | str = DEFAULT_HOLDOUT_LOCK_PATH,
+) -> list[FaultScript]:
     """Build Tier 1 fault scripts from the errors this trace actually recorded.
 
     One script per erroring ``(tool, arguments)`` call site, narrowed to the arguments the
@@ -380,6 +432,12 @@ def extract_faults(trace: ForensicTrace) -> list[FaultScript]:
     synthesized failure would make the compiled task a test of our imagination rather than a
     replay of production.
     """
+    guard_traces(
+        [trace],
+        context="nl2vf.compiler.synthesize.extract_faults",
+        lock=holdout_lock,
+        lock_path=holdout_lock_path,
+    )
     scripts: list[FaultScript] = []
     for span in trace.root_span.walk():
         if span.kind not in OBSERVABLE_CALL_KINDS:
@@ -583,6 +641,8 @@ def synthesize_tasks(
     split: SplitName,
     attempt: int = 1,
     repair_notes: Sequence[str] = (),
+    holdout_lock: HoldoutLock | None = None,
+    holdout_lock_path: Path | str = DEFAULT_HOLDOUT_LOCK_PATH,
 ) -> list[TaskPlan]:
     """Compile one incident bundle into task plans -- one per trace.
 
@@ -595,6 +655,18 @@ def synthesize_tasks(
     Raises:
         SynthesisError: with a taxonomy category, if the bundle cannot be compiled.
     """
+    # Invariant 2, first and unconditionally. This function is public and exported, so a
+    # caller reaching for it directly must not be able to bypass the firewall -- which is
+    # exactly how a holdout id was compiled with no lock present before this check existed.
+    guard_bundle(
+        bundle,
+        context=(
+            f"nl2vf.compiler.synthesize.synthesize_tasks"
+            f"(incident={bundle.incident_id}, attempt={attempt})"
+        ),
+        lock=holdout_lock,
+        lock_path=holdout_lock_path,
+    )
     contracts = tool_contracts(harness, recipe.tool_bindings)
     tool_names = {contract.name for contract in contracts}
     signatures = translate_detections(
@@ -602,7 +674,13 @@ def synthesize_tasks(
         approximations=recipe.detection_approximations,
         tool_names=tool_names,
     )
-    world = extract_world(bundle, tables=recipe.tables, contracts=contracts)
+    world = extract_world(
+        bundle,
+        tables=recipe.tables,
+        contracts=contracts,
+        holdout_lock=holdout_lock,
+        holdout_lock_path=holdout_lock_path,
+    )
     digest = harness_digest(harness)
     clock = recipe.clock_iso or _default_clock(bundle)
 
@@ -663,7 +741,15 @@ def synthesize_tasks(
                 harness_spec_digest=digest,
                 system_prompt=harness.system_prompt,
                 world=world,
-                faults=extract_faults(trace) if failing else [],
+                faults=(
+                    extract_faults(
+                        trace,
+                        holdout_lock=holdout_lock,
+                        holdout_lock_path=holdout_lock_path,
+                    )
+                    if failing
+                    else []
+                ),
                 tools=contracts,
                 verifier=VerifierPlan(
                     layer1_signatures=signatures,
@@ -679,7 +765,38 @@ def synthesize_tasks(
                 repair_notes=list(repair_notes),
             )
         )
+
+    _assert_worlds_are_sufficient(plans)
     return plans
+
+
+def _assert_worlds_are_sufficient(plans: Sequence[TaskPlan]) -> None:
+    """Refuse to emit a task whose reward needs a value its world cannot supply.
+
+    The structural guard against the worst bug this compiler can ship: a task that is green
+    on every gate and solvable only by knowing the gold literal or by reading the withheld
+    assertions off disk. See :mod:`nl2vf.compiler.sufficiency` for why Gate 1 cannot catch
+    it and why the check has to live here, where the world is built.
+
+    Raises:
+        SynthesisError: with
+            :attr:`~nl2vf.compiler.plan.UncompilableReason.UNOBSERVABLE_GROUND_TRUTH`, so an
+            insufficient incident is classified into the taxonomy rather than emitted.
+    """
+    from nl2vf.compiler.sufficiency import check_world_sufficiency
+
+    failures = [
+        report
+        for report in (
+            check_world_sufficiency(plan, gold=plan.gold_trajectory) for plan in plans
+        )
+        if not report.sufficient
+    ]
+    if failures:
+        raise SynthesisError(
+            UncompilableReason.UNOBSERVABLE_GROUND_TRUTH,
+            " | ".join(report.failure_detail() for report in failures),
+        )
 
 
 def _task_id(incident_id: str, trace: ForensicTrace) -> str:

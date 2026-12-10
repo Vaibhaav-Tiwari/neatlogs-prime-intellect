@@ -22,6 +22,7 @@ extras.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ from nl2vf.rewards.withheld import build_world_view, make_view
 __all__ = [
     "ScriptedRollout",
     "load_compiled",
+    "run_adaptive",
     "run_scripted",
     "score_rollout",
 ]
@@ -137,6 +139,67 @@ def run_scripted(
             )
             calls.append(response.record.model_dump(mode="json"))
             payloads.append(response.payload)
+    finally:
+        world.close()
+
+    return ScriptedRollout(
+        calls=calls,
+        payloads=payloads,
+        world_root=world_root,
+        final_text=final_text,
+        assistant_texts=list(assistant_texts or ([final_text] if final_text else [])),
+        seed_snapshot=seed_snapshot,
+    )
+
+
+def run_adaptive(
+    plan: TaskPlan,
+    agent: Callable[[list[dict[str, Any]]], dict[str, Any] | None],
+    *,
+    world_root: Path,
+    final_text: str = "",
+    assistant_texts: list[str] | None = None,
+    max_steps: int = 24,
+) -> ScriptedRollout:
+    """Run an agent that chooses each call from the responses it has already seen.
+
+    The difference from :func:`run_scripted` matters: a static script can embed a value the
+    agent could never have obtained, so a passing static script does **not** show the task is
+    solvable. ``agent`` is handed the payloads returned so far and nothing else, so a
+    trajectory it produces is one a real agent could have produced -- which is what makes
+    "solvable from the world" a claim a test can actually check.
+
+    Args:
+        plan: the **solver-visible** plan. Pass the stripped copy, so the test cannot read
+            the withheld verifier even by accident.
+        agent: called with the payloads so far; returns the next ``{"tool", "arguments"}``
+            call, or ``None`` to stop.
+        world_root: where to materialize the world. Must not already hold one.
+        max_steps: a budget, so a looping agent fails the test rather than hanging it.
+    """
+    world = World.create(world_root, plan.world, clock=plan.clock_iso)
+    try:
+        seed_snapshot = world.snapshot()
+        replayer = FaultReplayer(plan.faults, {})
+        calls: list[dict[str, Any]] = []
+        payloads: list[dict[str, Any]] = []
+        for _ in range(max_steps):
+            step = agent(list(payloads))
+            if step is None:
+                break
+            contract = plan.tool(str(step["tool"]))
+            response = dispatch(
+                contract,
+                dict(step.get("arguments") or {}),
+                world=world,
+                faults=replayer,
+            )
+            calls.append(response.record.model_dump(mode="json"))
+            payloads.append(response.payload)
+        else:
+            raise AssertionError(
+                f"the adaptive agent made {max_steps} calls without stopping; it is looping"
+            )
     finally:
         world.close()
 

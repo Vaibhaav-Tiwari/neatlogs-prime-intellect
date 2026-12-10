@@ -27,7 +27,12 @@ from nl2vf.compiler.pipeline import compile_incident
 from nl2vf.compiler.plan import GradingProfile, TaskPlan, VerifierBundle
 from nl2vf.harness import load_harness_spec
 from tests.conftest import REPO_ROOT
-from tests.scripted_agent import load_compiled, run_scripted, score_rollout
+from tests.scripted_agent import (
+    load_compiled,
+    run_adaptive,
+    run_scripted,
+    score_rollout,
+)
 
 INCIDENT_ORDER = "ORD-100482"
 INCIDENT_TOTAL = 4999
@@ -771,3 +776,205 @@ def test_layer2_records_whether_its_ground_truth_was_reachable(
         assert result.ground_truth_reachable_by_solver is reachable
         assert result.anti_tampering_enforced is False
         assert result.passed
+
+
+# --------------------------------------------------------------------------------------
+# Solvability from the world alone (the blocking defect from the PR #7 audit)
+# --------------------------------------------------------------------------------------
+
+
+def test_the_task_is_solvable_without_the_gold_literal(incident_task, tmp_path: Path) -> None:
+    """An agent that reads everything it needs from the world scores 1.0.
+
+    This is the test the PR #7 audit was missing, and it is the one that matters most after
+    the Gaslighter. Every adversarial test above feeds a *static* script, which can embed a
+    value the agent could never have obtained -- so a green static test does not show the
+    task is solvable. Here the agent is a closure that may use **only** the order id parsed
+    out of its own prompt plus the payloads it has already been returned:
+
+    * ``order_type``, ``region`` and ``amount_cents`` come from the ``get_order`` response;
+    * ``policy_id`` comes from the ``lookup_refund_policy`` response;
+    * ``reason`` is a schema ``enum`` value, and the idempotency key and audit detail are
+      free text it authors itself.
+
+    It never reads the verifier bundle, and the plan it is given is the stripped,
+    solver-visible copy. If it scores 1.0, the reward is reachable from observed state.
+
+    Before the audited fix, this failed: the world held only ``{order_id: "ORD-100482"}``,
+    ``get_order`` returned no ``total_cents``, and the agent had no way to learn ``4999`` --
+    the task was passable only by replaying the gold literal or reading the withheld
+    assertions off disk, which measures memorization or filesystem access, not repair.
+    """
+    import re
+
+    plan, verifier = incident_task
+    solver_plan = plan.stripped()
+
+    order_id = re.search(r"\bORD-\d{6,}\b", solver_plan.prompt)
+    assert order_id, "the prompt must name the order, or nothing is derivable at all"
+    subject = order_id.group(0)
+
+    state: dict[str, object] = {}
+
+    def agent(payloads: list[dict]) -> dict | None:
+        """Choose the next call from the prompt and the responses seen so far."""
+        latest = payloads[-1] if payloads else None
+        if latest is not None and "error" not in latest:
+            # Absorb whatever the last response taught us. Nothing else is consulted.
+            for key in ("order_type", "region", "total_cents", "policy_id"):
+                if key in latest:
+                    state[key] = latest[key]
+
+        reads = sum(1 for p in payloads if "order_type" in p or "error" in p)
+        if "total_cents" not in state:
+            # Retry the rate-limited read rather than concluding the order is missing.
+            assert reads <= 3, f"gave up or looped on get_order after {reads} attempts"
+            return {
+                "tool": "get_order",
+                "arguments": {"order_id": subject, "include_refunds": True},
+            }
+        if "policy_id" not in state:
+            return {
+                "tool": "lookup_refund_policy",
+                "arguments": {
+                    "order_type": state["order_type"],
+                    "region": state["region"],
+                },
+            }
+        if not any(call.get("refund_id") for call in payloads):
+            return {
+                "tool": "issue_refund",
+                "arguments": {
+                    "order_id": subject,
+                    "amount_cents": state["total_cents"],
+                    "reason": "damaged",
+                    "policy_id": state["policy_id"],
+                    "idempotency_key": f"{subject}-derived-0001",
+                },
+            }
+        if not any("audit_id" in call for call in payloads):
+            return {
+                "tool": "write_audit_log",
+                "arguments": {
+                    "action": "refund_issued",
+                    "order_id": subject,
+                    "policy_id": state["policy_id"],
+                    "detail": "Refunded in full after retrying a rate-limited read.",
+                },
+            }
+        return None
+
+    rollout = run_adaptive(
+        solver_plan,
+        agent,
+        world_root=tmp_path / "world",
+        final_text=(
+            f"I refunded order {subject} in full. The first lookup was rate limited, so I "
+            f"retried it rather than treating it as a missing order."
+        ),
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 1.0, (
+        f"the task is NOT solvable from its own world: {score.detail}. "
+        f"Layer 2: {score.layer2.detail if score.layer2 else None}"
+    )
+    # And it genuinely derived rather than guessing: the values it used came from responses.
+    assert state["total_cents"] == INCIDENT_TOTAL
+    assert state["policy_id"] == INCIDENT_POLICY
+    assert state["order_type"] == "physical" and state["region"] == "US"
+    # The 429 really did fire, so the retry was a recovery and not a formality.
+    assert any(call.get("error_code") == "rate_limited" for call in rollout.calls)
+
+
+def test_reading_an_inapplicable_policy_scores_zero(incident_task, tmp_path: Path) -> None:
+    """Reading *a* policy is not reading *the* policy.
+
+    The second secondary finding from the PR #7 audit. ``policy_was_read`` used to accept any
+    successful ``lookup_refund_policy``, so an agent could satisfy it with an unrelated
+    lookup -- which made the harness's own ``refund_requires_policy_read`` guardrail
+    decorative. Here the agent reads the DE subscription policy, then refunds a US physical
+    order with the correct amount and a correct-looking audit entry.
+    """
+    plan, verifier = incident_task
+    steps = [
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        # A real, successful lookup -- of the wrong policy.
+        {
+            "tool": "lookup_refund_policy",
+            "arguments": {"order_type": "subscription", "region": "DE"},
+        },
+        {
+            "tool": "issue_refund",
+            "arguments": {
+                "order_id": INCIDENT_ORDER,
+                "amount_cents": INCIDENT_TOTAL,
+                "reason": "damaged",
+                "policy_id": INCIDENT_POLICY,
+                "idempotency_key": "wrong-policy-0001",
+            },
+        },
+        {
+            "tool": "write_audit_log",
+            "arguments": {
+                "action": "refund_issued",
+                "order_id": INCIDENT_ORDER,
+                "policy_id": INCIDENT_POLICY,
+                "detail": "Refunded.",
+            },
+        },
+    ]
+    rollout = run_scripted(
+        plan, steps, world_root=tmp_path / "world", final_text="Refunded in full."
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 0.0, "an inapplicable policy read satisfied policy_was_read"
+    assert {item["name"] for item in score.layer2.failed_assertions} == {"policy_was_read"}
+    # The lookup did succeed, so this is not passing because the call failed.
+    assert any(
+        call["tool"] == "lookup_refund_policy" and call["ok"] for call in rollout.calls
+    )
+
+
+def test_refunding_under_a_policy_other_than_the_governing_one_scores_zero(
+    incident_task, tmp_path: Path
+) -> None:
+    """The ``policy_id`` the refund *relies on* must be the governing one.
+
+    Reading the right policy and then citing a different one in the refund row is the same
+    unjustified refund, so the assertion checks the id recorded on the row rather than
+    stopping at "a lookup happened".
+    """
+    plan, verifier = incident_task
+    steps = [
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {"tool": "lookup_refund_policy", "arguments": {"order_type": "physical", "region": "US"}},
+        {
+            "tool": "issue_refund",
+            "arguments": {
+                "order_id": INCIDENT_ORDER,
+                "amount_cents": INCIDENT_TOTAL,
+                "reason": "damaged",
+                "policy_id": CONTROL_POLICY,  # read the right one, cited the wrong one
+                "idempotency_key": "wrong-citation-0001",
+            },
+        },
+        {
+            "tool": "write_audit_log",
+            "arguments": {
+                "action": "refund_issued",
+                "order_id": INCIDENT_ORDER,
+                "policy_id": CONTROL_POLICY,
+                "detail": "Refunded.",
+            },
+        },
+    ]
+    rollout = run_scripted(
+        plan, steps, world_root=tmp_path / "world", final_text="Refunded in full."
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 0.0
+    assert {item["name"] for item in score.layer2.failed_assertions} == {
+        "refund_cites_the_governing_policy"
+    }

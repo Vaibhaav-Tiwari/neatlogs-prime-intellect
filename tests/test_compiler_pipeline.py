@@ -40,7 +40,15 @@ from nl2vf.compiler.plan import (
     TaskPlan,
     UncompilableReason,
 )
-from nl2vf.contracts import GateId, GateReport, GateStatus, IncidentBundle, TaskSpec
+from nl2vf.compiler.recipes.ops_sql_agent import OPS_TABLES
+from nl2vf.contracts import (
+    GateId,
+    GateReport,
+    GateStatus,
+    IncidentBundle,
+    SplitName,
+    TaskSpec,
+)
 from nl2vf.firewall import HoldoutLeakageError, HoldoutLockMissingError, write_holdout_lock
 from nl2vf.harness import load_harness_spec
 from tests.conftest import REPO_ROOT
@@ -244,7 +252,8 @@ def test_the_solver_visible_plan_has_its_withheld_half_explicitly_nulled(emitted
         assert payload["gold_final_reply"] is None
         # And it still validates as a TaskPlan, which is what the tool server loads.
         plan = TaskPlan.model_validate(payload)
-        assert plan.tools and plan.world.tables
+        assert {tool.name for tool in plan.tools} == {tool.name for tool in HARNESS.tools}
+        assert set(plan.world.tables) == set(OPS_TABLES)
         with pytest.raises(ValueError, match="solver-visible plan"):
             plan.withheld()
 
@@ -397,20 +406,41 @@ def test_isolated_profile_clears_the_reachability_degradations(tmp_path: Path) -
 
 
 def test_repairs_never_cover_the_gates_that_cannot_be_repaired() -> None:
-    """2A, 5 and 6 have no automated repair, and their absence is deliberate.
+    """2A, 2B, 5 and 6 have no automated repair, and their absence is deliberate.
 
     An automated 2A "repair" would be the compiler tuning a Detection signature until it
     agreed with the production labels -- fitting the measurement. 5 and 6 are worse: moving
-    ``pass@k`` into a band is choosing the result.
+    ``pass@k`` into a band is choosing the result. 2B's former ``widen_world_seed`` repair is
+    gone: it never ran (``extract_world`` replaced ``spec.rows`` wholesale, discarding it),
+    and seeding rows no trace observed would be fabricating world state. A world missing the
+    state an incident turns on is now refused at compile time by the sufficiency check.
     """
     assert GateId.G2A_OFFLINE_RESCORE not in REPAIRS
+    assert GateId.G2B_SANDBOX_REPLAY not in REPAIRS
     assert GateId.G5_DETERMINISM_CALIBRATION not in REPAIRS
     assert GateId.G6_SIGNAL_BAND not in REPAIRS
     assert set(REPAIRS.values()) == {
         "strengthen_tool_execution",
         "generalize_call_ordering",
-        "widen_world_seed",
     }
+
+
+def test_no_repair_name_is_dead_code() -> None:
+    """Every name in ``REPAIRS`` must be applied by ``_apply_repairs``.
+
+    A repair that is named but never applied reads as though the mitigation exists -- which
+    is precisely how the deleted ``widen_world_seed`` hid a broken world for a whole review
+    cycle.
+    """
+    import inspect
+
+    from nl2vf.compiler import pipeline
+
+    source = inspect.getsource(pipeline._apply_repairs)
+    for name in sorted(set(REPAIRS.values())):
+        assert f'"{name}"' in source, f"repair {name!r} is declared but never applied"
+    with pytest.raises(ValueError, match="unknown repair"):
+        pipeline._apply_repairs(object(), ["not_a_repair"])
 
 
 def test_a_gate_1_failure_adds_a_mutating_tool_assertion(tmp_path: Path) -> None:
@@ -477,8 +507,19 @@ def _assertion_names(package_root: Path, module_name: str) -> dict[str, set[str]
 def test_committed_fixture_bundles_match_the_module(tmp_path: Path) -> None:
     """The committed JSON is what the documented `nl2vf compile` reads; drift must fail.
 
-    Without this, the Python fixtures and the files on disk could diverge and the CLI path
-    an auditor runs would be exercising something nobody tested.
+    Without this, the Python fixtures and the files on disk could diverge and the CLI path an
+    auditor runs would be exercising something nobody tested.
+
+    **Compared as validated models, not as bytes.** Byte-comparing a whole serialized
+    contract model makes every *additive* contract change -- a new optional field on
+    ``TokenUsage``, say -- fail here, which trains people to regenerate goldens reflexively
+    and stops the test meaning anything. Model equality still catches the drift this test
+    exists for (a changed id, a dropped span, an altered payload) while tolerating a field
+    being added that neither file sets.
+
+    The holdout lock is the exception and is compared byte-for-byte: its SHA-256 digest over
+    the frozen split is the whole point of the file, so a byte difference there is exactly
+    what must fail.
     """
     written = write_fixture_artifacts(tmp_path)
     for regenerated in written:
@@ -487,11 +528,14 @@ def test_committed_fixture_bundles_match_the_module(tmp_path: Path) -> None:
             f"{committed} is missing; run `python -m nl2vf.compiler.fixtures`"
         )
         if regenerated.name == "holdout_lock.json":
-            # created_at is pinned in write_fixture_artifacts, so this compares exactly too.
-            assert json.loads(committed.read_text()) == json.loads(regenerated.read_text())
-        else:
             assert committed.read_text(encoding="utf-8") == regenerated.read_text(
                 encoding="utf-8"
+            ), "the holdout lock is digest-checked, so it must match byte for byte"
+        else:
+            assert IncidentBundle.model_validate_json(
+                committed.read_text(encoding="utf-8")
+            ) == IncidentBundle.model_validate_json(
+                regenerated.read_text(encoding="utf-8")
             ), f"{committed.name} drifted from nl2vf.compiler.fixtures"
 
 
@@ -534,3 +578,329 @@ def test_the_staged_assertion_script_is_byte_identical_to_the_tested_module() ->
         if package.is_dir():
             staged = package / "verifier" / "private_tests.py"
             assert staged.read_bytes() == source, f"{staged} drifted from nl2vf.rewards.withheld"
+
+
+# --------------------------------------------------------------------------------------
+# The seeded world: solvable, complete, and referentially intact
+# --------------------------------------------------------------------------------------
+
+
+def _rows(module_dir: Path, table: str, task_substring: str = "-inc-") -> list[dict]:
+    path = next(
+        p for p in sorted((module_dir / "plans").glob("*.json")) if task_substring in p.stem
+    )
+    return json.loads(path.read_text(encoding="utf-8"))["world"]["tables"][table]["rows"]
+
+
+def test_the_incident_order_is_fully_seeded(emitted) -> None:
+    """The exact PR #7 regression: ORD-100482 must not be a key with every field NULL.
+
+    The incident's own ``get_order`` errored, so the failing trace recorded only the
+    *arguments* of the call. A ``setdefault``-per-row merge therefore seeded
+    ``{order_id: "ORD-100482"}`` and discarded the paired control that carried the order's
+    total, type and region -- leaving the withheld assertion's ``amount_cents == 4999``
+    reachable from nowhere.
+
+    This test fails on that exact state, which is the point of writing it as field-level
+    assertions rather than a row count.
+    """
+    _, module_dir = emitted
+    orders = {row["order_id"]: row for row in _rows(module_dir, "orders")}
+    assert "ORD-100482" in orders, "the incident's subject order is not in the world at all"
+    subject = orders["ORD-100482"]
+    for field, expected in (
+        ("total_cents", 4999),
+        ("order_type", "physical"),
+        ("region", "US"),
+        ("status", "delivered"),
+    ):
+        assert subject.get(field) == expected, (
+            f"orders.ORD-100482.{field} is {subject.get(field)!r}, expected {expected!r}. "
+            f"A NULL here means the withheld assertions require values the agent cannot "
+            f"read, so the task measures memorization rather than repair."
+        )
+
+
+def test_no_seeded_row_is_a_bare_primary_key(emitted) -> None:
+    """A row with a key and nothing else is the shape the regression produced.
+
+    Generalizes the test above: no table may hold a row whose only non-null column is its
+    primary key, because such a row answers a lookup with nothing an agent can act on.
+    """
+    _, module_dir = emitted
+    for path in sorted((module_dir / "plans").glob("*.json")):
+        world = json.loads(path.read_text(encoding="utf-8"))["world"]["tables"]
+        for name, spec in world.items():
+            keys = set(spec["primary_key"])
+            for row in spec["rows"]:
+                populated = {
+                    column for column, value in row.items() if value is not None
+                } - keys
+                assert populated, (
+                    f"{path.stem}: {name} row {row} has no non-null column beyond its "
+                    f"primary key, so reading it teaches the agent nothing"
+                )
+
+
+def test_the_world_has_referential_integrity(emitted) -> None:
+    """Every foreign-key-ish value points at a row that exists.
+
+    A ticket for an order the world does not hold, or a policy a refund cites that was never
+    seeded, would let an agent read a dangling reference and be graded on following it.
+    """
+    _, module_dir = emitted
+    references = {("tickets", "order_id"): ("orders", "order_id")}
+    for path in sorted((module_dir / "plans").glob("*.json")):
+        world = json.loads(path.read_text(encoding="utf-8"))["world"]["tables"]
+        for (table, column), (target, target_column) in references.items():
+            targets = {row.get(target_column) for row in world[target]["rows"]}
+            for row in world[table]["rows"]:
+                value = row.get(column)
+                if value is not None:
+                    assert value in targets, (
+                        f"{path.stem}: {table}.{column}={value!r} references a missing "
+                        f"{target}.{target_column}"
+                    )
+
+
+def test_every_required_value_is_reachable_from_the_emitted_world(emitted) -> None:
+    """Run the sufficiency check against the package as emitted, not an in-memory plan."""
+    from nl2vf.compiler.plan import VerifierBundle
+    from nl2vf.compiler.sufficiency import check_world_sufficiency
+
+    root, module_dir = emitted
+    for path in sorted((module_dir / "plans").glob("*.json")):
+        solver_plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        bundle = VerifierBundle.model_validate_json(
+            (root / "verifier" / f"{path.stem}.json").read_text(encoding="utf-8")
+        )
+        rejoined = solver_plan.model_copy(
+            update={
+                "verifier": bundle.verifier_plan(),
+                "withheld_stripped": False,
+                "gold_trajectory": bundle.gold_trajectory,
+                "gold_final_reply": bundle.gold_final_reply,
+            }
+        )
+        report = check_world_sufficiency(rejoined, gold=bundle.gold_trajectory)
+        assert report.sufficient, report.failure_detail()
+
+
+def test_sufficiency_catches_a_missing_order_total(emitted) -> None:
+    """Unit-level proof, independent of how the world happened to be built.
+
+    Strips ``total_cents`` from the subject order and checks the report names ``4999``. This
+    is the regression written as a property of the checker, so it holds even if the
+    extraction path changes again.
+    """
+    from nl2vf.compiler.plan import VerifierBundle
+    from nl2vf.compiler.sufficiency import check_world_sufficiency
+
+    root, module_dir = emitted
+    path = next(p for p in sorted((module_dir / "plans").glob("*.json")) if "-inc-" in p.stem)
+    plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+    bundle = VerifierBundle.model_validate_json(
+        (root / "verifier" / f"{path.stem}.json").read_text(encoding="utf-8")
+    )
+    orders = plan.world.tables["orders"]
+    crippled = plan.model_copy(
+        update={
+            "verifier": bundle.verifier_plan(),
+            "withheld_stripped": False,
+            "world": plan.world.model_copy(
+                update={
+                    "tables": {
+                        **plan.world.tables,
+                        "orders": orders.model_copy(
+                            update={
+                                "rows": [
+                                    {**row, "total_cents": None}
+                                    if row["order_id"] == "ORD-100482"
+                                    else row
+                                    for row in orders.rows
+                                ]
+                            }
+                        ),
+                    }
+                }
+            ),
+        }
+    )
+    report = check_world_sufficiency(crippled, gold=bundle.gold_trajectory)
+    assert not report.sufficient
+    assert 4999 in {item.value for item in report.unreachable}
+    assert "memorization" in report.failure_detail()
+
+
+def test_an_insufficient_world_is_refused_at_compile_time(tmp_path: Path) -> None:
+    """Compilation must refuse, not emit with a warning (SPEC.md §7 rule 4).
+
+    Builds a bundle whose only successful read of the subject order has been removed, which
+    is how the audited state arose, and checks the compiler classifies it rather than
+    emitting a task solvable only from the gold literal.
+    """
+    bundle = ops_sql_incident_bundle()
+    control = bundle.control_traces[0]
+    agent_span = control.root_span.children[0]
+    without_the_read = [
+        span
+        for span in agent_span.children
+        if not (span.name == "get_order" and span.inputs.get("order_id") == "ORD-100482")
+    ]
+    crippled = bundle.model_copy(
+        update={
+            "control_traces": [
+                control.model_copy(
+                    update={
+                        "root_span": control.root_span.model_copy(
+                            update={
+                                "children": [
+                                    agent_span.model_copy(
+                                        update={"children": without_the_read}
+                                    )
+                                ]
+                            }
+                        )
+                    }
+                ),
+                bundle.control_traces[1],
+            ]
+        }
+    )
+    outcome = _compile(crippled, tmp_path)
+    assert outcome.status is CompileStatus.UNCOMPILABLE
+    assert outcome.uncompilable_reason is UncompilableReason.UNOBSERVABLE_GROUND_TRUTH
+    assert outcome.package is None
+    # And it is a classification, not a crash: a batch compile keeps going.
+    assert "ORD-100482" in outcome.detail or "total_cents" in outcome.detail
+
+
+# --------------------------------------------------------------------------------------
+# Invariant 2 coverage: EVERY public entrypoint, not just the one we remembered
+# --------------------------------------------------------------------------------------
+
+
+def _entrypoints():
+    """Every public compiler entrypoint that reads trace inputs, as callables.
+
+    Each is invoked with a holdout-leaking lock and with no lock at all. Listing them here
+    rather than testing one is the whole point: the PR #7 audit compiled a holdout id through
+    `synthesize_tasks`, which was public, exported, documented -- and unguarded.
+    """
+    from nl2vf.compiler.emit import emit_package
+    from nl2vf.compiler.recipes import recipe_for
+    from nl2vf.compiler.recipes.ops_sql_agent import OPS_TOOL_BINDINGS
+    from nl2vf.compiler.synthesize import (
+        extract_faults,
+        extract_world,
+        synthesize_tasks,
+        tool_contracts,
+    )
+
+    bundle = ops_sql_incident_bundle()
+    contracts = tool_contracts(HARNESS, OPS_TOOL_BINDINGS)
+
+    def _synthesize(lock_path):
+        synthesize_tasks(
+            bundle,
+            harness=HARNESS,
+            recipe=recipe_for(bundle, holdout_lock_path=FIXTURE_HOLDOUT_LOCK),
+            split=SplitName.COMPILE,
+            holdout_lock_path=lock_path,
+        )
+
+    def _extract_world(lock_path):
+        extract_world(
+            bundle, tables=OPS_TABLES, contracts=contracts, holdout_lock_path=lock_path
+        )
+
+    def _extract_faults(lock_path):
+        extract_faults(bundle.failing_traces[0], holdout_lock_path=lock_path)
+
+    def _recipe_for(lock_path):
+        recipe_for(bundle, holdout_lock_path=lock_path)
+
+    def _emit(lock_path, tmp):
+        plans = synthesize_tasks(
+            bundle,
+            harness=HARNESS,
+            recipe=recipe_for(bundle, holdout_lock_path=FIXTURE_HOLDOUT_LOCK),
+            split=SplitName.COMPILE,
+            holdout_lock_path=FIXTURE_HOLDOUT_LOCK,
+        )
+        emit_package(
+            plans,
+            out_dir=tmp,
+            profile=GradingProfile.SHARED_WORKSPACE,
+            nl2vf_version="test",
+            holdout_lock_path=lock_path,
+        )
+
+    return {
+        "compile_incident": lambda lock_path, tmp: compile_incident(
+            bundle,
+            harness=HARNESS,
+            out_dir=tmp,
+            holdout_lock_path=lock_path,
+            research_log=None,
+        ),
+        "synthesize_tasks": lambda lock_path, tmp: _synthesize(lock_path),
+        "extract_world": lambda lock_path, tmp: _extract_world(lock_path),
+        "extract_faults": lambda lock_path, tmp: _extract_faults(lock_path),
+        "recipe_for": lambda lock_path, tmp: _recipe_for(lock_path),
+        "emit_package": _emit,
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_entrypoints()))
+def test_every_entrypoint_raises_on_a_holdout_id(name: str, tmp_path: Path) -> None:
+    """Compiling a holdout trace id must raise at every public entrypoint."""
+    bundle = ops_sql_incident_bundle()
+    leaking = tmp_path / f"leak-{name}.json"
+    write_holdout_lock([bundle.failing_traces[0].trace_id], leaking)
+    with pytest.raises(HoldoutLeakageError) as caught:
+        _entrypoints()[name](leaking, tmp_path / f"out-{name}")
+    assert bundle.failing_traces[0].trace_id in caught.value.leaked_trace_ids
+    assert caught.value.context, f"{name} must name itself in the firewall context"
+
+
+@pytest.mark.parametrize("name", sorted(_entrypoints()))
+def test_every_entrypoint_fails_closed_without_a_lock(name: str, tmp_path: Path) -> None:
+    """A missing lock must raise at every public entrypoint. 'No lock' never means 'no holdout'."""
+    with pytest.raises(HoldoutLockMissingError):
+        _entrypoints()[name](tmp_path / "absent.json", tmp_path / f"out-{name}")
+
+
+def test_the_entrypoint_list_covers_everything_public_that_reads_traces() -> None:
+    """Guard against a new public entrypoint being added without firewall coverage.
+
+    Any public function in the compiler whose signature takes an ``IncidentBundle`` or a
+    ``ForensicTrace`` has to appear in ``_entrypoints()`` above, or the next unguarded
+    entrypoint goes unnoticed exactly as ``synthesize_tasks`` did.
+    """
+    import inspect
+
+    from nl2vf.compiler import emit, pipeline, recipes, synthesize
+    from nl2vf.compiler.recipes import ops_sql_agent
+
+    covered = set(_entrypoints())
+    # Recipe factories are reached through recipe_for, which is covered.
+    exempt = {"ops_sql_agent_recipe", "append_iteration", "append_note", "taxonomy_entry"}
+    for module in (synthesize, recipes, emit, pipeline, ops_sql_agent):
+        for name, function in vars(module).items():
+            if name.startswith("_") or not inspect.isfunction(function):
+                continue
+            if function.__module__ != module.__name__:
+                continue
+            annotations = inspect.signature(function).parameters
+            reads_traces = any(
+                getattr(param.annotation, "__name__", str(param.annotation))
+                in {"IncidentBundle", "ForensicTrace"}
+                for param in annotations.values()
+            )
+            if reads_traces and name not in exempt:
+                assert name in covered, (
+                    f"{module.__name__}.{name} reads trace inputs but is not in the "
+                    f"firewall-coverage list; add it to _entrypoints() and guard it "
+                    f"(SPEC.md §3 invariant 2 applies to EVERY entrypoint)"
+                )

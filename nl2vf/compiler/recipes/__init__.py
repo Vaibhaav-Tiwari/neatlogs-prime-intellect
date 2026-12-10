@@ -16,10 +16,13 @@ schema would produce a task that grades something nobody chose.
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
+from nl2vf.compiler.guard import guard_bundle
 from nl2vf.compiler.recipes.ops_sql_agent import ops_sql_agent_recipe
 from nl2vf.compiler.synthesize import IncidentRecipe
-from nl2vf.contracts import IncidentBundle, WorkloadId
+from nl2vf.contracts import HoldoutLock, IncidentBundle, WorkloadId
+from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
 
 __all__ = ["RECIPES", "recipe_for"]
 
@@ -37,12 +40,29 @@ supplied. :func:`recipe_for` therefore raises for it rather than guessing.
 """
 
 
-def recipe_for(bundle: IncidentBundle) -> IncidentRecipe:
+def recipe_for(
+    bundle: IncidentBundle,
+    *,
+    holdout_lock: HoldoutLock | None = None,
+    holdout_lock_path: Path | str = DEFAULT_HOLDOUT_LOCK_PATH,
+) -> IncidentRecipe:
     """The compile recipe for ``bundle``'s workload.
+
+    A recipe **reads the bundle's trace payloads** to derive the subject order, the amounts
+    the assertions check and each control's expected outcome, so it is a compile entrypoint
+    in the sense invariant 2 means and carries its own firewall check.
 
     Raises:
         KeyError: if the workload has no recipe. Deliberately fatal -- see :data:`RECIPES`.
+        HoldoutLeakageError: if any of the bundle's ids is in the frozen holdout.
+        HoldoutLockMissingError: if there is no lock. The firewall fails closed.
     """
+    guard_bundle(
+        bundle,
+        context=f"nl2vf.compiler.recipes.recipe_for(incident={bundle.incident_id})",
+        lock=holdout_lock,
+        lock_path=holdout_lock_path,
+    )
     factory = RECIPES.get(bundle.workload)
     if factory is None:
         raise KeyError(
