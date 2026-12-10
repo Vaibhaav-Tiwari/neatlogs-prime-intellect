@@ -263,14 +263,22 @@ def test_pre_cache_payloads_still_validate() -> None:
     assert SpanNode.model_validate(legacy_span).tokens == usage
 
 
-def test_a_1_0_0_artifact_still_validates_against_1_1_0_models() -> None:
-    """schema_version is recorded data, not a gate: older artifacts must still load."""
+def test_an_older_artifact_still_validates_against_the_current_models() -> None:
+    """schema_version is recorded data, not a gate: older artifacts must still load.
+
+    Pinned by major version, not by the exact string. Asserting the current minor would make
+    this test fail on every additive bump while the compatibility it checks still holds --
+    the same mistake the harness-spec version assertion made.
+    """
     spec = task_spec()
     payload = json.loads(spec.model_dump_json())
     payload["schema_version"] = "1.0.0"
     restored = TaskSpec.model_validate(payload)
     assert restored.schema_version == "1.0.0"
-    assert SCHEMA_VERSION == "1.1.0"
+
+    major, minor, _ = SCHEMA_VERSION.split(".")
+    assert major == "1", "a major bump invalidates artifacts; migrate them deliberately"
+    assert int(minor) >= 1, "additive changes bump the minor component"
 
 
 # --------------------------------------------------------------------------------------
