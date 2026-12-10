@@ -42,13 +42,15 @@ sandbox. The one thing I could not determine from here is marked **[cannot verif
 
 ---
 
-## 1. The command
+## 1. The command — use `--profile`, learned from a live attempt
 
 ```bash
 export NEATLOGS_HOST='https://app.neatlogs.com'
 export NEATLOGS_PROJECT_ID='4df87b45-4746-48ac-9663-a1c05ed7bcdd'
+export NL_PROFILE='nl2vf'
 
-npx --yes neatlogs-cli@0.2.3 auth login \
+npx --yes neatlogs-cli@0.2.3 --host "$NEATLOGS_HOST" --profile "$NL_PROFILE" \
+  auth login \
   --device \
   --allow-file-credentials \
   --scope configuration:write \
@@ -58,6 +60,27 @@ npx --yes neatlogs-cli@0.2.3 auth login \
           context:read \
           offline_access
 ```
+
+Then **every** subsequent command must carry the same host and profile, plus
+`--credential-source profile`:
+
+```bash
+npx --yes neatlogs-cli@0.2.3 --host "$NEATLOGS_HOST" --profile "$NL_PROFILE" \
+  --credential-source profile --project "$NEATLOGS_PROJECT_ID" whoami --json
+```
+
+> **Why `--profile`, measured.** Running `auth status --json` without it returned
+> `{"authenticated": false, "code": "MISSING_PROFILE"}` with the hint: *"Inspect `neatlogs
+> profile list` and choose a profile for this exact dashboard origin … Run `neatlogs --host
+> <dashboard-origin> --profile <name> auth login --device`, then keep `--host
+> <dashboard-origin> --profile <name> --credential-source profile` on read commands."*
+>
+> OAuth credentials are "bound to the exact host, issuer, **and profile**", and
+> `--credential-source auto` consults the environment first — where this project's
+> `NEATLOGS_PROJECT_AUTH_KEY` lives, and an SDK project key **cannot** authenticate the Public
+> API. So without an explicit profile and `--credential-source profile`, the verification reads
+> would reach for the wrong credential even after a successful login. Naming the profile
+> up front avoids a confusing "authenticated but every read fails" state.
 
 ### Why each flag
 
@@ -184,7 +207,8 @@ pause/resume, not guaranteed, and I cannot make it guaranteed. **This does not d
 session from holding it** — the mitigation is cheap and I have it ready:
 
 ```bash
-npx --yes neatlogs-cli@0.2.3 auth status --json    # requires context:read
+npx --yes neatlogs-cli@0.2.3 --host "$NEATLOGS_HOST" --profile "$NL_PROFILE" \
+  --credential-source profile auth status --json    # requires context:read
 ```
 
 On every resume I will run that first. If it fails, the recovery is a fresh device-flow login,
@@ -199,20 +223,25 @@ auth failure, named as such.
 ```bash
 # 1. Confirm the actor and the resolved scopes. Expect FIVE resource scopes
 #    (offline_access will not appear) and an `nloa_`-class OAuth actor, not a project key.
-npx --yes neatlogs-cli@0.2.3 whoami --json
+npx --yes neatlogs-cli@0.2.3 --host "$NEATLOGS_HOST" --profile "$NL_PROFILE" \
+  --credential-source profile --project "$NEATLOGS_PROJECT_ID" whoami --json
 
 # 2. Confirm the credential verifies server-side.
-npx --yes neatlogs-cli@0.2.3 auth status --json
+npx --yes neatlogs-cli@0.2.3 --host "$NEATLOGS_HOST" --profile "$NL_PROFILE" \
+  --credential-source profile auth status --json
 
 # 3. Minimal read proving the Public API actually answers — the surface that has
 #    401'd on every credential we have held so far (SPEC.md §9.12, §9.18).
 #    list_detections over MCP already returns 15, so a non-empty list here is a
 #    direct like-for-like confirmation that the Public API read path works.
-npx --yes neatlogs-cli@0.2.3 detections list --json
+npx --yes neatlogs-cli@0.2.3 --host "$NEATLOGS_HOST" --profile "$NL_PROFILE" \
+  --credential-source profile --project "$NEATLOGS_PROJECT_ID" detections list --json
 
 # 4. The read Gate 2A actually needs: hits for one existing detection.
 #    `Execution Failed` = c91fc1e8-925f-4cf2-a412-169fe370794b (from list_detections).
-npx --yes neatlogs-cli@0.2.3 api get_api_v1_public_detections_detectionId_hits \
+npx --yes neatlogs-cli@0.2.3 --host "$NEATLOGS_HOST" --profile "$NL_PROFILE" \
+  --credential-source profile --project "$NEATLOGS_PROJECT_ID" \
+  api get_api_v1_public_detections_detectionId_hits \
   --detectionId c91fc1e8-925f-4cf2-a412-169fe370794b --json
 ```
 
