@@ -605,12 +605,21 @@ cannot be delegated to a fresh sandbox that has no credential. Plan the pipeline
 steps are either performed interactively in that session or explicitly handed to it; do not
 design a flow that assumes any agent can freeze a Dataset.
 
-One correction to **§2**'s scope check: the CLI's embedded scope enum contains **10** resource
-scopes (`billing:read`, `context:read`, `detection:manage`, `detection:read`,
-`evaluation:read`, `evaluation:write`, `observability:read`, `observability:write`,
-`project:read`, `project:write`), not 6. `detection:manage` (invariant 6) is confirmed real,
-and `offline_access` really is login-only. **[unverified]** how many scopes a given live
-`whoami` reports — so do not assert on a count of 6, or on any count.
+One correction to **§2**'s scope check: the CLI's embedded scope enum contains **at least 11**
+resource scopes — `billing:read`, `configuration:write`, `context:read`, `detection:manage`,
+`detection:read`, `evaluation:read`, `evaluation:write`, `observability:read`,
+`observability:write`, `project:read`, `project:write` — not 6. `detection:manage`
+(invariant 6) is confirmed real, and `offline_access` really is login-only.
+**[unverified]** how many scopes a given live `whoami` reports — so do not assert on a count
+of 6, or on any count.
+
+**[verified — gateway agent]** An earlier revision of this paragraph listed ten scopes and
+**omitted `configuration:write`**, which is the **most-referenced scope in the Neatlogs CLI
+bundle** and the scope that **gates Detection authoring** — so it gates reward Layer 1
+Detection parity and Gate 2A, the two things the whole compiler is measured by. Omitting it
+was the difference between "we have a scope list" and "we have the scope that matters". See
+**§9.24** for the login that actually works and for the invariant-6 bypass that
+`configuration:write` opens.
 
 ---
 
@@ -933,7 +942,8 @@ that was already right:
   draft→approve flow (`POST /detection-authoring`, then
   `POST /detection-authoring/{draftId}/commit`, which "approves the exact reviewed
   actor-bound revision"), and `detection:manage` is a real scope. `offline_access` really is
-  login-only.
+  login-only. **But the flow alone does not prevent self-activation** — see §9.24, which
+  records the bypass and the code that refuses it.
 - §2's Neatlogs dual-auth separation, including that Experiments rejects project API keys and
   service accounts (§9.9).
 
@@ -1122,3 +1132,80 @@ Consequences:
 
 Worth stating plainly because §9 is mostly bad news: this one makes the project easier, and it
 was found by the same agent that retracted §9.7. Both directions get recorded.
+
+---
+
+### 9.24 Neatlogs authenticated access: the scope that matters, the login that works, and an invariant-6 bypass
+
+**[verified — gateway agent]** Three facts, all load-bearing for anyone running authenticated
+Neatlogs operations. Recorded together because they were learned together, and the first two
+cost a human-approved login to discover.
+
+#### `configuration:write` gates Detection authoring
+
+It is the **most-referenced scope in the CLI bundle**, and §9.9's earlier ten-scope list left
+it out. It gates Detection authoring, which means it gates **reward Layer 1 Detection parity
+and Gate 2A** — so a credential provisioned from the old list would come back apparently
+healthy and then fail precisely where the project's headline claim is measured.
+
+#### The device-flow login needs SIX scopes, and `whoami` reports FIVE
+
+Request all six:
+
+| Scope | Why |
+| :-- | :-- |
+| `configuration:write` | Detection authoring (above) |
+| `observability:read` | trace and span reads |
+| `evaluation:write` | Experiments / `evals run` |
+| `evaluation:read` | reading evaluation results |
+| `context:read` | **required by `auth status` itself** — omit it and the CLI cannot even report its own state |
+| `offline_access` | the refresh token |
+
+**`whoami` will then report five resource scopes, and that is a SUCCESSFUL login.**
+`offline_access` is a *grant*, not a permission, so it never appears in
+`data.credential.scopes` (§9.19 — this was already known and is now confirmed against a live
+login). Do not read five-of-six as a partial or failed grant and re-run the flow: the missing
+one is missing by design.
+
+#### `--allow-file-credentials` is MANDATORY in these sandboxes
+
+There is **no libsecret, no `secret-tool`, and no session D-Bus** here, so the CLI has no
+keychain to write to — and **it refuses to fall back to a file unless the flag is passed**.
+
+The trap is the ordering: the flow prints the verification URL, **the human approves the
+code**, and only *then* does credential storage fail. A human's attention has already been
+spent, and the failure looks like a rejected login rather than a missing flag. So pass it
+from the start:
+
+```bash
+neatlogs --host https://app.neatlogs.com --profile work \
+  auth login --device --allow-file-credentials \
+  --scope configuration:write --scope observability:read \
+  --scope evaluation:write --scope evaluation:read \
+  --scope context:read --scope offline_access
+```
+
+(Scope-flag spelling per the installed CLI; the six scopes are the load-bearing part.)
+
+#### Invariant 6 has a real bypass surface — and it is closed by choice, not by the platform
+
+SPEC.md §3 invariant 6 reads as though an authored Detection draft *cannot* self-activate.
+**That is not a platform guarantee.** Two surfaces would let an agent activate its own draft:
+
+1. **`PATCH /detections/{detectionId}/status`** accepts a **service-account token** — so
+   "set detection state" is reachable without any human actor.
+2. An agent holding **`configuration:write`** can call
+   **`POST /detection-authoring/{draftId}/commit`** on a draft it authored itself — the
+   endpoint approves "the exact reviewed actor-bound revision", but nothing makes the
+   approving actor a *different* actor from the authoring one.
+
+**Mitigation, already in code:** the gateway agent's `api_guard.py` **refuses both calls**,
+and does so with an **allowlist of permitted mutations** rather than a denylist — so a write
+surface nobody has thought of yet **fails closed** instead of being permitted by omission.
+That is the right shape, and it is the same lesson as the trace-id allowlist in
+`nl2vf/firewall.py`: a denylist of known-bad loses to a platform that adds surfaces.
+
+**Record this plainly:** invariant 6 holds in this project **because an agent chose to forbid
+itself**, not because the API prevents it. Any new code path that can author or activate a
+Detection MUST route through that guard, and any future agent reading invariant 6 should
+understand it as a property the codebase maintains rather than one it inherits.
