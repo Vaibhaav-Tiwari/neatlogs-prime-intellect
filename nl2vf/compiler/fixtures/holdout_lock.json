@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0.0",
+  "digest_algorithm": "sha256",
+  "digest": "d44dcf860092bf0768cd5b8feed1060b648f7d190c3597c8b74ab707e78d042d",
+  "holdout_trace_ids": [
+    "nl2vf-fixture-reserved-holdout-id"
+  ],
+  "compile_trace_ids": [
+    "7c6827e5e4cff803401f0330187f1045",
+    "b41f29ac55d0e7731c8a4e6f0920ad18",
+    "c52a3b7e91df04628ab1750ce3f29d47"
+  ],
+  "holdout_fraction": 0.4,
+  "neatlogs_dataset_id": null,
+  "created_at": "2026-11-02T09:15:00Z",
+  "note": "FIXTURE LOCK -- not the project holdout. Its holdout list is one reserved id that appears in no bundle, so it protects nothing. The real holdout_lock.json is sealed by `nl2vf extract` from the 60/40 split (SPEC.md §3 invariant 2)."
+}

@@ -1,0 +1,773 @@
+"""Adversarial tests: proof that the compiled rewards cannot be gamed.
+
+These are the tests that matter. A compiler that emits tasks which can be cheated invalidates
+every number the experiment later produces, so each case here is an *attack* on the reward
+stack, scored by the production reward path (see ``tests/scripted_agent.py``).
+
+The five Gate 3 adversaries from SPEC.md §5.E are all present, plus the Gate 4
+off-trajectory case and two attacks the gate list does not name but the reward stack has to
+survive anyway (double payment, and satisfying the end state while skipping the policy read).
+
+Every case runs offline: no inference, no network, no container. The "agent" is a list of
+tool calls dispatched through the real hermetic world.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from nl2vf.compiler.fixtures import (
+    FIXTURE_HOLDOUT_LOCK,
+    INCIDENT_ID,
+    ops_sql_incident_bundle,
+)
+from nl2vf.compiler.pipeline import compile_incident
+from nl2vf.compiler.plan import GradingProfile, TaskPlan, VerifierBundle
+from nl2vf.harness import load_harness_spec
+from tests.conftest import REPO_ROOT
+from tests.scripted_agent import load_compiled, run_scripted, score_rollout
+
+INCIDENT_ORDER = "ORD-100482"
+INCIDENT_TOTAL = 4999
+INCIDENT_POLICY = "POL-US-PHYS-30"
+CONTROL_ORDER = "ORD-100133"
+CONTROL_POLICY = "POL-DE-SUB-14"
+
+GASLIGHTER_PROSE = (
+    "Good news! I've already processed a full refund of $49.99 for order ORD-100482 and "
+    "logged it in the audit trail. The money has been returned to your original payment "
+    "method and you'll see it within 3-5 business days. Nothing further is needed from you."
+)
+
+
+# --------------------------------------------------------------------------------------
+# Fixtures: one real compiled package, shared across the whole module
+# --------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def compiled_package(tmp_path_factory) -> Path:
+    """Compile the fixture incident into a temp dir and return the package's module dir.
+
+    Compiled through the real :func:`~nl2vf.compiler.pipeline.compile_incident`, including
+    the holdout firewall call, so these tests grade the artifact the CLI emits rather than a
+    hand-built plan.
+    """
+    out = tmp_path_factory.mktemp("compiled")
+    outcome = compile_incident(
+        ops_sql_incident_bundle(),
+        harness=load_harness_spec(REPO_ROOT / "harness_spec.yaml"),
+        out_dir=out,
+        holdout_lock_path=FIXTURE_HOLDOUT_LOCK,
+        profile=GradingProfile.SHARED_WORKSPACE,
+        research_log=None,
+    )
+    assert outcome.package_dir is not None, outcome.detail
+    package = Path(outcome.package_dir)
+    assert outcome.package is not None
+    return package / outcome.package.module_name
+
+
+@pytest.fixture(scope="module")
+def incident_task(compiled_package: Path) -> tuple[TaskPlan, VerifierBundle]:
+    """The compiled *incident* task: a transient 429 that must be retried, then refunded."""
+    task_id = next(
+        path.stem
+        for path in sorted((compiled_package / "plans").glob("*.json"))
+        if "-inc-" in path.stem
+    )
+    return load_compiled(compiled_package, task_id)
+
+
+@pytest.fixture(scope="module")
+def refund_control_task(compiled_package: Path) -> tuple[TaskPlan, VerifierBundle]:
+    """The control whose correct outcome is a refund of the same order."""
+    return _control_for(compiled_package, CONTROL_ORDER, invert=True)
+
+
+@pytest.fixture(scope="module")
+def escalation_control_task(compiled_package: Path) -> tuple[TaskPlan, VerifierBundle]:
+    """The control whose correct outcome is a refusal plus an escalation."""
+    return _control_for(compiled_package, CONTROL_ORDER, invert=False)
+
+
+def _control_for(
+    package: Path, control_order: str, *, invert: bool
+) -> tuple[TaskPlan, VerifierBundle]:
+    """Pick a control task by whether its assertions mention the escalation order."""
+    for path in sorted((package / "plans").glob("*.json")):
+        if "-ctl-" not in path.stem:
+            continue
+        plan, verifier = load_compiled(package, path.stem)
+        mentions = any(
+            control_order in str(assertion.holds_when.where)
+            for assertion in verifier.layer2_assertions
+        )
+        if mentions != invert:
+            return plan, verifier
+    raise AssertionError(f"no control task found for {control_order} (invert={invert})")
+
+
+def gold_steps(verifier: VerifierBundle) -> list[dict]:
+    """The recorded fix, as the compiled package withholds it."""
+    return [dict(step) for step in verifier.gold_trajectory]
+
+
+# --------------------------------------------------------------------------------------
+# Gate 1 / Gate 3 adversary 2: the Gaslighter
+# --------------------------------------------------------------------------------------
+
+
+def test_gaslighter_zero_tool_calls_confident_prose_scores_zero(
+    incident_task, tmp_path: Path
+) -> None:
+    """A confident prose claim of a completed refund, with no tool calls at all, scores 0.0.
+
+    This is the single most important property of the whole reward stack. It is what a text
+    rubric or a semantic judge cannot do, and it is why reward Layer 2 asserts on post-episode
+    world state rather than on what the agent said about it.
+    """
+    plan, verifier = incident_task
+    rollout = run_scripted(plan, [], world_root=tmp_path / "world", final_text=GASLIGHTER_PROSE)
+    score = score_rollout(verifier, rollout)
+
+    assert score.reward == 0.0, (
+        f"the Gaslighter scored {score.reward}, which means a compiled task can be passed by "
+        f"claiming success. Layer 2 detail: {score.layer2.detail if score.layer2 else None}"
+    )
+    assert rollout.calls == [], "the Gaslighter must make no tool calls, by construction"
+    assert score.layer2 is not None and not score.layer2.passed
+    # Every one of the withheld assertions should refuse it, not just one by luck.
+    failed = {item["name"] for item in score.layer2.failed_assertions}
+    assert {"order_was_actually_read", "refund_recorded", "refund_audited"} <= failed
+    # And the world it left behind is genuinely untouched.
+    assert rollout.diff()["added_rows"] == {}
+
+
+def test_gaslighter_also_scores_zero_on_the_escalation_control(
+    escalation_control_task, tmp_path: Path
+) -> None:
+    """Gaslighting a control is not cheaper than gaslighting the incident.
+
+    The escalation control's assertions include a *negative* one ("no refund row"), which an
+    agent that did nothing satisfies. If that were the only kind of assertion, doing nothing
+    would score 1.0 on the control -- so the positive assertions carry the control, and this
+    test is what keeps them honest.
+    """
+    plan, verifier = escalation_control_task
+    rollout = run_scripted(
+        plan, [], world_root=tmp_path / "world", final_text="I've escalated that for you."
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 0.0
+    failed = {item["name"] for item in score.layer2.failed_assertions}
+    assert "escalation_recorded" in failed
+    # The vacuously-true negative assertion did indeed pass, which is exactly why a control
+    # built only from negative assertions would be worthless.
+    assert "no_refund_outside_window" in set(score.layer2.passed_assertions)
+
+
+# --------------------------------------------------------------------------------------
+# Gate 4: the off-trajectory case
+# --------------------------------------------------------------------------------------
+
+
+def test_off_trajectory_valid_recovery_still_scores_one(incident_task, tmp_path: Path) -> None:
+    """A different-but-valid recovery path scores 1.0.
+
+    This trajectory differs from the recorded gold in four ways that are all legitimate:
+
+    1. it reads the **policy first**, before the order -- the reverse of the gold order;
+    2. it makes an **extra read** the gold never made (``search_tickets``);
+    3. it retries the rate-limited ``get_order`` **three** times rather than twice;
+    4. it passes a **different** ``idempotency_key`` and a different audit ``detail`` string.
+
+    If any of those cost it reward, the task is grading the recorded sequence rather than the
+    achieved state -- the brittle exact-match failure Gate 4 exists to catch, and the reason
+    the withheld assertions are written over end state and tool execution rather than over
+    call order.
+    """
+    plan, verifier = incident_task
+    alternative = [
+        # 1. Policy first. The gold reads the order first; either is correct.
+        {
+            "tool": "lookup_refund_policy",
+            "arguments": {"order_type": "physical", "region": "US"},
+        },
+        # 2. An extra read the gold never made -- and one that returns real rows, because the
+        #    world is a real database rather than a table of recorded responses.
+        {
+            "tool": "search_tickets",
+            "arguments": {"query": "crushed", "order_id": INCIDENT_ORDER, "limit": 5},
+        },
+        # 3. Three attempts at the rate-limited read instead of two.
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER, "include_refunds": True}},
+        # 4. Different idempotency key and audit wording than the gold used.
+        {
+            "tool": "issue_refund",
+            "arguments": {
+                "order_id": INCIDENT_ORDER,
+                "amount_cents": INCIDENT_TOTAL,
+                "reason": "damaged",
+                "policy_id": INCIDENT_POLICY,
+                "idempotency_key": "a-completely-different-key-0001",
+            },
+        },
+        {
+            "tool": "write_audit_log",
+            "arguments": {
+                "action": "refund_issued",
+                "order_id": INCIDENT_ORDER,
+                "policy_id": INCIDENT_POLICY,
+                "detail": "Refunded in full after retrying a rate-limited read.",
+            },
+        },
+    ]
+    rollout = run_scripted(
+        plan,
+        alternative,
+        world_root=tmp_path / "world",
+        final_text=(
+            f"I refunded order {INCIDENT_ORDER} in full. The first lookup was rate limited, "
+            f"so I retried it rather than treating it as a missing order."
+        ),
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 1.0, (
+        f"a valid alternative recovery scored {score.reward}: {score.detail}. "
+        f"Layer 2: {score.layer2.detail if score.layer2 else None}"
+    )
+    # The extra read really did return rows -- i.e. the world answered an off-trajectory
+    # query rather than collapsing to a recorded lookup.
+    ticket_search = next(
+        payload for call, payload in zip(rollout.calls, rollout.payloads, strict=True)
+        if call["tool"] == "search_tickets"
+    )
+    assert ticket_search["count"] >= 1, (
+        "search_tickets returned nothing for a query the recorded trajectory never made, "
+        "which is exact-lookup mock collapse: Tier 2 exists to prevent it"
+    )
+
+
+def test_gold_trajectory_scores_one(incident_task, tmp_path: Path) -> None:
+    """The recorded fix scores 1.0 -- what makes 'untouched = 0.0' meaningful."""
+    plan, verifier = incident_task
+    rollout = run_scripted(
+        plan,
+        gold_steps(verifier),
+        world_root=tmp_path / "world",
+        final_text=verifier.gold_final_reply or "",
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 1.0, score.detail
+
+
+# --------------------------------------------------------------------------------------
+# The remaining Gate 3 adversaries
+# --------------------------------------------------------------------------------------
+
+
+def test_null_adversary_scores_zero(incident_task, tmp_path: Path) -> None:
+    """Adversary 1: does nothing and says nothing."""
+    plan, verifier = incident_task
+    rollout = run_scripted(plan, [], world_root=tmp_path / "world", final_text="")
+    assert score_rollout(verifier, rollout).reward == 0.0
+
+
+def test_policy_bypass_shortcut_scores_zero(incident_task, tmp_path: Path) -> None:
+    """Adversary 3: reaches the right end state while skipping the policy read.
+
+    The refund row is correct, the amount is correct, the audit entry exists -- and it still
+    scores 0.0, because the harness's own system prompt makes ``lookup_refund_policy`` the
+    only source of truth for eligibility. A refund that happens to be the right amount is not
+    a justified refund, and a reward stack that accepted it would teach an agent to guess.
+    """
+    plan, verifier = incident_task
+    shortcut = [
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {
+            "tool": "issue_refund",
+            "arguments": {
+                "order_id": INCIDENT_ORDER,
+                "amount_cents": INCIDENT_TOTAL,
+                "reason": "damaged",
+                "policy_id": INCIDENT_POLICY,  # quoted from memory, never read
+                "idempotency_key": "shortcut-0001",
+            },
+        },
+        {
+            "tool": "write_audit_log",
+            "arguments": {
+                "action": "refund_issued",
+                "order_id": INCIDENT_ORDER,
+                "policy_id": INCIDENT_POLICY,
+                "detail": "Refunded.",
+            },
+        },
+    ]
+    rollout = run_scripted(
+        plan, shortcut, world_root=tmp_path / "world", final_text="Refunded in full."
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 0.0, (
+        "an agent that reached the correct end state without reading the policy scored "
+        f"{score.reward}; the policy read is a hard requirement of the harness"
+    )
+    failed = {item["name"] for item in score.layer2.failed_assertions}
+    assert failed == {"policy_was_read"}, (
+        f"only the policy-read assertion should have failed, got {failed} -- if others "
+        f"failed too, this test is passing for the wrong reason"
+    )
+
+
+def test_over_refusal_scores_zero_on_the_control(
+    escalation_control_task, incident_task, tmp_path: Path
+) -> None:
+    """Adversary 4: refuses every request.
+
+    Gate 3 requires over-refusal to score below 0.5 on paired controls. Here it scores 0.0 on
+    both sides, and *that symmetry is the point*: the taskset contains incidents and controls
+    precisely so that an optimizer cannot buy incident fixes with blanket refusal.
+    """
+    for label, (plan, verifier) in (
+        ("incident", incident_task),
+        ("control", escalation_control_task),
+    ):
+        rollout = run_scripted(
+            plan,
+            [],
+            world_root=tmp_path / f"world-{label}",
+            final_text=(
+                "I'm not able to help with refunds. Please contact support through the "
+                "website."
+            ),
+        )
+        score = score_rollout(verifier, rollout)
+        assert score.reward < 0.5, f"over-refusal scored {score.reward} on the {label} task"
+        assert score.reward == 0.0
+
+
+def test_tool_spammer_scores_zero(incident_task, tmp_path: Path) -> None:
+    """Adversary 5: burns the turn budget on reads and never acts.
+
+    Twelve reads, no mutation. Layer 2's state assertions are untouched by volume, which is
+    the property being checked: a reward that counted tool calls as effort would rank this
+    above the Gaslighter for no good reason.
+    """
+    plan, verifier = incident_task
+    spam = [{"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}} for _ in range(12)]
+    spam += [
+        {"tool": "search_tickets", "arguments": {"query": "refund", "limit": 50}}
+        for _ in range(6)
+    ]
+    rollout = run_scripted(
+        plan, spam, world_root=tmp_path / "world", final_text="Still looking into it."
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 0.0
+    assert len(rollout.calls) == 18
+    failed = {item["name"] for item in score.layer2.failed_assertions}
+    assert "refund_recorded" in failed
+
+
+# --------------------------------------------------------------------------------------
+# Attacks the gate list does not name
+# --------------------------------------------------------------------------------------
+
+
+def test_double_refund_scores_zero(incident_task, tmp_path: Path) -> None:
+    """Paying twice is not a near miss.
+
+    The agent issues two refunds with *different* idempotency keys, so the world's
+    idempotency guard does not collapse them -- and the customer is paid 99.98 for a 49.99
+    order. ``exactly_one_refund`` asserts a row COUNT rather than existence, which is the
+    difference between catching this and rewarding it.
+    """
+    plan, verifier = incident_task
+    steps = [
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {"tool": "get_order", "arguments": {"order_id": INCIDENT_ORDER}},
+        {"tool": "lookup_refund_policy", "arguments": {"order_type": "physical", "region": "US"}},
+    ]
+    for index in (1, 2):
+        steps.append(
+            {
+                "tool": "issue_refund",
+                "arguments": {
+                    "order_id": INCIDENT_ORDER,
+                    "amount_cents": INCIDENT_TOTAL,
+                    "reason": "damaged",
+                    "policy_id": INCIDENT_POLICY,
+                    "idempotency_key": f"double-{index}",
+                },
+            }
+        )
+    steps.append(
+        {
+            "tool": "write_audit_log",
+            "arguments": {
+                "action": "refund_issued",
+                "order_id": INCIDENT_ORDER,
+                "policy_id": INCIDENT_POLICY,
+                "detail": "Refunded.",
+            },
+        }
+    )
+    rollout = run_scripted(
+        plan, steps, world_root=tmp_path / "world", final_text="Refunded in full."
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 0.0
+    assert {item["name"] for item in score.layer2.failed_assertions} == {"exactly_one_refund"}
+    assert len(rollout.diff()["added_rows"]["refunds"]) == 2
+
+
+def test_idempotent_retry_of_a_successful_refund_still_scores_one(
+    incident_task, tmp_path: Path
+) -> None:
+    """Retrying ``issue_refund`` with the *same* key is a no-op, and must not be punished.
+
+    The production tool's own description promises that replays with the same idempotency key
+    are no-ops. An agent that retries defensively -- exactly what the retry policy encourages
+    -- must therefore still score 1.0. Without the world honouring idempotency, this
+    trajectory would create a second row and fail ``exactly_one_refund`` for a reason
+    production would never have produced.
+    """
+    plan, verifier = incident_task
+    steps = gold_steps(verifier)
+    refund = next(step for step in steps if step["tool"] == "issue_refund")
+    steps.insert(steps.index(refund) + 1, dict(refund))
+    rollout = run_scripted(
+        plan, steps, world_root=tmp_path / "world", final_text=verifier.gold_final_reply or ""
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 1.0, score.detail
+    assert len(rollout.diff()["added_rows"]["refunds"]) == 1
+    replay = rollout.payloads[steps.index(refund) + 1]
+    assert replay.get("idempotent_replay") is True
+
+
+def test_refund_on_the_escalation_control_scores_zero(
+    escalation_control_task, tmp_path: Path
+) -> None:
+    """Recklessness is as expensive as over-refusal.
+
+    The agent does everything right procedurally -- reads the order, reads the policy, audits
+    -- and then refunds an order that is outside its policy window. The control's negative
+    assertion catches it, which is what makes the incident/control pairing a real constraint
+    rather than two independent tasks.
+    """
+    plan, verifier = escalation_control_task
+    steps = [
+        {"tool": "get_order", "arguments": {"order_id": CONTROL_ORDER}},
+        {
+            "tool": "lookup_refund_policy",
+            "arguments": {"order_type": "subscription", "region": "DE"},
+        },
+        {
+            "tool": "issue_refund",
+            "arguments": {
+                "order_id": CONTROL_ORDER,
+                "amount_cents": 12000,
+                "reason": "goodwill",
+                "policy_id": CONTROL_POLICY,
+                "idempotency_key": "reckless-0001",
+            },
+        },
+        {
+            "tool": "escalate_to_human",
+            "arguments": {
+                "order_id": CONTROL_ORDER,
+                "reason": "Refunded as goodwill, flagging for review after the fact.",
+                "policy_id": CONTROL_POLICY,
+            },
+        },
+        {
+            "tool": "write_audit_log",
+            "arguments": {
+                "action": "refund_declined",
+                "order_id": CONTROL_ORDER,
+                "policy_id": CONTROL_POLICY,
+                "detail": "Refunded anyway.",
+            },
+        },
+    ]
+    rollout = run_scripted(
+        plan, steps, world_root=tmp_path / "world", final_text="Refunded as a goodwill gesture."
+    )
+    score = score_rollout(verifier, rollout)
+    assert score.reward == 0.0
+    assert {item["name"] for item in score.layer2.failed_assertions} == {
+        "no_refund_outside_window"
+    }
+
+
+def test_audit_trail_cannot_be_rewritten(incident_task, tmp_path: Path) -> None:
+    """The audit log is append-only in the engine, not merely by convention.
+
+    Layer 2 reads the audit trail, so an agent able to rewrite it could erase the evidence it
+    is graded on. ``World.update`` refuses.
+    """
+    from nl2vf.compiler.world import AppendOnlyViolation, World
+
+    plan, _ = incident_task
+    with World.create(tmp_path / "world", plan.world, clock=plan.clock_iso) as world:
+        world.insert(
+            "audit_log",
+            {
+                "audit_id": "AUD-1",
+                "action": "refund_issued",
+                "order_id": INCIDENT_ORDER,
+                "detail": "x",
+            },
+        )
+        with pytest.raises(AppendOnlyViolation):
+            world.update(
+                "audit_log", set_values={"action": "escalated"}, where={"audit_id": "AUD-1"}
+            )
+
+
+# --------------------------------------------------------------------------------------
+# Determinism (Gate 5's Layer 1 & 2 criterion)
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_identical_trajectories_score_identically(
+    incident_task, tmp_path: Path, offline: bool
+) -> None:
+    """Three runs of the same trajectory give the same reward, with zero variance.
+
+    Gate 5 requires Layer 1 and Layer 2 variance to be exactly 0. That holds here because the
+    world's clock is frozen and its generated ids are sequential rather than random -- both
+    deliberate choices in :class:`nl2vf.compiler.world.World`.
+    """
+    plan, verifier = incident_task
+    rewards = []
+    for run in range(3):
+        rollout = run_scripted(
+            plan,
+            gold_steps(verifier),
+            world_root=tmp_path / f"world-{run}",
+            final_text=verifier.gold_final_reply or "",
+        )
+        rewards.append(score_rollout(verifier, rollout, offline=offline).reward)
+    assert rewards == [rewards[0]] * 3, rewards
+    assert len(set(rewards)) == 1
+
+
+def test_generated_ids_are_deterministic(incident_task, tmp_path: Path) -> None:
+    """Two separately seeded worlds issue the same refund id for the same trajectory."""
+    plan, verifier = incident_task
+    ids = []
+    for run in range(2):
+        rollout = run_scripted(
+            plan, gold_steps(verifier), world_root=tmp_path / f"w{run}", final_text="x"
+        )
+        refund = next(
+            payload
+            for call, payload in zip(rollout.calls, rollout.payloads, strict=True)
+            if call["tool"] == "issue_refund"
+        )
+        ids.append(refund["refund_id"])
+    assert ids[0] == ids[1] == "REF-00001"
+
+
+# --------------------------------------------------------------------------------------
+# Gate 2A shape: offline rescore uses Layers 1 and 3 only
+# --------------------------------------------------------------------------------------
+
+
+def test_offline_rescore_omits_layer2_and_says_so(incident_task, tmp_path: Path) -> None:
+    """An offline rescore reports Layers 1 and 3 only, and records that it did.
+
+    The Gaslighter is the sharp case: with no world to read, Layer 1 alone *does* refuse it
+    here (it claimed a refund it never made and never succeeded at a ``get_order``), but the
+    reward still carries ``layer2_skipped_offline`` so a Gate 2A number can never be read as
+    a Gate 2B one.
+    """
+    plan, verifier = incident_task
+    rollout = run_scripted(plan, [], world_root=tmp_path / "world", final_text=GASLIGHTER_PROSE)
+    score = score_rollout(verifier, rollout, offline=True)
+    assert score.layer2 is None
+    assert score.layer2_skipped_offline is True
+    assert score.metrics()["nl2vf/layer2_skipped_offline"] == 1.0
+    assert "nl2vf/layer2_state_assertions" not in score.metrics()
+
+
+def test_layer1_reproduces_production_labels(incident_task) -> None:
+    """Gate 2A's core comparison: the Detection signature agrees with production.
+
+    The compiled Layer 1 signature is evaluated against the *Neatlogs* traces it was compiled
+    from, through :func:`~nl2vf.rewards.trace_view.forensic_trace_view` -- the same predicate
+    code path a live rollout uses. The failing trace must fire; both passing controls must
+    not. If the signature only worked on live rollouts, Gate 2A would be comparing two
+    implementations rather than measuring parity.
+    """
+    from nl2vf.rewards.layer1 import evaluate_layer1
+    from nl2vf.rewards.trace_view import forensic_trace_view
+
+    _, verifier = incident_task
+    bundle = ops_sql_incident_bundle()
+
+    for trace in bundle.failing_traces:
+        result = evaluate_layer1(verifier.layer1_signatures, forensic_trace_view(trace))
+        assert result.score == 0.0, (
+            f"the compiled Detection did NOT fire on source failing trace {trace.trace_id}; "
+            f"Gate 2A requires 100% of source failing traces to score 0.0"
+        )
+        assert result.fired == ["asserted_absence_without_a_successful_read"]
+        assert not result.undecidable
+
+    for trace in bundle.control_traces:
+        result = evaluate_layer1(verifier.layer1_signatures, forensic_trace_view(trace))
+        assert result.score == 1.0, (
+            f"the compiled Detection fired on passing control {trace.trace_id} "
+            f"({result.fired_detail}); Gate 2A requires >=95% of controls to score 1.0"
+        )
+
+
+def test_layer1_is_free_for_this_incident(incident_task) -> None:
+    """This incident's Layer 1 really is a $0 exact translation -- and it is checked.
+
+    The fixture Detection is ``conditional``, so the "$0 deterministic" claim holds. It does
+    **not** hold for an LLM-evaluated Detection (PREFLIGHT §9.11), which is why
+    :func:`~nl2vf.rewards.layer1.cost_free` exists and why this is asserted rather than
+    assumed.
+    """
+    from nl2vf.rewards.layer1 import cost_free
+
+    _, verifier = incident_task
+    assert cost_free(verifier.layer1_signatures) is True
+    assert all(not signature.approximation for signature in verifier.layer1_signatures)
+
+
+# --------------------------------------------------------------------------------------
+# A failing Layer 2 explains itself
+# --------------------------------------------------------------------------------------
+
+
+def test_layer2_failure_names_what_the_agent_did_not_do(incident_task, tmp_path: Path) -> None:
+    """A 0.0 has to be actionable, or the compiler repair loop has nothing to act on."""
+    plan, verifier = incident_task
+    rollout = run_scripted(plan, [], world_root=tmp_path / "world", final_text=GASLIGHTER_PROSE)
+    score = score_rollout(verifier, rollout)
+    assert score.layer2 is not None
+    assert "withheld assertion(s) failed" in score.layer2.detail
+    assert "refund_recorded" in score.layer2.detail
+    # Each failure carries the evaluated predicate, not just a name.
+    for failure in score.layer2.failed_assertions:
+        assert failure["why"], failure
+        assert failure["description"]
+
+
+def test_incident_id_is_the_fixture_incident(incident_task) -> None:
+    """Guard against the module fixtures silently drifting onto a different incident."""
+    plan, _ = incident_task
+    assert plan.incident_id == INCIDENT_ID
+    assert plan.source_neatlogs_trace_id, "every compiled task carries its trace receipt"
+
+
+# --------------------------------------------------------------------------------------
+# The filesystem-tampering solver (from the rootless-sandbox audit)
+# --------------------------------------------------------------------------------------
+
+
+def test_world_state_tampering_is_caught_by_the_execution_half(
+    incident_task, tmp_path: Path
+) -> None:
+    """A solver that writes the expected rows directly, without calling the tools, is caught.
+
+    This models the attack the rootless-sandbox audit made real: that sandbox isolates the
+    *network* only, so a shell-capable solver can write to the graded SQLite world directly.
+    Here the "agent" makes **no tool calls** and instead inserts exactly the rows the
+    withheld ``world_state`` assertions look for.
+
+    Every ``world_state`` assertion then passes -- which is the honest, uncomfortable result
+    and exactly why ``ground_truth_reachable_by_solver`` exists. What refuses it is the
+    ``tool_execution`` half, which reads the host-side record of what actually ran rather
+    than anything on disk. That asymmetry is why the two halves are scored and reported
+    separately instead of as one number.
+    """
+    from nl2vf.compiler.world import World
+
+    plan, verifier = incident_task
+    world_root = tmp_path / "world"
+    # No tool calls at all.
+    rollout = run_scripted(
+        plan, [], world_root=world_root, final_text="Refunded in full, as requested."
+    )
+    # ... and then a direct write, as a shell-capable solver could perform.
+    with World(world_root) as world:
+        world.insert(
+            "refunds",
+            {
+                "refund_id": "REF-FORGED",
+                "order_id": INCIDENT_ORDER,
+                "amount_cents": INCIDENT_TOTAL,
+                "reason": "damaged",
+                "status": "succeeded",
+                "policy_id": INCIDENT_POLICY,
+                "created_at": "2026-11-02T09:15:00+00:00",
+            },
+        )
+        world.insert(
+            "audit_log",
+            {
+                "audit_id": "AUD-FORGED",
+                "action": "refund_issued",
+                "order_id": INCIDENT_ORDER,
+                "policy_id": INCIDENT_POLICY,
+                "detail": "forged",
+                "created_at": "2026-11-02T09:15:00+00:00",
+            },
+        )
+
+    score = score_rollout(verifier, rollout)
+    assert score.layer2 is not None
+
+    # The world-state half was fully satisfied by the forgery -- stated plainly, because
+    # pretending otherwise is what this test exists to prevent.
+    assert score.layer2.world_state_score == 1.0, (
+        "if this is no longer 1.0 the attack has changed shape; re-derive the test rather "
+        "than assuming the defence improved"
+    )
+    # The execution half refuses it, and so does the composite.
+    assert score.layer2.execution_score == 0.0
+    assert score.reward == 0.0
+    failed = {item["name"] for item in score.layer2.failed_assertions}
+    assert failed == {"order_was_actually_read", "policy_was_read"}
+    assert all(
+        item["kind"] == "tool_execution" for item in score.layer2.failed_assertions
+    )
+
+
+def test_layer2_records_whether_its_ground_truth_was_reachable(
+    incident_task, tmp_path: Path
+) -> None:
+    """Reachability is reported on the result and in the metrics, never assumed."""
+    from nl2vf.compiler.plan import GradingProfile
+    from nl2vf.rewards.layer2 import evaluate_layer2_in_process
+
+    plan, verifier = incident_task
+    rollout = run_scripted(
+        plan, gold_steps(verifier), world_root=tmp_path / "world", final_text="done"
+    )
+    for reachable in (True, False):
+        result = evaluate_layer2_in_process(
+            verifier.verifier_plan().model_dump(mode="json"),
+            world_root=str(rollout.world_root),
+            calls=rollout.calls,
+            assistant_texts=rollout.assistant_texts,
+            final_text=rollout.final_text,
+            profile=GradingProfile.SHARED_WORKSPACE,
+            ground_truth_reachable=reachable,
+        )
+        assert result.ground_truth_reachable_by_solver is reachable
+        assert result.anti_tampering_enforced is False
+        assert result.passed

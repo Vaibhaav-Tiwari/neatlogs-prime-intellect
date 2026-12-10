@@ -1,0 +1,42 @@
+{
+  "compile_attempt": 1,
+  "created_at": "2026-12-10T16:29:56.369287+00:00",
+  "degradations": [
+    {
+      "evidence": "SPEC.md §9.16 Q3; verifiers/v1/grading.py:101; runtimes/backends/*.py",
+      "property_name": "layer2_anti_tampering",
+      "reason": "ScoringConfig(mode='isolated') requires a backend with SUPPORTS_TASK_IMAGES, which only the docker and prime backends set; verifiers' grading.verifier_runtime() raises on subprocess. Layer 2 therefore grades in the solver's own runtime. Anti-gaslighting is INTACT -- the withheld assertions read the real post-episode SQLite world and file tree -- but the grader was reachable from the solver, so anti-tampering is not enforced.",
+      "restored_by": "any image-capable runtime (docker group membership, a PRIME_API_KEY, or a custom backend with SUPPORTS_TASK_IMAGES); then compile with --grading isolated_container",
+      "tier_or_layer": "Layer 2"
+    },
+    {
+      "evidence": "SPEC.md §9.16 Q2; verifiers/v1/utils/compile.py resolve_runtime_config; nl2vf/compiler/world.py and toolkit.py import only the standard library",
+      "property_name": "tier4_network_isolation",
+      "reason": "vf.NetworkPolicyConfig is enforced by the runtime, and the subprocess runtime enforces nothing: resolve_runtime_config() refuses a task that requires a policy there. Hermeticity still holds BY CONSTRUCTION -- no module on the tool path has an outbound client, a DNS lookup or a credential read -- but that is a property of the code, not an enforced sandbox boundary.",
+      "restored_by": "a runtime that enforces egress (docker, prime, or a custom rootless-netns backend); then run with --taskset.enforce_network_policy true, which makes the policy a checked property",
+      "tier_or_layer": "Tier 4"
+    }
+  ],
+  "engine_digest": "7865920aaa4ba8c4a9d289116d9846893ed848124769a13b7da8698b119a130f",
+  "grading_profile": "shared_workspace",
+  "harness_spec_digest": "eb38b6ae0f38cb646bdf4896a95053b939fc6b1c192b95326e847a04ee868fbb",
+  "harness_version": 1,
+  "incident_id": "INC-2026-0042",
+  "module_name": "nl2vf_inc_2026_0042",
+  "nl2vf_version": "0.1.0",
+  "package_name": "nl2vf-inc-2026-0042",
+  "plan_format_version": "1.0.0",
+  "schema_version": "1.0.0",
+  "scoring_mode": "shared",
+  "source_neatlogs_trace_ids": [
+    "7c6827e5e4cff803401f0330187f1045",
+    "b41f29ac55d0e7731c8a4e6f0920ad18",
+    "c52a3b7e91df04628ab1750ce3f29d47"
+  ],
+  "split": "compile",
+  "task_count": 3,
+  "taskset_class": "Inc20260042Taskset",
+  "taskset_id": "nl2vf-inc-2026-0042",
+  "verifiers_commit": "0.5.1.dev4",
+  "workload": "ops_sql_agent"
+}

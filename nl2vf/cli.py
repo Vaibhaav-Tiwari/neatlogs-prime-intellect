@@ -128,17 +128,100 @@ def compile_(
     max_attempts: Annotated[
         int, typer.Option("--max-attempts", min=1, max=3, help="Compiler repair attempts per task.")
     ] = 3,
-    isolated_scoring: Annotated[
-        bool,
+    grading: Annotated[
+        str,
         typer.Option(
-            "--isolated-scoring/--colocated-scoring", help="Use ScoringConfig(mode='isolated')."
+            "--grading",
+            help=(
+                "Where reward Layer 2's withheld assertions run: 'shared_workspace' "
+                "(ScoringConfig(mode='shared'); works without a container, anti-gaslighting "
+                "intact, anti-tampering NOT enforced) or 'isolated_container' "
+                "(ScoringConfig(mode='isolated'); needs a docker/prime runtime). Whichever "
+                "is chosen is recorded in the package manifest and on every rollout."
+            ),
         ),
-    ] = True,
+    ] = "shared_workspace",
+    taxonomy: Annotated[
+        Path,
+        typer.Option("--taxonomy", help="Markdown file to append uncompilable incidents to."),
+    ] = Path("research_log/uncompilable_taxonomy.md"),
+    research_log: Annotated[
+        Path,
+        typer.Option("--research-log", help="Append-only JSONL log of every compile attempt."),
+    ] = Path("research_log/iterations.jsonl"),
 ) -> None:
-    """Synthesize the 4-tier hermetic world and 3-layer anti-cheat rewards for each incident."""
-    raise _not_implemented(
-        "Agent 3", "§5 Subsystems C (hermetic vf.Toolset compiler) and D (anti-cheat rewards)"
+    """Synthesize the 4-tier hermetic world and 3-layer anti-cheat rewards for each incident.
+
+    Compiling the holdout split is prevented by the firewall, not by ``--split``: every
+    bundle's full trace-id set is checked against ``holdout_lock.json`` before any input is
+    read, and a missing lock is fatal (SPEC.md §3 invariant 2).
+    """
+    import json as _json
+
+    from nl2vf.compiler import GradingProfile, compile_incident
+    from nl2vf.compiler.pipeline import taxonomy_entry
+    from nl2vf.compiler.plan import CompileStatus
+    from nl2vf.contracts import IncidentBundle
+    from nl2vf.harness import load_harness_spec
+
+    try:
+        profile = GradingProfile(grading)
+    except ValueError:
+        raise typer.BadParameter(
+            f"unknown grading profile {grading!r}; expected one of "
+            f"{[member.value for member in GradingProfile]}",
+            param_hint="--grading",
+        ) from None
+
+    # Loaded once: every task in every package embeds this exact revision, and its digest
+    # pins which one (invariant 1 -- one shared harness artifact, zero translation).
+    harness = load_harness_spec(harness_spec)
+
+    compiled = 0
+    refused = 0
+    for path in bundle:
+        incident = IncidentBundle.model_validate_json(path.read_text(encoding="utf-8"))
+        outcome = compile_incident(
+            incident,
+            harness=harness,
+            split=split,
+            profile=profile,
+            out_dir=out_dir,
+            holdout_lock_path=holdout_lock,
+            research_log=research_log,
+        )
+        if outcome.status is CompileStatus.COMPILED:
+            compiled += 1
+            assert outcome.package is not None
+            typer.echo(
+                f"compiled {incident.incident_id}: {outcome.package.task_count} task(s) -> "
+                f"{outcome.package_dir} "
+                f"[{outcome.package.grading_profile.value}, "
+                f"ScoringConfig(mode={outcome.package.scoring_mode!r})]"
+            )
+            for record in outcome.degradations:
+                typer.echo(f"  NOT ENFORCED: {record.property_name} -- {record.reason}")
+            for field, why in outcome.blocked_contract_fields.items():
+                typer.echo(f"  left empty: {field} -- {why}")
+        else:
+            refused += 1
+            assert outcome.uncompilable_reason is not None
+            typer.echo(
+                f"UNCOMPILABLE {incident.incident_id} "
+                f"[{outcome.uncompilable_reason.value}]: {outcome.detail}"
+            )
+            # An honest refusal is a result, so it is written down rather than only printed.
+            taxonomy.parent.mkdir(parents=True, exist_ok=True)
+            with taxonomy.open("a", encoding="utf-8") as handle:
+                handle.write("\n" + taxonomy_entry(outcome, incident))
+
+    typer.echo(
+        _json.dumps({"compiled": compiled, "uncompilable": refused}, sort_keys=True)
     )
+    if compiled == 0:
+        # Nothing was emitted. Exit non-zero so a pipeline step cannot read "all incidents
+        # refused" as success.
+        raise typer.Exit(code=1)
 
 
 @app.command()

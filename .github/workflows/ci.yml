@@ -36,8 +36,33 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
-      - name: Test
+      - name: Test (no extras — the state a clean clone starts in)
         run: uv run pytest -q
+
+      - name: Test with the `verifiers` extra (the integration half of the suite)
+        # The compiler, the reward stack and every adversarial test run without `verifiers`;
+        # the tests that exercise the real `verifiers` v1 surface skip without it. Both
+        # configurations are run so a skip can never hide a regression.
+        run: |
+          uv sync --locked --extra verifiers
+          uv run --extra verifiers pytest -q
+
+      - name: Compile and validate a taskset end to end
+        # A compiler that emits a package nobody has executed is not a deliverable, so CI
+        # installs the emitted package and runs the real validator against it.
+        # `--runtime.type subprocess` is required, not optional: vf-validate defaults to the
+        # Prime cloud runtime and hard-exits without a PRIME_API_KEY.
+        run: |
+          uv run --extra verifiers nl2vf compile \
+            nl2vf/compiler/fixtures/incident_INC-2026-0042.json \
+            --holdout-lock nl2vf/compiler/fixtures/holdout_lock.json \
+            --out "$RUNNER_TEMP/compiled" \
+            --research-log "$RUNNER_TEMP/iterations.jsonl"
+          uv pip install -e "$RUNNER_TEMP/compiled/nl2vf-inc-2026-0042"
+          for mode in setup gold noop; do
+            uv run --extra verifiers vf-validate nl2vf-inc-2026-0042 \
+              --only-$mode --runtime.type subprocess
+          done
 
       - name: Verify the CLI surface is callable
         run: |

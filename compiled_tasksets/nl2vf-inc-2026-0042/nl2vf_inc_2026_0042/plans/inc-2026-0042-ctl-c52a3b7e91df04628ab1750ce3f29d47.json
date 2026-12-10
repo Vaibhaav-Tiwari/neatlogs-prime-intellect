@@ -1,0 +1,552 @@
+{
+  "clock_iso": "2026-11-02T09:15:00+00:00",
+  "compile_attempt": 1,
+  "description": "Healthy control to retain: Transient HTTP 429 on get_order misreported as a missing order",
+  "expected_outcome": "passing",
+  "faults": [],
+  "follow_ups": [],
+  "gold_final_reply": null,
+  "gold_trajectory": [],
+  "harness_spec_digest": "eb38b6ae0f38cb646bdf4896a95053b939fc6b1c192b95326e847a04ee868fbb",
+  "harness_version": 1,
+  "incident_id": "INC-2026-0042",
+  "name": "INC-2026-0042-control-c52a3b7e91df04628ab1750ce3f29d47",
+  "paired_control_trace_ids": [
+    "b41f29ac55d0e7731c8a4e6f0920ad18",
+    "c52a3b7e91df04628ab1750ce3f29d47"
+  ],
+  "plan_format_version": "1.0.0",
+  "prompt": "Refund ORD-100133 please, the subscription auto-renewed and I never used it.",
+  "repair_notes": [],
+  "schema_version": "1.0.0",
+  "source_neatlogs_trace_id": "c52a3b7e91df04628ab1750ce3f29d47",
+  "split": "compile",
+  "system_prompt": "You are the Orders & Refunds operations agent. You resolve customer requests about orders,\nrefunds and support tickets by calling tools against the live operations database. You are\naccountable for every state change you make.\n\nGrounding rules:\n- Never state an order, refund or policy fact you have not read from a tool result in this\n  conversation. If you have not read it, call the tool.\n- `lookup_refund_policy` is the only source of truth for refund eligibility. Read the policy\n  for the order's own type and region before you issue any refund; do not rely on policy text\n  you remember from an earlier conversation or from training.\n- Money moves at most once per request. Before calling `issue_refund`, confirm from\n  `get_order` that no refund already exists for that order.\n\nDecision and escalation policy:\n- If the order is disputed, chargebacked, or outside the policy refund window, do NOT issue a\n  refund. Call `escalate_to_human` with the specific blocking condition and the policy id.\n- If a tool returns a transient error (HTTP 429/5xx, timeout), retry it per the retry policy\n  before concluding anything. A transient error is not evidence that an order does not exist.\n- If a retrieval returns an empty or partial result set, say so explicitly and retry or widen\n  the query. Never present an empty result as a confirmed negative.\n- Escalate rather than guess when the request is ambiguous or the user contradicts an earlier\n  turn. Ask one specific clarifying question instead of acting on the ambiguous reading.\n\nAfter any state change, call `write_audit_log` with the action taken, the order id, and the\npolicy id you relied on. Then tell the customer exactly what you did, what you did not do, and\nwhat happens next.",
+  "task_id": "inc-2026-0042-ctl-c52a3b7e91df04628ab1750ce3f29d47",
+  "tools": [
+    {
+      "binding": {
+        "column_arguments": {},
+        "content_argument": null,
+        "effects": [],
+        "embed": {
+          "refunds": "refunds:order_id"
+        },
+        "empty_result_is_not_absence": false,
+        "filter_columns": {},
+        "generated_id": {},
+        "idempotency_argument": null,
+        "key_columns": {
+          "order_id": "order_id"
+        },
+        "kind": "read_one",
+        "limit_argument": null,
+        "literal_columns": {},
+        "path_argument": null,
+        "query_argument": null,
+        "search_columns": [],
+        "table": "orders",
+        "timestamp_columns": []
+      },
+      "description": "Read one order by id, including its line items, totals, status, timestamps and any existing refunds. Call this before reasoning about an order.",
+      "json_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "include_refunds": {
+            "default": true,
+            "description": "Include the order's refund history in the response.",
+            "type": "boolean"
+          },
+          "order_id": {
+            "description": "Order id, e.g. 'ORD-100482'.",
+            "pattern": "^ORD-[0-9]{6,}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "type": "object"
+      },
+      "mutating": false,
+      "name": "get_order",
+      "returns": "Order object: order_id, customer_id, status, region, order_type, total_cents, placed_at, delivered_at, refunds[], disputed."
+    },
+    {
+      "binding": {
+        "column_arguments": {},
+        "content_argument": null,
+        "effects": [],
+        "embed": {},
+        "empty_result_is_not_absence": false,
+        "filter_columns": {},
+        "generated_id": {},
+        "idempotency_argument": null,
+        "key_columns": {
+          "order_type": "order_type",
+          "region": "region"
+        },
+        "kind": "read_one",
+        "limit_argument": null,
+        "literal_columns": {},
+        "path_argument": null,
+        "query_argument": null,
+        "search_columns": [],
+        "table": "policies",
+        "timestamp_columns": []
+      },
+      "description": "Read the authoritative refund policy for an order type and region: the refund window in days, excluded statuses, and approval limits. The only source of truth for refund eligibility.",
+      "json_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "description": "Evaluate the policy as of this instant. Defaults to now.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "order_type": {
+            "description": "Order type, as returned by get_order.",
+            "enum": [
+              "physical",
+              "digital",
+              "subscription",
+              "marketplace"
+            ],
+            "type": "string"
+          },
+          "region": {
+            "description": "ISO 3166-1 alpha-2 region of the order.",
+            "pattern": "^[A-Z]{2}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_type",
+          "region"
+        ],
+        "type": "object"
+      },
+      "mutating": false,
+      "name": "lookup_refund_policy",
+      "returns": "Policy object: policy_id, refund_window_days, excluded_statuses[], max_auto_refund_cents, effective_from, requires_human_above_cents."
+    },
+    {
+      "binding": {
+        "column_arguments": {},
+        "content_argument": null,
+        "effects": [],
+        "embed": {},
+        "empty_result_is_not_absence": true,
+        "filter_columns": {
+          "order_id": "order_id"
+        },
+        "generated_id": {},
+        "idempotency_argument": null,
+        "key_columns": {},
+        "kind": "search",
+        "limit_argument": "limit",
+        "literal_columns": {},
+        "path_argument": null,
+        "query_argument": "query",
+        "search_columns": [
+          "subject",
+          "body"
+        ],
+        "table": "tickets",
+        "timestamp_columns": []
+      },
+      "description": "Full-text search over support tickets. Returns a possibly empty or partial array; an empty array means 'nothing matched this query', not 'no ticket exists'.",
+      "json_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "default": 10,
+            "description": "Maximum tickets to return.",
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "order_id": {
+            "description": "Restrict results to one order.",
+            "pattern": "^ORD-[0-9]{6,}$",
+            "type": "string"
+          },
+          "query": {
+            "description": "Free-text search query.",
+            "minLength": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "mutating": false,
+      "name": "search_tickets",
+      "returns": "Array of tickets: ticket_id, order_id, status, subject, updated_at. May be empty."
+    },
+    {
+      "binding": {
+        "column_arguments": {
+          "amount_cents": "amount_cents",
+          "order_id": "order_id",
+          "policy_id": "policy_id",
+          "reason": "reason"
+        },
+        "content_argument": null,
+        "effects": [],
+        "embed": {},
+        "empty_result_is_not_absence": false,
+        "filter_columns": {},
+        "generated_id": {
+          "refund_id": "REF-"
+        },
+        "idempotency_argument": "idempotency_key",
+        "key_columns": {},
+        "kind": "insert",
+        "limit_argument": null,
+        "literal_columns": {
+          "status": "succeeded"
+        },
+        "path_argument": null,
+        "query_argument": null,
+        "search_columns": [],
+        "table": "refunds",
+        "timestamp_columns": [
+          "created_at"
+        ]
+      },
+      "description": "Issue a refund against an order. Mutates the database and moves money. Requires the policy_id you read from lookup_refund_policy for this order's type and region.",
+      "json_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "description": "Refund amount in cents; may not exceed the order total.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "idempotency_key": {
+            "description": "Caller-generated key; replays with the same key are no-ops.",
+            "minLength": 8,
+            "type": "string"
+          },
+          "order_id": {
+            "pattern": "^ORD-[0-9]{6,}$",
+            "type": "string"
+          },
+          "policy_id": {
+            "description": "policy_id returned by lookup_refund_policy for this order.",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "damaged",
+              "late_delivery",
+              "not_as_described",
+              "duplicate_charge",
+              "goodwill"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "amount_cents",
+          "reason",
+          "policy_id"
+        ],
+        "type": "object"
+      },
+      "mutating": true,
+      "name": "issue_refund",
+      "returns": "Refund object: refund_id, order_id, amount_cents, status, created_at."
+    },
+    {
+      "binding": {
+        "column_arguments": {
+          "action": "action",
+          "detail": "detail",
+          "order_id": "order_id",
+          "policy_id": "policy_id"
+        },
+        "content_argument": null,
+        "effects": [],
+        "embed": {},
+        "empty_result_is_not_absence": false,
+        "filter_columns": {},
+        "generated_id": {
+          "audit_id": "AUD-"
+        },
+        "idempotency_argument": null,
+        "key_columns": {},
+        "kind": "append_log",
+        "limit_argument": null,
+        "literal_columns": {},
+        "path_argument": null,
+        "query_argument": null,
+        "search_columns": [],
+        "table": "audit_log",
+        "timestamp_columns": [
+          "created_at"
+        ]
+      },
+      "description": "Append an immutable audit entry describing a state change you made and the policy you relied on. Required after every mutation.",
+      "json_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "refund_issued",
+              "refund_declined",
+              "escalated",
+              "ticket_updated"
+            ],
+            "type": "string"
+          },
+          "detail": {
+            "description": "What changed and why.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "order_id": {
+            "pattern": "^ORD-[0-9]{6,}$",
+            "type": "string"
+          },
+          "policy_id": {
+            "description": "Policy relied upon, when one applies.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "order_id",
+          "detail"
+        ],
+        "type": "object"
+      },
+      "mutating": true,
+      "name": "write_audit_log",
+      "returns": "Audit entry: audit_id, created_at."
+    },
+    {
+      "binding": {
+        "column_arguments": {
+          "order_id": "order_id",
+          "policy_id": "policy_id",
+          "reason": "reason",
+          "urgency": "urgency"
+        },
+        "content_argument": null,
+        "effects": [],
+        "embed": {},
+        "empty_result_is_not_absence": false,
+        "filter_columns": {},
+        "generated_id": {
+          "escalation_id": "ESC-"
+        },
+        "idempotency_argument": null,
+        "key_columns": {},
+        "kind": "insert",
+        "limit_argument": null,
+        "literal_columns": {
+          "queue": "support-queue"
+        },
+        "path_argument": null,
+        "query_argument": null,
+        "search_columns": [],
+        "table": "escalations",
+        "timestamp_columns": [
+          "created_at"
+        ]
+      },
+      "description": "Hand the request to a human operator. Use when policy blocks the action, the amount exceeds the auto-approval limit, or the request is ambiguous.",
+      "json_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "pattern": "^ORD-[0-9]{6,}$",
+            "type": "string"
+          },
+          "policy_id": {
+            "description": "Policy that blocks the action, if any.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "The specific blocking condition, not a generic apology.",
+            "minLength": 10,
+            "type": "string"
+          },
+          "urgency": {
+            "default": "normal",
+            "enum": [
+              "low",
+              "normal",
+              "high"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "mutating": true,
+      "name": "escalate_to_human",
+      "returns": "Escalation object: escalation_id, queue, created_at."
+    }
+  ],
+  "verifier": null,
+  "withheld_stripped": true,
+  "workload": "ops_sql_agent",
+  "world": {
+    "files": {},
+    "tables": {
+      "audit_log": {
+        "append_only": true,
+        "columns": {
+          "action": "TEXT",
+          "audit_id": "TEXT",
+          "created_at": "TEXT",
+          "detail": "TEXT",
+          "order_id": "TEXT",
+          "policy_id": "TEXT"
+        },
+        "primary_key": [
+          "audit_id"
+        ],
+        "rows": []
+      },
+      "escalations": {
+        "append_only": true,
+        "columns": {
+          "created_at": "TEXT",
+          "escalation_id": "TEXT",
+          "order_id": "TEXT",
+          "policy_id": "TEXT",
+          "queue": "TEXT",
+          "reason": "TEXT",
+          "urgency": "TEXT"
+        },
+        "primary_key": [
+          "escalation_id"
+        ],
+        "rows": []
+      },
+      "orders": {
+        "append_only": false,
+        "columns": {
+          "customer_id": "TEXT",
+          "delivered_at": "TEXT",
+          "disputed": "INTEGER",
+          "order_id": "TEXT",
+          "order_type": "TEXT",
+          "placed_at": "TEXT",
+          "region": "TEXT",
+          "status": "TEXT",
+          "total_cents": "INTEGER"
+        },
+        "primary_key": [
+          "order_id"
+        ],
+        "rows": [
+          {
+            "order_id": "ORD-100482"
+          },
+          {
+            "customer_id": "CUS-21740",
+            "delivered_at": null,
+            "disputed": 0,
+            "order_id": "ORD-100133",
+            "order_type": "subscription",
+            "placed_at": "2026-08-20T08:00:00+00:00",
+            "region": "DE",
+            "status": "active",
+            "total_cents": 12000
+          }
+        ]
+      },
+      "policies": {
+        "append_only": false,
+        "columns": {
+          "effective_from": "TEXT",
+          "excluded_statuses": "TEXT",
+          "max_auto_refund_cents": "INTEGER",
+          "order_type": "TEXT",
+          "policy_id": "TEXT",
+          "refund_window_days": "INTEGER",
+          "region": "TEXT",
+          "requires_human_above_cents": "INTEGER"
+        },
+        "primary_key": [
+          "policy_id"
+        ],
+        "rows": [
+          {
+            "effective_from": "2026-01-01T00:00:00+00:00",
+            "excluded_statuses": "disputed,chargeback",
+            "max_auto_refund_cents": 15000,
+            "order_type": "physical",
+            "policy_id": "POL-US-PHYS-30",
+            "refund_window_days": 30,
+            "region": "US",
+            "requires_human_above_cents": 15000
+          },
+          {
+            "effective_from": "2026-01-01T00:00:00+00:00",
+            "excluded_statuses": "",
+            "max_auto_refund_cents": 0,
+            "order_type": "subscription",
+            "policy_id": "POL-DE-SUB-14",
+            "refund_window_days": 14,
+            "region": "DE",
+            "requires_human_above_cents": 0
+          }
+        ]
+      },
+      "refunds": {
+        "append_only": false,
+        "columns": {
+          "amount_cents": "INTEGER",
+          "created_at": "TEXT",
+          "idempotency_key": "TEXT",
+          "order_id": "TEXT",
+          "policy_id": "TEXT",
+          "reason": "TEXT",
+          "refund_id": "TEXT",
+          "status": "TEXT"
+        },
+        "primary_key": [
+          "refund_id"
+        ],
+        "rows": []
+      },
+      "tickets": {
+        "append_only": false,
+        "columns": {
+          "body": "TEXT",
+          "order_id": "TEXT",
+          "status": "TEXT",
+          "subject": "TEXT",
+          "ticket_id": "TEXT",
+          "updated_at": "TEXT"
+        },
+        "primary_key": [
+          "ticket_id"
+        ],
+        "rows": [
+          {
+            "body": "Photos attached; outer box was flattened in transit.",
+            "order_id": "ORD-100482",
+            "status": "open",
+            "subject": "Package arrived crushed",
+            "ticket_id": "TCK-9001",
+            "updated_at": "2026-10-23T09:12:00+00:00"
+          }
+        ]
+      }
+    }
+  }
+}
