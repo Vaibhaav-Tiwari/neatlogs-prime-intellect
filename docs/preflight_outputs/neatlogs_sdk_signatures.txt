@@ -1,0 +1,138 @@
+========================================================================
+init  (function)
+  sig: (api_key: Optional[str] = None, endpoint: Optional[str] = None, workflow_name: Optional[str] = None, user_id: Optional[str] = None, tags: Optional[List[str]] = None, instrumentations: Optional[List[str]] = None, sample_rate: float = 1.0, batch_size: int = 100, flush_interval: float = 5.0, debug: bool = False, disable_export: bool = False, capture_logs: bool = False, log_level: str = 'INFO', mask: Optional[Callable[[Dict[str, Any]], Optional[Dict[str, Any]]]] = None, pii_enabled: Optional[bool] = None, pii_entities: Optional[List[str]] = None, pii_span_types: Optional[List[str]] = None, tracer_provider: Optional[Any] = None, isolate: Optional[bool] = None, register_shutdown_handlers: bool = True, uploads_enabled: Optional[bool] = None, environment: Optional[str] = None, release: Optional[str] = None, _doctor_probe: bool = False, _doctor_probe_exporter: Optional[Any] = None) -> None
+  doc: Initialize Neatlogs SDK.
+       
+       Args:
+           api_key: Neatlogs API key (or set NEATLOGS_API_KEY env var)
+           endpoint: Neatlogs backend endpoint (falls back to the NEATLOGS_ENDPOINT
+                    env var, then https://ingest.neatlogs.com; an explicit value
+                    wins over the env var)
+           workflow_name: Logical grouping for traces
+           user_id: Operator identifier — whoever is RUNNING the SDK (a developer, a
+                    service account, the OS user). Propagates to all spans as a
+                    resource attribute. NOT the end-user of your app.
+       
+                    NOTE: session and end-user identity are NOT set here. They are
+                    per-request, not process-global. Set them at the trace root via
+                    ``@span(kind="WORKFLOW", session_id=..., end_user_id=...)`` /
+                    ``with neatlogs.trace(session_id=..., end_user_id=...)``, or for
+                    wrapper-only code via ``with neatlogs.identify(session_id=...,
+                    end_user_id=...)``.
+========================================================================
+wrap  (function)
+  sig: (client, **workflow_attributes)
+  doc: Wrap an LLM client or agent instance to auto-trace all calls.
+       
+       Supports: OpenAI, AsyncOpenAI, AzureOpenAI, AsyncAzureOpenAI, Anthropic,
+       AsyncAnthropic, google.genai.Client (Gemini + Vertex AI), boto3
+       bedrock-runtime, CrewAI Crew, Pydantic AI Agent, DSPy modules, Agno
+       Agent/Team/Workflow, Google ADK Runner, Strands Agent, Hermes AIAgent,
+       OpenRouter.
+       
+           >>> import neatlogs, openai
+           >>> client = neatlogs.wrap(openai.OpenAI())
+           >>> client.chat.completions.create(...)
+       
+       Workflow metadata can be bound at wrap time. Keyword arguments are stamped
+       on the root WORKFLOW span as ``neatlogs.workflow.*`` so they show in the
+       metadata drawer and trace search. Session identity belongs in
+       ``neatlogs.identify(...)``.
+       
+           >>> client = neatlogs.wrap(
+========================================================================
+span  (function)
+  sig: (kind: 'str', name: 'Optional[str]' = None, *, description: 'Optional[str]' = None, version: 'Optional[str]' = None, tags: 'Optional[list[str]]' = None, capture_input: 'Optional[bool]' = None, capture_output: 'Optional[bool]' = None, input_mapper: 'Optional[Callable]' = None, output_mapper: 'Optional[Callable]' = None, capture_stdout: 'bool' = False, mask: 'Optional[Callable]' = None, role: 'Optional[str]' = None, goal: 'Optional[str]' = None, tool_name: 'Optional[str]' = None, parameters: 'Optional[Dict[str, Any]]' = None, replay: "bool | Literal['awaitable']" = False, session_id: 'Optional[str]' = None, end_user_id: 'Optional[str]' = None, end_user_metadata: 'Optional[Dict[str, Any]]' = None, prompt_version: 'Optional[str]' = None, checkpoint_id: 'Optional[str]' = None) -> 'Callable[[F], F]'
+  doc: Universal decorator for instrumenting custom code with observability spans.
+       
+       This is the single, unified decorator that replaces @workflow, @agent, @chain, etc.
+       Specify the span type using the `kind` parameter.
+       
+       Args:
+           kind: OpenInference span kind - one of:
+                 "WORKFLOW" - Top-level orchestration entry point
+                 "AGENT" - Agent execution with optional role/goal
+                 "CHAIN" - Generic sequential steps/processing
+                 "TOOL" - Tool or function call
+                 "RETRIEVER" - RAG retrieval operation
+                 "EMBEDDING" - Embedding generation
+                 "MCP_TOOL" - MCP protocol tool call
+           name: Optional span name (defaults to function name)
+           description: Human-readable description
+           version: Version identifier for tracking changes
+           tags: List of tags for filtering/grouping
+========================================================================
+trace  (function)
+  sig: (name: str, kind: Optional[str] = None, system_prompt_template: Union[str, ForwardRef('SystemPromptTemplate'), NoneType] = None, system_prompt_variables: Optional[Dict[str, Any]] = None, user_prompt_template: Union[str, ForwardRef('UserPromptTemplate'), NoneType] = None, user_prompt_variables: Optional[Dict[str, Any]] = None, prompt_template: Union[str, ForwardRef('SystemPromptTemplate'), NoneType] = None, prompt_variables: Optional[Dict[str, Any]] = None, version: Optional[str] = None, capture_stdout: bool = False, mask: Optional[Callable] = None, session_id: Optional[str] = None, end_user_id: Optional[str] = None, end_user_metadata: Optional[Dict[str, Any]] = None, prompt_version: Optional[str] = None, checkpoint_id: Optional[str] = None, **attributes)
+  doc: Context manager for prompt tracking and session management.
+       
+       Records the call site's code location. Explicit source attributes take precedence.
+       
+       IMPORTANT: This is NOT required for basic tracing!
+       - Framework code (LangChain, OpenAI, etc.) is auto-instrumented
+       - Custom code should use @span(kind="...") decorator
+       
+       Use trace() ONLY for:
+       1. Prompt template tracking (captures template + variables for versioning)
+       2. Multi-turn session management (groups turns within a session)
+       3. Grouping multiple top-level operations in main()
+       
+       **When NOT to use trace():**
+       - Don't wrap a single @span(kind="WORKFLOW") call - it's already traced!
+       - Don't use for custom functions - use @span(kind="...") decorator instead
+       - Don't use just to "create a span" - auto-instrumentation handles that
+       
+========================================================================
+log  (function)
+  sig: (msg_template: 'str', /, level: 'str' = 'info', **data: 'Any') -> 'None'
+  doc: Capture a timestamped step inside a traced code block.
+       
+       Emits an OTel LogRecord via the global LoggerProvider (set up in neatlogs.init()).
+       The LogRecord automatically picks up trace_id and span_id from the active span
+       context, so the log entry appears as a child of the current span in the timeline.
+       
+       The message template (with {key} placeholders) is stored as span_name
+       (low-cardinality, good for search/aggregation in ClickHouse). The rendered
+       message is stored as input.value. Each keyword argument is stored as log.{key}.
+       
+       When neatlogs.init(debug=True), the rendered message is echoed to stderr
+       immediately so developers see steps in real time without opening the dashboard.
+       
+       Args:
+           msg_template: Message template with optional {key} placeholders.
+                         Stored as span name. Example: "retrieved {count} docs"
+           level: Log level — "info", "debug", "warning", "error", "stdout"
+           **data: Structured key-value data. Keys are rendered into the template
+========================================================================
+flush  (function)
+  sig: (timeout_millis: int = 30000) -> bool
+  doc: Flush the process-default Neatlogs pipeline only.
+       
+       Returns False if the flush did not finish within ``timeout_millis``. The
+       call itself never blocks longer than that, even when the collector is
+       unreachable and exporter retries are still running.
+========================================================================
+shutdown  (function)
+  sig: (timeout_millis: int = 30000, termination_reason: str = 'shutdown', *, _synchronous: bool = False) -> bool
+  doc: Run one shutdown at a time and make same-thread re-entry non-blocking.
+========================================================================
+flush_all  (function)
+  sig: (timeout_millis: int = 30000) -> Dict[str, bool]
+  doc: Flush every live Neatlogs pipeline concurrently under one deadline.
+       
+       Only processors/exporters installed by Neatlogs are flushed. The process-global
+       OpenTelemetry provider and caller/foreign processors are never touched.
+========================================================================
+identify  (function)
+  sig: (session_id: Optional[str] = None, end_user_id: Optional[str] = None, end_user_metadata: Optional[Dict[str, Any]] = None) -> Iterator[NoneType]
+  doc: Bind session / end-user identity for the enclosed block.
+       
+       Only non-None values are set, so nested ``identify()`` calls override one
+       field without clearing the others. Restores the previous values on exit.
+========================================================================
+checkpoint  (function)
+  sig: (checkpoint_id: 'str', *, state: 'Any' = None, state_delta: 'Any' = None) -> 'Optional[str]'
+  doc: Attach a backtrackable checkpoint anchor (and optional digest/delta) to the active span.
+       
+       Fail-open: never raises into caller code. Returns ``checkpoint_id`` when recorded,
+       else ``None``.

@@ -1,0 +1,42 @@
+Neatlogs credential -> surface authorization matrix (probed 2026-12-10)
+All three supplied credentials were tested against every documented carrier.
+
+SURFACE: SDK ingest (OTLP)  https://ingest.neatlogs.com/v1/traces , /v1/logs
+  carrier: neatlogs.init(api_key=...)
+  NEATLOGS_ORG_API_KEY        -> HTTP 401 Unauthorized
+  NEATLOGS_PROJECT_AUTH_KEY   -> HTTP 200  *** THE ONLY WORKING INGEST CREDENTIAL ***
+  NEATLOGS_INGEST_KEY (nlw_)  -> HTTP 401 Unauthorized
+
+SURFACE: MCP server  https://ingest.neatlogs.com/mcp
+  carrier: Authorization: Bearer <key>
+  NEATLOGS_PROJECT_AUTH_KEY   -> HTTP 200, initialize + tools/list + tools/call all OK (26 tools)
+
+SURFACE: Public REST API  https://app.neatlogs.com/api/v1/public/*
+  carriers tested: "Authorization: Bearer <k>", "x-api-key: <k>",
+                   "Authorization: <k>", "Authorization: Token <k>",
+                   "x-neatlogs-token: <k>", each with and without
+                   "x-project-id: 4df87b45-4746-48ac-9663-a1c05ed7bcdd"
+  NEATLOGS_ORG_API_KEY        -> HTTP 401 UNAUTHORIZED (every combination)
+  NEATLOGS_PROJECT_AUTH_KEY   -> HTTP 401 UNAUTHORIZED (every combination)
+  NEATLOGS_INGEST_KEY (nlw_)  -> HTTP 401 UNAUTHORIZED / INVALID_CREDENTIAL
+
+  Server-supplied remediation hint (verbatim, from GET /api/v1/public/whoami):
+    "SDK project keys cannot authenticate the public API. ... Run
+     neatlogs --host <dashboard-origin> --profile <name> auth login --device,
+     then keep --host <dashboard-origin> --profile <name>
+     --credential-source profile on read commands; or set NEATLOGS_TOKEN to a
+     service-account token and use --credential-source token."
+
+CREDENTIAL PREFIXES (from the CLI's embedded OpenAPI securitySchemes):
+  nlsa_  service-account token  -> Authorization: Bearer  + x-project-id
+  nloa_  OAuth access token     -> Authorization: Bearer  + x-project-id
+  (legacy public API key)       -> x-api-key only
+  nlw_   ingest/write key       -> SDK ingest only; NOT a Public API credential
+
+RESOLVED PROJECT CONTEXT (via MCP whoami):
+  project_id   4df87b45-4746-48ac-9663-a1c05ed7bcdd
+  project_name "Vaibhaav's project"
+  org_id       <ORG_ID_REDACTED>   <-- identical to the value
+               supplied as NEATLOGS_ORG_API_KEY, i.e. that value is an ORG ID,
+               not an API key.
+  tier         free

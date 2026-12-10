@@ -1,0 +1,224 @@
+### traces  (33 operations)
+  POST   /api/v1/public/datasets/from-traces                            Capture up to 500 explicit recorded traces or spans into a new dataset
+  POST   /api/v1/public/datasets/{datasetId}/traces                     Append explicit recorded cases to the latest pinned dataset version
+  GET    /api/v1/public/detections/trace                                Inspect one detection on a selected trace
+  POST   /api/v1/public/detections/trace                                Evaluate one detection on a selected trace
+  POST   /api/v1/public/detections/trace-rules/validate                 Validate Trace Rules and optionally evaluate one bounded sample
+  GET    /api/v1/public/evaluations/{evaluationId}/runs/{runId}/trace   Read bounded redacted evaluator replay steps
+  POST   /api/v1/public/search/traces                                   Search traces by keyword
+  POST   /api/v1/public/search/traces/semantic                          Search traces semantically
+  GET    /api/v1/public/traces                                          List traces
+  DELETE /api/v1/public/traces/{traceId}                                Soft-delete a trace
+  GET    /api/v1/public/traces/{traceId}                                Get a trace
+  PATCH  /api/v1/public/traces/{traceId}                                Update trace metadata
+  GET    /api/v1/public/traces/{traceId}/comment-threads                List trace comment threads
+  GET    /api/v1/public/traces/{traceId}/comment-threads/{threadId}     Get trace comment thread
+  POST   /api/v1/public/traces/{traceId}/comment-threads/{threadId}/messages Create a trace comment
+  DELETE /api/v1/public/traces/{traceId}/comment-threads/{threadId}/messages/{messageId} Delete an owned trace comment
+  PATCH  /api/v1/public/traces/{traceId}/comment-threads/{threadId}/messages/{messageId} Update an owned trace comment
+  GET    /api/v1/public/traces/{traceId}/evaluations                    List evaluations associated with a trace
+  GET    /api/v1/public/traces/{traceId}/export                         Export a trace
+  GET    /api/v1/public/traces/{traceId}/feedback                       List trace feedback
+  POST   /api/v1/public/traces/{traceId}/feedback                       Create trace feedback
+  DELETE /api/v1/public/traces/{traceId}/feedback/{feedbackId}          Delete owned trace feedback
+  GET    /api/v1/public/traces/{traceId}/feedback/{feedbackId}          Get trace feedback
+  PATCH  /api/v1/public/traces/{traceId}/feedback/{feedbackId}          Update owned trace feedback
+  GET    /api/v1/public/traces/{traceId}/raw-spans                      List raw span previews
+  GET    /api/v1/public/traces/{traceId}/sharing                        Get trace-sharing status
+  GET    /api/v1/public/traces/{traceId}/span-feedback                  List trace span feedback
+  GET    /api/v1/public/traces/{traceId}/spans                          List trace spans
+  GET    /api/v1/public/traces/{traceId}/spans/{spanId}                 Get a trace span
+  DELETE /api/v1/public/traces/{traceId}/spans/{spanId}/feedback        Delete caller span feedback
+  GET    /api/v1/public/traces/{traceId}/spans/{spanId}/feedback        Get trace span feedback
+  PUT    /api/v1/public/traces/{traceId}/spans/{spanId}/feedback        Set caller span feedback
+  GET    /api/v1/public/traces/{traceId}/spans/{spanId}/payload         Get selected span payload fields
+### detections  (51 operations)
+  POST   /api/v1/public/analytics/detections                            Query analytics detection breakdown
+  POST   /api/v1/public/detection-authoring                             Prepare an OAuth user draft or execute a reviewed service-account authoring action
+  POST   /api/v1/public/detection-authoring/conversations               Start an actor-owned inactive detection authoring conversation
+  GET    /api/v1/public/detection-authoring/conversations/{conversationId} Read bounded persisted detection authoring status and clarification
+  POST   /api/v1/public/detection-authoring/conversations/{conversationId}/cancel Request cancellation of the exact current run; poll status for terminal cleanup
+  POST   /api/v1/public/detection-authoring/conversations/{conversationId}/turns Run one bounded detection authoring turn or resume a reviewed clarification
+  GET    /api/v1/public/detection-authoring/{draftId}                   Read this actor's detection draft and current reviewed evidence
+  POST   /api/v1/public/detection-authoring/{draftId}/commit            Approve the exact reviewed actor-bound revision and atomically create its Detection
+  POST   /api/v1/public/detection-authoring/{draftId}/retest            Retest the exact actor-bound draft revision without approval
+  POST   /api/v1/public/detection-authoring/{draftId}/revise            Revise the exact actor-bound draft revision without approval
+  GET    /api/v1/public/detection-groups                                List detection groups
+  POST   /api/v1/public/detection-groups                                Create a detection group
+  DELETE /api/v1/public/detection-groups/{groupId}                      Delete a detection group
+  GET    /api/v1/public/detection-groups/{groupId}                      Get a detection group
+  PATCH  /api/v1/public/detection-groups/{groupId}                      Update a detection group
+  GET    /api/v1/public/detection-pending-suggestions                   List App pending suggestions with explicit Detection identities
+  POST   /api/v1/public/detection-pending-suggestions/accept            Accept selected App suggestions with exact partial outcomes; Code remains inactive
+  POST   /api/v1/public/detection-pending-suggestions/dismiss           Dismiss selected App suggestions with exact partial outcomes
+  POST   /api/v1/public/detection-pending-suggestions/generate          Generate one bounded inactive App suggestion for human review
+  POST   /api/v1/public/detection-suggestion-runs                       Create a durable detection suggestion run
+  GET    /api/v1/public/detection-suggestion-runs/{runId}               Get a detection suggestion run
+  POST   /api/v1/public/detection-suggestion-runs/{runId}/cancel        Cancel a detection suggestion run
+  GET    /api/v1/public/detection-suggestions                           List detection suggestions
+  POST   /api/v1/public/detection-suggestions/{suggestionId}/accept     Accept one detection suggestion
+  POST   /api/v1/public/detection-suggestions/{suggestionId}/dismiss    Dismiss one detection suggestion
+  GET    /api/v1/public/detections                                      List detections
+  POST   /api/v1/public/detections                                      Create a detection
+  GET    /api/v1/public/detections/authoring/context                    Read up to 100 current project detection summaries for authoring
+  POST   /api/v1/public/detections/authoring/helpers                    Run one fixed bounded detection authoring helper
+  GET    /api/v1/public/detections/classifiers/catalog                  Read active classifier capabilities and policy defaults
+  POST   /api/v1/public/detections/code/repair                          Propose a Code source repair requiring fresh validation and approval
+  POST   /api/v1/public/detections/code/validate                        Validate exact Code source and optionally execute one bounded sample
+  POST   /api/v1/public/detections/generate                             Generate a bounded detection draft
+  POST   /api/v1/public/detections/preview                              Preview any supported detection engine within a bounded window
+  GET    /api/v1/public/detections/trace                                Inspect one detection on a selected trace
+  POST   /api/v1/public/detections/trace                                Evaluate one detection on a selected trace
+  POST   /api/v1/public/detections/trace-rules/validate                 Validate Trace Rules and optionally evaluate one bounded sample
+  GET    /api/v1/public/detections/trends                               Get bounded batch detection trends
+  DELETE /api/v1/public/detections/{detectionId}                        Delete a detection
+  GET    /api/v1/public/detections/{detectionId}                        Get a detection
+  PATCH  /api/v1/public/detections/{detectionId}                        Update a detection
+  POST   /api/v1/public/detections/{detectionId}/backfills              Accept an explicit bounded historical detection backfill
+  DELETE /api/v1/public/detections/{detectionId}/backfills/{jobId}      Cancel a historical backfill job
+  GET    /api/v1/public/detections/{detectionId}/backfills/{jobId}      Get a historical backfill job
+  GET    /api/v1/public/detections/{detectionId}/history                List detection change history
+  GET    /api/v1/public/detections/{detectionId}/hits                   List detection hits
+  GET    /api/v1/public/detections/{detectionId}/results                List typed detection findings
+  POST   /api/v1/public/detections/{detectionId}/results/activity       Read bounded result activity
+  PATCH  /api/v1/public/detections/{detectionId}/status                 Set detection state
+  GET    /api/v1/public/detections/{detectionId}/trends                 Get detection trends
+  GET    /api/v1/public/runs/{runId}/detection-checks                   Read one page of per-case detection outcomes for a saved run or pinned batch
+### triage/incidents  (2 operations)
+  POST   /api/v1/public/incidents/external                              Publish a scoped native incident snapshot with revision fencing
+  POST   /api/v1/public/incidents/reviews                               Publish a scoped coordinated incident review with revision fencing
+### datasets  (23 operations)
+  GET    /api/v1/public/classifier-datasets                             List scoped reusable dataset heads
+  POST   /api/v1/public/classifier-datasets                             Create a reusable dataset library head
+  DELETE /api/v1/public/classifier-datasets/{datasetId}                 Delete only an unreferenced reusable dataset
+  GET    /api/v1/public/classifier-datasets/{datasetId}                 Read a reusable dataset and its current content revision
+  PATCH  /api/v1/public/classifier-datasets/{datasetId}                 Update exact reusable dataset metadata
+  DELETE /api/v1/public/classifier-datasets/{datasetId}/examples        Delete exact selected examples at the current library revision
+  GET    /api/v1/public/classifier-datasets/{datasetId}/examples        Read bounded mutable library examples
+  PUT    /api/v1/public/classifier-datasets/{datasetId}/examples        Upsert human-reviewed real span examples at the exact library revision
+  GET    /api/v1/public/classifiers/{classifierId}/datasets             List immutable classifier datasets
+  POST   /api/v1/public/classifiers/{classifierId}/datasets             Accept a bounded dataset build
+  GET    /api/v1/public/dataset-capture-jobs                            List the 50 most recent dataset captures
+  POST   /api/v1/public/dataset-capture-jobs                            Register SDK dataset capture before execution (one-hour recording deadline)
+  GET    /api/v1/public/dataset-capture-jobs/{jobId}                    Get dataset capture progress and a page of failures
+  POST   /api/v1/public/dataset-capture-jobs/{jobId}/abort              Abort an unfinished SDK recording without publishing cases
+  POST   /api/v1/public/dataset-capture-jobs/{jobId}/complete           Seal SDK trace evidence and queue capture (64 KiB request limit)
+  GET    /api/v1/public/datasets                                        List one page of published datasets
+  POST   /api/v1/public/datasets                                        Create a dataset from imported cases (64 KiB request limit)
+  POST   /api/v1/public/datasets/from-traces                            Capture up to 500 explicit recorded traces or spans into a new dataset
+  GET    /api/v1/public/datasets/{datasetId}                            Get dataset version metadata
+  GET    /api/v1/public/datasets/{datasetId}/cases                      Page through case previews in a pinned dataset version
+  GET    /api/v1/public/datasets/{datasetId}/cases/{caseId}             Get one complete frozen dataset case
+  POST   /api/v1/public/datasets/{datasetId}/traces                     Append explicit recorded cases to the latest pinned dataset version
+  POST   /api/v1/public/datasets/{datasetId}/versions                   Publish expected outcomes, supporting context, or case removals (64 KiB request limit)
+### experiments  (7 operations)
+  POST   /api/v1/public/experiments/local-activity                      Record a sanitized local CLI command outcome
+  PATCH  /api/v1/public/experiments/local-connection                    Record an active local CLI session
+  GET    /api/v1/public/local-experiments                               List one page of local coding-agent experiments
+  POST   /api/v1/public/local-experiments                               Create a named local experiment draft without inventing model settings
+  GET    /api/v1/public/local-experiments/{experimentId}                Read one page of a local experiment's rounds
+  POST   /api/v1/public/local-experiments/{experimentId}/checkpoints    Save shared setup, variant preparation, an agent-reported round decision or the agent's current status
+  POST   /api/v1/public/local-experiments/{experimentId}/rounds         Create a hypothesis round in a local experiment
+### evaluations  (86 operations)
+  GET    /api/v1/public/evaluation-assignments                          List my evaluation review assignments
+  GET    /api/v1/public/evaluation-cohorts                              List evaluation cohorts
+  POST   /api/v1/public/evaluation-form-builder/chat                    Start or continue an owned persistent form-builder conversation
+  POST   /api/v1/public/evaluation-form-builder/preview                 Preview AI-assisted form additions, edits or removals
+  GET    /api/v1/public/evaluation-form-builder/sessions                List the current user's recent evaluation form-builder sessions
+  DELETE /api/v1/public/evaluation-form-builder/sessions/{sessionId}    Delete the current user's evaluation form-builder session
+  GET    /api/v1/public/evaluation-form-builder/sessions/{sessionId}/messages Read the current user's evaluation form-builder session history
+  POST   /api/v1/public/evaluation-form-builder/sessions/{sessionId}/messages/{messageId}/decision Accept or reject an owned form-builder suggestion with durable replay
+  GET    /api/v1/public/evaluation-schedules                            List evaluation schedules
+  GET    /api/v1/public/evaluation-schedules/{scheduleId}               Get an evaluation schedule
+  GET    /api/v1/public/evaluation-templates                            List system and personal evaluation templates
+  POST   /api/v1/public/evaluation-templates                            Create a personal evaluation template
+  DELETE /api/v1/public/evaluation-templates/{templateId}               Delete an owned evaluation template
+  GET    /api/v1/public/evaluation-templates/{templateId}               Get an accessible evaluation template
+  PUT    /api/v1/public/evaluation-templates/{templateId}               Update an owned evaluation template
+  GET    /api/v1/public/evaluations                                     List evaluations
+  POST   /api/v1/public/evaluations                                     Create an evaluation draft
+  GET    /api/v1/public/evaluations-stats                               Get evaluation statistics
+  POST   /api/v1/public/evaluations/generate-metadata                   Generate an evaluation name and description
+  GET    /api/v1/public/evaluations/{evaluationId}                      Get an evaluation
+  PATCH  /api/v1/public/evaluations/{evaluationId}                      Update an owned evaluation
+  POST   /api/v1/public/evaluations/{evaluationId}/activate             Activate an owned evaluation for project members and opted-in guest or AI reviewers
+  POST   /api/v1/public/evaluations/{evaluationId}/ai-dispatches        Dispatch or retry AI work for an owned active evaluation
+  GET    /api/v1/public/evaluations/{evaluationId}/ai-insights          Read paginated campaign AI insights
+  GET    /api/v1/public/evaluations/{evaluationId}/ai-metrics           Read full-campaign AI evaluator metrics
+  POST   /api/v1/public/evaluations/{evaluationId}/archive              Archive an owned active or completed evaluation
+  GET    /api/v1/public/evaluations/{evaluationId}/batches              List persisted evaluation batches
+  POST   /api/v1/public/evaluations/{evaluationId}/batches/dispatch     Dispatch a bounded evaluation batch
+  GET    /api/v1/public/evaluations/{evaluationId}/batches/{batchId}    Get a persisted evaluation batch
+  POST   /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/close Close an evaluation batch
+  GET    /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/cube List persisted evaluation batch aggregate cube cells
+  PATCH  /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/deadline Update selected evaluation batch review deadlines
+  POST   /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/reminders Queue a targeted reminder for frozen member reviewers in an owned batch
+  GET    /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/report Get a persisted evaluation batch report
+  GET    /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/report/export Export a complete persisted evaluation batch report
+  POST   /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/report/generate Generate or regenerate an asynchronous evaluation report
+  GET    /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/report/status Get the latest evaluation report job status
+  GET    /api/v1/public/evaluations/{evaluationId}/batches/{batchId}/summary Get a persisted evaluation batch summary
+  POST   /api/v1/public/evaluations/{evaluationId}/close                Close an owned evaluation
+  POST   /api/v1/public/evaluations/{evaluationId}/cohort/items/batch-add Add exact items to an owned evaluation cohort
+  POST   /api/v1/public/evaluations/{evaluationId}/cohort/items/batch-remove Remove exact items from an owned evaluation cohort
+  POST   /api/v1/public/evaluations/{evaluationId}/cohort/preview       Preview an owned evaluation cohort mutation
+  DELETE /api/v1/public/evaluations/{evaluationId}/draft                Discard an owned evaluation draft
+  GET    /api/v1/public/evaluations/{evaluationId}/export               Export bounded evaluation response metadata
+  POST   /api/v1/public/evaluations/{evaluationId}/exports              Create an owned durable full-answer CSV or JSON export
+  GET    /api/v1/public/evaluations/{evaluationId}/exports/{jobId}      Get or resume an owned durable evaluation export
+  POST   /api/v1/public/evaluations/{evaluationId}/exports/{jobId}/cancel Request cancellation of an owned durable evaluation export
+  GET    /api/v1/public/evaluations/{evaluationId}/exports/{jobId}/download Get an owned completed evaluation export download URL
+  GET    /api/v1/public/evaluations/{evaluationId}/form                 Get an evaluation form
+  PUT    /api/v1/public/evaluations/{evaluationId}/form                 Replace an owned draft or active recurring human evaluation form
+  POST   /api/v1/public/evaluations/{evaluationId}/form/generate        Generate a form preview for an owned evaluation
+  GET    /api/v1/public/evaluations/{evaluationId}/form/management      Get an owned evaluation form with reviewer routing
+  GET    /api/v1/public/evaluations/{evaluationId}/guest-invitations    Read guest invitation delivery status
+  GET    /api/v1/public/evaluations/{evaluationId}/items                List evaluation items
+  GET    /api/v1/public/evaluations/{evaluationId}/items/{itemId}       Get an evaluation item
+  GET    /api/v1/public/evaluations/{evaluationId}/items/{itemId}/review Get assigned evaluation review context
+  PUT    /api/v1/public/evaluations/{evaluationId}/items/{itemId}/review/draft Save an assigned evaluation review draft
+  PATCH  /api/v1/public/evaluations/{evaluationId}/items/{itemId}/review/submissions Edit an assigned submitted evaluation review
+  POST   /api/v1/public/evaluations/{evaluationId}/items/{itemId}/review/submissions Submit an assigned evaluation review
+  POST   /api/v1/public/evaluations/{evaluationId}/launch               Launch an owned evaluation and assign it to yourself
+  GET    /api/v1/public/evaluations/{evaluationId}/progress             Get evaluation progress
+  GET    /api/v1/public/evaluations/{evaluationId}/responses            List submitted evaluation responses
+  GET    /api/v1/public/evaluations/{evaluationId}/responses/{responseId} Get a full submitted evaluation response
+  GET    /api/v1/public/evaluations/{evaluationId}/responses/{responseId}/questions/{questionId}/insight Read the persisted explanation for a submitted AI judgement answer
+  GET    /api/v1/public/evaluations/{evaluationId}/reviewers            List the current roster of an owned evaluation
+  POST   /api/v1/public/evaluations/{evaluationId}/reviewers/ai         Attach AI evaluators to an owned draft or active recurring evaluation
+  POST   /api/v1/public/evaluations/{evaluationId}/reviewers/guests     Assign guests to an owned draft or active recurring evaluation
+  POST   /api/v1/public/evaluations/{evaluationId}/reviewers/members    Assign members to an owned draft or active recurring evaluation
+  DELETE /api/v1/public/evaluations/{evaluationId}/reviewers/{reviewerId} Remove a reviewer from an owned draft or active recurring evaluation
+  GET    /api/v1/public/evaluations/{evaluationId}/runs/{runId}/diagnostics Read safe persisted campaign run diagnostics
+  GET    /api/v1/public/evaluations/{evaluationId}/runs/{runId}/trace   Read bounded redacted evaluator replay steps
+  GET    /api/v1/public/evaluators                                      List evaluator definitions
+  POST   /api/v1/public/evaluators                                      Create a judge or code evaluator definition
+  POST   /api/v1/public/evaluators/code/validate                        Validate code evaluator source
+  POST   /api/v1/public/evaluators/preview                              Preview a bounded evaluator draft
+  GET    /api/v1/public/evaluators/{evaluatorId}                        Get an evaluator definition
+  PATCH  /api/v1/public/evaluators/{evaluatorId}                        Update an evaluator definition
+  POST   /api/v1/public/evaluators/{evaluatorId}/duplicate              Duplicate an evaluator definition
+  POST   /api/v1/public/evaluators/{evaluatorId}/playground             Run a bounded stored evaluator playground
+  GET    /api/v1/public/evaluators/{evaluatorId}/runs                   List evaluator run history
+  POST   /api/v1/public/evaluators/{evaluatorId}/runs                   Start a durable evaluator run
+  GET    /api/v1/public/evaluators/{evaluatorId}/runs/{runId}           Get a durable evaluator run
+  POST   /api/v1/public/evaluators/{evaluatorId}/runs/{runId}/cancel    Cancel a durable evaluator run
+  GET    /api/v1/public/evaluators/{evaluatorId}/skills                 List skills attached to an evaluator
+  PUT    /api/v1/public/evaluators/{evaluatorId}/skills                 Replace an evaluator's ordered skill version pins
+  GET    /api/v1/public/traces/{traceId}/evaluations                    List evaluations associated with a trace
+### service-accounts  (15 operations)
+  GET    /api/v1/public/action-catalog/v2/service-accounts/{serviceAccountId} Discover compatible reads for an explicit service account (catalog v2)
+  GET    /api/v1/public/action-catalog/v3/service-accounts/{serviceAccountId} Describe permitted product actions, including pending execution capabilities (catalog v3)
+  GET    /api/v1/public/action-catalog/v4/service-accounts/{serviceAccountId} Discover canonical executable actions (catalog v4)
+  GET    /api/v1/public/organizations/{organizationId}/service-accounts List organization service accounts
+  POST   /api/v1/public/organizations/{organizationId}/service-accounts Create a service account with initial project bindings
+  GET    /api/v1/public/service-accounts/{serviceAccountId}             Get service-account metadata
+  PATCH  /api/v1/public/service-accounts/{serviceAccountId}             Update service-account metadata
+  GET    /api/v1/public/service-accounts/{serviceAccountId}/audit       List service-account lifecycle audit events
+  GET    /api/v1/public/service-accounts/{serviceAccountId}/bindings    List active service-account project bindings
+  POST   /api/v1/public/service-accounts/{serviceAccountId}/bindings    Create a service-account project binding
+  DELETE /api/v1/public/service-accounts/{serviceAccountId}/bindings/{bindingId} Remove a service-account project binding
+  PATCH  /api/v1/public/service-accounts/{serviceAccountId}/bindings/{bindingId} Update a service-account project binding role
+  POST   /api/v1/public/service-accounts/{serviceAccountId}/disable     Disable a service account
+  GET    /api/v1/public/service-accounts/{serviceAccountId}/tokens      List all service-account token metadata
+  POST   /api/v1/public/service-accounts/{serviceAccountId}/tokens      Mint a service-account token

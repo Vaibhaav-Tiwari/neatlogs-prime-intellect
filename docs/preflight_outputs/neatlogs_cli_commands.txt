@@ -1,0 +1,434 @@
+neatlogs account profile show
+neatlogs account profile update
+neatlogs alerts changes <alert-rule-id>
+neatlogs alerts create
+neatlogs alerts delete <alert-rule-id>
+neatlogs alerts disable <alert-rule-id>
+neatlogs alerts enable <alert-rule-id>
+neatlogs alerts get <alert-rule-id>
+neatlogs alerts history
+neatlogs alerts list
+neatlogs alerts test <alert-rule-id>
+neatlogs alerts update <alert-rule-id>
+neatlogs analytics chart
+neatlogs analytics cost
+neatlogs analytics detections
+neatlogs analytics errors
+neatlogs analytics export
+neatlogs analytics facets
+neatlogs analytics kpis
+neatlogs analytics time
+neatlogs analytics tools
+neatlogs analytics views save
+neatlogs analytics waste
+neatlogs api <operationId>
+neatlogs api-keys create
+neatlogs api-keys list
+neatlogs api-keys revoke <credential-id>
+neatlogs api-keys rotate <credential-id>
+neatlogs auth login
+neatlogs auth logout
+neatlogs auth status
+neatlogs billing plans <organization-id>
+neatlogs billing subscription <organization-id>
+neatlogs classifiers candidates <classifier-id>
+neatlogs classifiers create
+neatlogs classifiers datasets build <classifier-id>
+neatlogs classifiers datasets list <classifier-id>
+neatlogs classifiers delete <classifier-id>
+neatlogs classifiers get <classifier-id>
+neatlogs classifiers jobs cancel <job-id>
+neatlogs classifiers jobs get <job-id>
+neatlogs classifiers labels delete <classifier-id>
+neatlogs classifiers labels list <classifier-id>
+neatlogs classifiers labels save <classifier-id>
+neatlogs classifiers library create
+neatlogs classifiers library delete <dataset-id>
+neatlogs classifiers library examples delete <dataset-id>
+neatlogs classifiers library examples list <dataset-id>
+neatlogs classifiers library examples save <dataset-id>
+neatlogs classifiers library get <dataset-id>
+neatlogs classifiers library list
+neatlogs classifiers library update <dataset-id>
+neatlogs classifiers list
+neatlogs classifiers predict <classifier-id>
+neatlogs classifiers publish <classifier-id>
+neatlogs classifiers ready <classifier-id>
+neatlogs classifiers references <classifier-id>
+neatlogs classifiers suggest-labels <classifier-id>
+neatlogs classifiers synthetic <classifier-id>
+neatlogs classifiers training list <classifier-id>
+neatlogs classifiers training start <classifier-id>
+neatlogs classifiers unpublish <classifier-id>
+neatlogs classifiers update <classifier-id>
+neatlogs coding-tools connect
+neatlogs coding-tools disable <connection-id>
+neatlogs coding-tools disconnect <connection-id>
+neatlogs coding-tools enable <connection-id>
+neatlogs coding-tools list
+neatlogs coding-tools status
+neatlogs coding-tools update <connection-id>
+neatlogs comments create
+neatlogs comments delete <message-id>
+neatlogs comments get <thread-id>
+neatlogs comments list
+neatlogs comments update <message-id>
+neatlogs completion <shell>
+neatlogs credential-migrations cancel <migration-id>
+neatlogs credential-migrations create
+neatlogs credential-migrations cutover <migration-id>
+neatlogs credential-migrations get <migration-id>
+neatlogs credential-migrations legacy-compatibility
+neatlogs credential-migrations replacement <migration-id>
+neatlogs credential-migrations revoke-source <migration-id>
+neatlogs credentials emergency-revoke
+neatlogs datasets add-traces <dataset-id>
+neatlogs datasets captures abort <job-id>
+neatlogs datasets captures complete <job-id>
+neatlogs datasets captures get <job-id>
+neatlogs datasets captures list
+neatlogs datasets captures start
+neatlogs datasets case <dataset-id> <case-id>
+neatlogs datasets cases <dataset-id>
+neatlogs datasets create
+neatlogs datasets from-traces
+neatlogs datasets get <dataset-id>
+neatlogs datasets list
+neatlogs datasets publish-edits <dataset-id>
+neatlogs detections activity <detection-id>
+neatlogs detections author
+neatlogs detections authoring commit
+neatlogs detections authoring context
+neatlogs detections authoring conversations cancel
+neatlogs detections authoring conversations show
+neatlogs detections authoring conversations start
+neatlogs detections authoring conversations turn
+neatlogs detections authoring helper
+neatlogs detections authoring prepare
+neatlogs detections authoring retest
+neatlogs detections authoring revise
+neatlogs detections authoring show
+neatlogs detections backfill <detection-id>
+neatlogs detections backfills cancel <detection-id> <job-id>
+neatlogs detections backfills get <detection-id> <job-id>
+neatlogs detections classifiers catalog
+neatlogs detections code repair
+neatlogs detections code validate
+neatlogs detections create
+neatlogs detections delete <detection-id>
+neatlogs detections disable <detection-id>
+neatlogs detections draft <draft-id>
+neatlogs detections duplicate <detection-id>
+neatlogs detections enable <detection-id>
+neatlogs detections generate
+neatlogs detections get <detection-id>
+neatlogs detections history <detection-id>
+neatlogs detections hits <detection-id>
+neatlogs detections list
+neatlogs detections pause <detection-id>
+neatlogs detections pending-suggestions accept
+neatlogs detections pending-suggestions dismiss
+neatlogs detections pending-suggestions generate
+neatlogs detections pending-suggestions list
+neatlogs detections preview
+neatlogs detections results <detection-id>
+neatlogs detections suggestion-accept <suggestion-id>
+neatlogs detections suggestion-dismiss <suggestion-id>
+neatlogs detections suggestions-list
+neatlogs detections suggestions-run
+neatlogs detections suggestions-run-cancel <run-id>
+neatlogs detections suggestions-run-status <run-id>
+neatlogs detections trace <detection-id>
+neatlogs detections trace-rules validate
+neatlogs detections trends <detection-id>
+neatlogs detections trends-batch
+neatlogs detections update <detection-id>
+neatlogs evals activate <evaluation-id>
+neatlogs evals add-ai <evaluation-id>
+neatlogs evals add-guests <evaluation-id>
+neatlogs evals add-members <evaluation-id>
+neatlogs evals ai-insights <evaluation-id>
+neatlogs evals ai-metrics <evaluation-id>
+neatlogs evals archive <evaluation-id>
+neatlogs evals assignments list <evaluation-id> <item-id>
+neatlogs evals assistant chat
+neatlogs evals assistant decide <session-id> <message-id>
+neatlogs evals assistant delete-session <session-id>
+neatlogs evals assistant messages <session-id>
+neatlogs evals assistant preview
+neatlogs evals assistant sessions
+neatlogs evals batches close <evaluation-id> <batch-id>
+neatlogs evals batches cube <evaluation-id> <batch-id>
+neatlogs evals batches dispatch <evaluation-id>
+neatlogs evals batches export-report <evaluation-id> <batch-id>
+neatlogs evals batches generate-report <evaluation-id> <batch-id>
+neatlogs evals batches get <evaluation-id> <batch-id>
+neatlogs evals batches list <evaluation-id>
+neatlogs evals batches remind <evaluation-id> <batch-id>
+neatlogs evals batches report <evaluation-id> <batch-id>
+neatlogs evals batches report-status <evaluation-id> <batch-id>
+neatlogs evals batches set-deadline <evaluation-id> <batch-id>
+neatlogs evals batches summary <evaluation-id> <batch-id>
+neatlogs evals cancel <run-id>
+neatlogs evals close <evaluation-id>
+neatlogs evals cohort add <evaluation-id>
+neatlogs evals cohort preview <evaluation-id>
+neatlogs evals cohort remove <evaluation-id>
+neatlogs evals cohorts
+neatlogs evals compare <baseline-run> <candidate-run>
+neatlogs evals create
+neatlogs evals discard <evaluation-id>
+neatlogs evals dispatch-ai <evaluation-id>
+neatlogs evals export <evaluation-id>
+neatlogs evals exports cancel <evaluation-id> <job-id>
+neatlogs evals exports create <evaluation-id>
+neatlogs evals exports download <evaluation-id> <job-id>
+neatlogs evals exports resume <evaluation-id> <job-id>
+neatlogs evals exports status <evaluation-id> <job-id>
+neatlogs evals form example
+neatlogs evals form generate <evaluation-id>
+neatlogs evals form get <evaluation-id>
+neatlogs evals form management <evaluation-id>
+neatlogs evals form set <evaluation-id>
+neatlogs evals gates <run-id>
+neatlogs evals generate-metadata
+neatlogs evals get <evaluation-id>
+neatlogs evals guest-invitations <evaluation-id>
+neatlogs evals items get <evaluation-id> <item-id>
+neatlogs evals items list <evaluation-id>
+neatlogs evals launch <evaluation-id>
+neatlogs evals list
+neatlogs evals progress <evaluation-id>
+neatlogs evals regrade <run-id>
+neatlogs evals remove-reviewer <evaluation-id> <reviewer-id>
+neatlogs evals response <evaluation-id> <response-id>
+neatlogs evals response-insight <evaluation-id> <response-id> <question-id>
+neatlogs evals responses <evaluation-id>
+neatlogs evals review draft <evaluation-id> <item-id>
+neatlogs evals review edit <evaluation-id> <item-id>
+neatlogs evals review get <evaluation-id> <item-id>
+neatlogs evals review submit <evaluation-id> <item-id>
+neatlogs evals reviewers <evaluation-id>
+neatlogs evals run <file>
+neatlogs evals run-diagnostics <evaluation-id> <run-id>
+neatlogs evals run-trace <evaluation-id> <run-id>
+neatlogs evals schedules get <schedule-id>
+neatlogs evals schedules list
+neatlogs evals schedules update <schedule-id>
+neatlogs evals stats
+neatlogs evals status <run-id>
+neatlogs evals tag <run-id> <tag>
+neatlogs evals templates create
+neatlogs evals templates delete <template-id>
+neatlogs evals templates get <template-id>
+neatlogs evals templates list
+neatlogs evals templates update <template-id>
+neatlogs evals update <evaluation-id>
+neatlogs evaluators archive <evaluator-id>
+neatlogs evaluators create
+neatlogs evaluators duplicate <evaluator-id>
+neatlogs evaluators get <evaluator-id>
+neatlogs evaluators list
+neatlogs evaluators playground <evaluator-id>
+neatlogs evaluators preview
+neatlogs evaluators restore <evaluator-id>
+neatlogs evaluators run <evaluator-id>
+neatlogs evaluators run-cancel <evaluator-id> <run-id>
+neatlogs evaluators run-status <evaluator-id> <run-id>
+neatlogs evaluators runs <evaluator-id>
+neatlogs evaluators set-skills <evaluator-id>
+neatlogs evaluators skills <evaluator-id>
+neatlogs evaluators update <evaluator-id>
+neatlogs evaluators validate-code
+neatlogs experiments checks <run-id>
+neatlogs experiments create
+neatlogs experiments get <experiment-id>
+neatlogs experiments list
+neatlogs experiments record
+neatlogs experiments round
+neatlogs experiments status
+neatlogs feedback bulk
+neatlogs feedback create
+neatlogs feedback delete <feedback-id>
+neatlogs feedback get <feedback-id>
+neatlogs feedback list
+neatlogs feedback span <span-id>
+neatlogs feedback span-delete <span-id>
+neatlogs feedback span-set <span-id>
+neatlogs feedback spans
+neatlogs feedback update <feedback-id>
+neatlogs filters create
+neatlogs filters delete <saved-filter-id>
+neatlogs filters get <saved-filter-id>
+neatlogs filters list
+neatlogs filters update <saved-filter-id>
+neatlogs groups create
+neatlogs groups delete <group-id>
+neatlogs groups get <group-id>
+neatlogs groups list
+neatlogs groups update <group-id>
+neatlogs guest context
+neatlogs guest submit <item-id>
+neatlogs guest-links bulk-mint
+neatlogs guest-links bulk-revoke
+neatlogs guest-links deliver <guest-link-id>
+neatlogs guest-links export
+neatlogs guest-links get <guest-link-id>
+neatlogs guest-links list
+neatlogs guest-links mint
+neatlogs guest-links revoke <guest-link-id>
+neatlogs guest-links rotate <guest-link-id>
+neatlogs imports connections create
+neatlogs imports connections delete <connectionId>
+neatlogs imports connections get <connectionId>
+neatlogs imports connections list
+neatlogs imports connections source-projects <connectionId>
+neatlogs imports connections update <connectionId>
+neatlogs imports connections verify <connectionId>
+neatlogs imports jobs cancel <jobId>
+neatlogs imports jobs get <jobId>
+neatlogs imports jobs list
+neatlogs imports jobs pause <jobId>
+neatlogs imports jobs reprocess <jobId>
+neatlogs imports jobs resume <jobId>
+neatlogs imports jobs start
+neatlogs incidents publish
+neatlogs incidents publish-review
+neatlogs ingest-credentials create
+neatlogs ingest-credentials list
+neatlogs ingest-credentials revoke <credential-id>
+neatlogs ingest-credentials rotate <credential-id>
+neatlogs integrations connect <provider-id>
+neatlogs integrations disconnect <provider-id>
+neatlogs integrations issue-create <provider-id>
+neatlogs integrations issue-labels <provider-id> <target-id>
+neatlogs integrations issue-members <provider-id> <target-id>
+neatlogs integrations issue-status <provider-id> <run-id>
+neatlogs integrations issue-targets <provider-id>
+neatlogs integrations list
+neatlogs integrations oauth-start <provider-id>
+neatlogs integrations oauth-status <provider-id> <handoff-id>
+neatlogs integrations providers
+neatlogs integrations test <provider-id>
+neatlogs integrations update <provider-id>
+neatlogs local connect
+neatlogs mcp connect
+neatlogs mcp disable <connection-id>
+neatlogs mcp disconnect <connection-id>
+neatlogs mcp enable <connection-id>
+neatlogs mcp list
+neatlogs mcp login
+neatlogs mcp logout
+neatlogs mcp proxy
+neatlogs mcp reveal <invocation-id>
+neatlogs mcp status
+neatlogs mcp update <connection-id>
+neatlogs notifications preferences show
+neatlogs notifications preferences update
+neatlogs orgs audit export <organization-id>
+neatlogs orgs audit list <organization-id>
+neatlogs orgs get <organization-id>
+neatlogs orgs invitations accept
+neatlogs orgs invitations invite <organization-id>
+neatlogs orgs invitations list <organization-id>
+neatlogs orgs invitations resend <organization-id> <invitation-id>
+neatlogs orgs invitations revoke <organization-id> <invitation-id>
+neatlogs orgs list
+neatlogs orgs members get <organization-id> <user-id>
+neatlogs orgs members list <organization-id>
+neatlogs orgs members remove <organization-id> <user-id>
+neatlogs orgs members update-role <organization-id> <user-id>
+neatlogs orgs roles list <organization-id>
+neatlogs profile delete <name>
+neatlogs profile list
+neatlogs profile set <name>
+neatlogs profile show [name]
+neatlogs profile use <name>
+neatlogs projects access grant <user-id>
+neatlogs projects access revoke <user-id>
+neatlogs projects archive
+neatlogs projects create
+neatlogs projects current
+neatlogs projects delete
+neatlogs projects deletion preview
+neatlogs projects deletion recover
+neatlogs projects deletion schedule
+neatlogs projects deletion status
+neatlogs projects list
+neatlogs projects unarchive
+neatlogs projects update
+neatlogs prompts bulk-labels
+neatlogs prompts changelog <prompt-id>
+neatlogs prompts comment-create <prompt-id>
+neatlogs prompts comment-delete <prompt-id> <comment-id>
+neatlogs prompts comment-update <prompt-id> <comment-id>
+neatlogs prompts comments <prompt-id>
+neatlogs prompts create
+neatlogs prompts delete <prompt-id>
+neatlogs prompts diff <from-prompt-id> <to-prompt-id>
+neatlogs prompts get <prompt-id>
+neatlogs prompts history <prompt-id>
+neatlogs prompts label <prompt-id> <label>
+neatlogs prompts label-remove <prompt-id> <label>
+neatlogs prompts labels <prompt-id>
+neatlogs prompts list
+neatlogs prompts tag-add <prompt-id> <tag>
+neatlogs prompts tag-remove <prompt-id> <tag>
+neatlogs prompts tags <prompt-id>
+neatlogs runs complete <run-id>
+neatlogs runs get <run-id>
+neatlogs runs outputs <run-id>
+neatlogs runs register
+neatlogs schema list
+neatlogs schema search <query>
+neatlogs schema show <operationId>
+neatlogs service-accounts audit list <service-account-id>
+neatlogs service-accounts bindings add <service-account-id>
+neatlogs service-accounts bindings list <service-account-id>
+neatlogs service-accounts bindings remove <service-account-id> <binding-id>
+neatlogs service-accounts bindings set-role <service-account-id> <binding-id>
+neatlogs service-accounts create <organization-id>
+neatlogs service-accounts disable <service-account-id>
+neatlogs service-accounts get <service-account-id>
+neatlogs service-accounts list <organization-id>
+neatlogs service-accounts tokens list <service-account-id>
+neatlogs service-accounts tokens mint <service-account-id>
+neatlogs service-accounts tokens revoke <token-id>
+neatlogs service-accounts tokens rotate <token-id>
+neatlogs service-accounts update <service-account-id>
+neatlogs sessions export <session-id>
+neatlogs sessions get <session-id>
+neatlogs sessions list
+neatlogs sharing traces get <trace-id>
+neatlogs skills delete <skill-id>
+neatlogs skills get <skill-id>
+neatlogs skills import
+neatlogs skills import-github
+neatlogs skills list
+neatlogs skills update <skill-id>
+neatlogs traces delete <trace-id>
+neatlogs traces evaluations <trace-id>
+neatlogs traces export <trace-id>
+neatlogs traces get <trace-id>
+neatlogs traces list
+neatlogs traces payload <trace-id> <span-id>
+neatlogs traces raw-spans <trace-id>
+neatlogs traces search <query>
+neatlogs traces semantic-search <query>
+neatlogs traces spans get <trace-id> <span-id>
+neatlogs traces spans list <trace-id>
+neatlogs traces update-metadata <trace-id>
+neatlogs usage alerts <organization-id>
+neatlogs usage show <organization-id>
+neatlogs version
+neatlogs webhooks create
+neatlogs webhooks delete <webhook-id>
+neatlogs webhooks deliveries <webhook-id>
+neatlogs webhooks disable <webhook-id>
+neatlogs webhooks enable <webhook-id>
+neatlogs webhooks get <webhook-id>
+neatlogs webhooks list
+neatlogs webhooks replay <webhook-id> <delivery-id>
+neatlogs webhooks test <webhook-id>
+neatlogs webhooks update <webhook-id>
+neatlogs whoami

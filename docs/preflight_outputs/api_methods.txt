@@ -1,0 +1,74 @@
+ARTIFACTS_DIR = '/logs/artifacts'
+Artifact sig: (*, source: str, destination: str | None = None, exclude: list[str] = <factory>, required: bool = True) -> None
+
+=== Task methods ===
+  setup(self, trace: 'Trace', runtime: 'Runtime') -> 'None'   [async=True] kind=function
+  validate(self, runtime: 'Runtime') -> 'bool | None'   [async=True] kind=function
+  score(self, trace: 'Trace', runtime: 'Runtime | None' = None, deployment: 'Deployment | None' = None) -> 'None'   [async=True] kind=function
+  rescore(self, trace: 'Trace') -> 'None'   [async=True] kind=function
+  finalize(self, trace: 'Trace', runtime: 'Runtime') -> 'None'   [async=True] kind=function
+  deployment_spec(self) -> 'ComposeSpec | ServicesSpec | None'   [async=False] kind=function
+  toolsets(config: 'ConfigT') -> 'list[Toolset]'   [async=False] kind=method
+  grading_task(self, runtime: 'Runtime', *, scoring: 'ScoringConfig') -> 'Self'   [async=False] kind=function
+  stage_verifier(self, trace: 'Trace', runtime: 'Runtime') -> 'None'   [async=True] kind=function
+  hash<err <property object at 0x7fe3acb73600> is not a callable object>   [async=False] kind=property
+  key<err <property object at 0x7fe3a7fe8ef0> is not a callable object>   [async=False] kind=property
+  with_data(self, **update: 'Any') -> 'Self'   [async=False] kind=function
+  with_system_prompt(self, system_prompt: 'str') -> 'Self'   [async=False] kind=function
+  runtime_env(self) -> 'dict[str, str]'   [async=False] kind=function
+  scoring<err <property object at 0x7fe3a7fe8e00> is not a callable object>   [async=False] kind=property
+  defer_scoring(self) -> 'Self'   [async=False] kind=function
+  hooks(self, attr: 'str') -> 'list[Callable[..., Any]]'   [async=False] kind=function
+  nudge(self, trace: 'Trace', runtime: 'Runtime') -> 'str | Messages | None'   [async=True] kind=function
+  plugged_judges(self) -> 'list[Judge]'   [async=False] kind=function
+  config_type() -> 'type[TaskConfig]'   [async=False] kind=method
+  data_type() -> 'type[TaskData]'   [async=False] kind=method
+  finalize_services(self, trace: 'Trace', targets: 'dict[str, Runtime]') -> 'None'   [async=True] kind=function
+  scoring_deferred<err False is not a callable object>   [async=False] kind=bool
+=== Taskset methods ===
+  load(self) -> 'Iterable[TaskT]'   [async=False] kind=function
+  select(self, config: 'SelectConfig') -> 'Self'   [async=False] kind=function
+  include(self, **match: 'Any') -> 'Self'   [async=False] kind=function
+  exclude(self, **match: 'Any') -> 'Self'   [async=False] kind=function
+  shuffle(self, seed: 'int' = 0) -> 'Self'   [async=False] kind=function
+  skip(self, num_tasks: 'int') -> 'Self'   [async=False] kind=function
+  take(self, num_tasks: 'int') -> 'Self'   [async=False] kind=function
+  bounded<err <property object at 0x7fe3a7fe9a30> is not a callable object>   [async=False] kind=property
+  transform: *** MISSING ***
+  toolsets(config: 'TasksetConfigT') -> 'list[Toolset]'   [async=False] kind=method
+  task_type() -> 'type[Task]'   [async=False] kind=method
+  Taskset.INFINITE = False
+=== Toolset methods ===
+  register(self, mcp: 'MCPServer') -> 'None'   [async=False] kind=function
+  run() -> 'None'   [async=False] kind=method
+  serve(self, runtime: 'Runtime', **kwargs) -> 'AsyncIterator[str]'   [async=False] kind=function
+  setup(self) -> 'None'   [async=True] kind=function
+  setup_task(self, task) -> 'None'   [async=True] kind=function
+  state<err <property object at 0x7fe391ac4680> is not a callable object>   [async=False] kind=property
+  server_name<err <property object at 0x7fe391ac4720> is not a callable object>   [async=False] kind=property
+  TOOL_PREFIX<err '' is not a callable object>   [async=False] kind=str
+=== Runtime methods ===
+  run(self, argv: 'list[str]', env: 'dict[str, str]', *, program: 'Program | None' = None) -> 'ProgramResult'   [async=True] kind=function
+  exec(self, argv: 'list[str]', env: 'dict[str, str]') -> 'RuntimeProcess'   [async=True] kind=function
+  run_background(self, argv: 'list[str]', env: 'dict[str, str]', log: 'str') -> 'None'   [async=True] kind=function
+  run_uv_script(self, script: 'str | bytes', args: 'list[str] | None' = None, env: 'dict[str, str] | None' = None) -> 'ProgramResult'   [async=True] kind=function
+  prepare_uv_script(self, script: 'str | bytes', env: 'dict[str, str] | None' = None, *, activate: 'bool' = True) -> 'list[str]'   [async=True] kind=function
+  read(self, path: 'str', max_bytes: 'int | None' = None) -> 'bytes'   [async=True] kind=function
+  write(self, path: 'str', data: 'bytes') -> 'None'   [async=True] kind=function
+  expose(self, port: 'int') -> 'str'   [async=True] kind=function
+  host_url(self, url: 'str') -> 'str'   [async=False] kind=function
+  set_network(self, network: 'NetworkPolicyConfig', *, routes: 'Sequence[str]' = ()) -> 'None'   [async=True] kind=function
+  network_restricted<err <property object at 0x7fe393134fe0> is not a callable object>   [async=False] kind=property
+  with_env(self, env: 'Mapping[str, str]') -> 'Self'   [async=False] kind=function
+  attach(self, job: 'dict[str, Any]', *, program: 'Program | None' = None) -> 'ProgramResult'   [async=True] kind=function
+  Runtime.run_program present? False
+=== Harness methods ===
+  setup(self, runtime: 'Runtime') -> 'None'   [async=True] kind=function
+  launch(self, ctx: 'ModelContext', trace: 'Trace', runtime: 'Runtime', endpoint: 'str', secret: 'str', mcp_urls: 'dict[str, str]', data: 'TaskData') -> 'ProgramResult'   [async=True] kind=function
+  score(self, trace: 'Trace', runtime: 'Runtime') -> 'None'   [async=True] kind=function
+  session(self, ctx: 'ModelContext', trace: 'Trace', runtime: 'Runtime', endpoint: 'str', secret: 'str', mcp_urls: 'dict[str, str]', data: 'TaskData', tool_interception_url: 'str | None' = None) -> 'HarnessSession'   [async=True] kind=function
+  resume(self, ctx: 'ModelContext', trace: 'Trace', runtime: 'Runtime', endpoint: 'str', secret: 'str', mcp_urls: 'dict[str, str]', data: 'TaskData', messages: 'Messages', tool_interception_url: 'str | None' = None) -> 'ProgramResult'   [async=True] kind=function
+  cleanup(self, trace: 'Trace', runtime: 'Runtime') -> 'None'   [async=True] kind=function
+  replay_view(self, message: 'Message', dialect: 'DialectName | None') -> 'Message'   [async=False] kind=function
+  resolve_prompt(self, task: 'TaskData') -> 'tuple[str | None, str | Messages | None]'   [async=False] kind=function
+  install_skills(self, runtime: 'Runtime', dest: 'str') -> 'None'   [async=True] kind=function

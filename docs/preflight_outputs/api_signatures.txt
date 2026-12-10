@@ -1,0 +1,195 @@
+==============================================================================
+Taskset: ABCMeta from verifiers.v1.taskset
+  __init__ signature: (config: 'TasksetConfigT') -> 'None'
+  public attrs/methods: ['INFINITE', 'bounded', 'exclude', 'include', 'load', 'select', 'shuffle', 'skip', 'take', 'task_type', 'toolsets', 'transform']
+==============================================================================
+Toolset: type from verifiers.v1.mcp.toolset
+  __init__ signature: (config: 'ConfigT') -> 'None'
+  public attrs/methods: ['TOOL_PREFIX', 'register', 'run', 'serve', 'server_name', 'setup', 'setup_task', 'state']
+==============================================================================
+Harness: ABCMeta from verifiers.v1.harness
+  __init__ signature: (config: 'ConfigT') -> 'None'
+  public attrs/methods: ['APPENDS_SYSTEM_PROMPT', 'EXECUTES_CODE', 'NEEDS_CONTAINER', 'SUPPORTS_MCP', 'SUPPORTS_MEMORY_RESTORE', 'SUPPORTS_RESUME', 'SUPPORTS_SKILLS', 'SUPPORTS_TOOL_INTERCEPTION', 'cleanup', 'install_skills', 'launch', 'replay_view', 'resolve_prompt', 'resolve_text_prompt', 'resume', 'score', 'session', 'setup']
+==============================================================================
+ScoringConfig: ModelMetaclass from verifiers.v1.configs.scoring
+  __init__ signature: (*, mode: Literal['shared', 'isolated'] = 'shared', runtime: Optional[Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type'), SerializeAsAny()]] = None, env: dict[str, str] | None = None, judge: verifiers.v1.configs.scoring.ScoringJudgeConfig | None = None, retries: verifiers.v1.configs.retries.RetryConfig = RetryConfig(max_retries=2, rules=[]), network: verifiers.v1.configs.runtime.NetworkPolicyConfig | None = None, skip: dict[typing.Literal['truncated', 'timeout', 'format_violation', 'max_turns', 'max_input_tokens', 'max_output_tokens', 'max_total_tokens', 'max_turn_tokens', 'compaction_failed'], typing.Annotated[float, AllowInfNan(allow_inf_nan=False)]] = <factory>) -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'parse_file', 'parse_obj', 'parse_raw', 'schema', 'schema_json', 'serialize_runtime', 'update_forward_refs', 'validate']
+  PYDANTIC FIELDS:
+    mode: typing.Literal['shared', 'isolated']  = 'shared'
+    runtime: typing.Optional[typing.Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type'), SerializeAsAny()]]  = None
+    env: dict[str, str] | None  = None
+    judge: verifiers.v1.configs.scoring.ScoringJudgeConfig | None  = None
+    retries: <class 'verifiers.v1.configs.retries.RetryConfig'>  = RetryConfig(max_retries=2, rules=[])
+    network: verifiers.v1.configs.runtime.NetworkPolicyConfig | None  = None
+    skip: dict[typing.Literal['truncated', 'timeout', 'format_violation', 'max_turns', 'max_input_tokens', 'max_output_tokens', 'max_total_tokens', 'max_turn_tokens', 'compaction_failed'], typing.Annotated[float, AllowInfNan(allow_inf_nan=False)]]  = PydanticUndefined
+==============================================================================
+TaskData: ModelMetaclass from verifiers.v1.task
+  __init__ signature: (*, idx: int | None = None, id: str | None = None, name: str | None = None, description: str | None = None, prompt: str | list[typing.Annotated[verifiers.v1.types.SystemMessage | verifiers.v1.types.UserMessage | verifiers.v1.types.AssistantMessage | verifiers.v1.types.ToolMessage, FieldInfo(annotation=NoneType, required=True, discriminator='role')]] | None = None, system_prompt: str | None = None, scoring: verifiers.v1.configs.scoring.ScoringConfig = ScoringConfig(mode='shared', runtime=None, env=None, judge=None, retries=RetryConfig(max_retries=2, rules=[]), network=None, skip={}), image: str | None = None, workdir: str | None = None, agent_user: str | None = None, agent_home: str | None = None, skills: list[typing.Union[pathlib.Path, typing.Annotated[dict[typing.Literal['runtime'], str], FieldInfo(annotation=NoneType, required=True, metadata=[MinLen(min_length=1)])]]] = <factory>, network: verifiers.v1.configs.runtime.NetworkPolicyConfig = <factory>, artifacts: list[verifiers.v1.utils.artifacts.Artifact] = <factory>, artifact_max_bytes: Annotated[int, Gt(gt=0)] = 33554432, timeout: verifiers.v1.task.TaskTimeout = TaskTimeout(setup=None, agent=None, finalize=None, scoring=None), resources: verifiers.v1.task.TaskResources = TaskResources(cpu=None, memory=None, gpu=None, disk=None)) -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'parse_file', 'parse_obj', 'parse_raw', 'prompt_text', 'schema', 'schema_json', 'update_forward_refs', 'validate']
+  PYDANTIC FIELDS:
+    idx: int | None  = None
+    id: str | None  = None
+    name: str | None  = None
+    description: str | None  = None
+    prompt: str | list[typing.Annotated[verifiers.v1.types.SystemMessage | verifiers.v1.types.UserMessage | verifiers.v1.types.AssistantMessage | verifiers.v1.types.ToolMessage, FieldInfo(annotation=NoneType, required=True, discriminator='role')]] | None  = None
+    system_prompt: str | None  = None
+    scoring: <class 'verifiers.v1.configs.scoring.ScoringConfig'>  = ScoringConfig(mode='shared', runtime=None, env=None, judge=None, retries=RetryConfig(max_retries=2, rules=[]), network=None, skip={})
+    image: str | None  = None
+    workdir: str | None  = None
+    agent_user: str | None  = None
+    agent_home: str | None  = None
+    skills: list[typing.Union[pathlib.Path, typing.Annotated[dict[typing.Literal['runtime'], str], FieldInfo(annotation=NoneType, required=True, metadata=[MinLen(min_length=1)])]]]  = PydanticUndefined
+    network: <class 'verifiers.v1.configs.runtime.NetworkPolicyConfig'>  = PydanticUndefined
+    artifacts: list[verifiers.v1.utils.artifacts.Artifact]  = PydanticUndefined
+    artifact_max_bytes: <class 'int'>  = 33554432
+    timeout: <class 'verifiers.v1.task.TaskTimeout'>  = TaskTimeout(setup=None, agent=None, finalize=None, scoring=None)
+    resources: <class 'verifiers.v1.task.TaskResources'>  = TaskResources(cpu=None, memory=None, gpu=None, disk=None)
+==============================================================================
+TaskConfig: ModelMetaclass from verifiers.v1.configs.task
+  __init__ signature: (*, judges: list[typing.Annotated[verifiers.v1.configs.judge.JudgeConfig, SerializeAsAny()]] = <factory>, stops: dict[str, verifiers.v1.configs.task.StopFunctionConfig] = <factory>, metrics: dict[str, verifiers.v1.configs.task.DecoratedFunctionConfig] = <factory>, rewards: dict[str, verifiers.v1.configs.task.RewardFunctionConfig] = <factory>) -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'parse_file', 'parse_obj', 'parse_raw', 'schema', 'schema_json', 'update_forward_refs', 'validate']
+  PYDANTIC FIELDS:
+    judges: list[typing.Annotated[verifiers.v1.configs.judge.JudgeConfig, SerializeAsAny()]]  = PydanticUndefined
+    stops: dict[str, verifiers.v1.configs.task.StopFunctionConfig]  = PydanticUndefined
+    metrics: dict[str, verifiers.v1.configs.task.DecoratedFunctionConfig]  = PydanticUndefined
+    rewards: dict[str, verifiers.v1.configs.task.RewardFunctionConfig]  = PydanticUndefined
+==============================================================================
+TasksetConfig: ModelMetaclass from verifiers.v1.configs.taskset
+  __init__ signature: (*, task: Annotated[verifiers.v1.configs.task.TaskConfig, SerializeAsAny()] = TaskConfig(judges=[], stops={}, metrics={}, rewards={}), system_prompt: pathlib.Path | None = None, id: str = '') -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'name', 'parse_file', 'parse_obj', 'parse_raw', 'schema', 'schema_json', 'update_forward_refs', 'validate']
+  PYDANTIC FIELDS:
+    task: <class 'verifiers.v1.configs.task.TaskConfig'>  = TaskConfig(judges=[], stops={}, metrics={}, rewards={})
+    system_prompt: pathlib.Path | None  = None
+    id: <class 'str'>  = ''
+==============================================================================
+Task: type from verifiers.v1.task
+  __init__ signature: (data: 'DataT', config: 'ConfigT | None' = None) -> 'None'
+  public attrs/methods: ['NEEDS_CONTAINER', 'config_type', 'data_type', 'defer_scoring', 'deployment_spec', 'finalize', 'finalize_services', 'grading_task', 'hash', 'hooks', 'key', 'nudge', 'plugged_judges', 'rescore', 'runtime_env', 'score', 'scoring', 'scoring_deferred', 'setup', 'stage_verifier', 'toolsets', 'validate', 'with_data', 'with_system_prompt']
+==============================================================================
+ServicesSpec: type from verifiers.v1.runtimes.deployment
+  __init__ signature: (services: 'dict[str, PrimeConfig]') -> None
+  public attrs/methods: []
+==============================================================================
+ComposeSpec: type from verifiers.v1.runtimes.compose
+  __init__ signature: (directory: str, file: str = 'environment/docker-compose.yaml', workspace: str = 'main', image_override: bool = False, build_dockerfile: bool = False) -> None
+  public attrs/methods: ['build_dockerfile', 'file', 'image_override', 'workspace']
+==============================================================================
+NetworkPolicyConfig: ModelMetaclass from verifiers.v1.configs.runtime
+  __init__ signature: (*, allow: list[str] = <factory>, block: list[str] = <factory>) -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'network_restricted', 'parse_file', 'parse_obj', 'parse_raw', 'permits', 'schema', 'schema_json', 'update_forward_refs', 'validate', 'validate_network_policy', 'with_task_network_policy']
+  PYDANTIC FIELDS:
+    allow: list[str]  = PydanticUndefined
+    block: list[str]  = PydanticUndefined
+==============================================================================
+reward: function from verifiers.v1.utils.decorators
+  signature: (func: Optional[~F] = None, weight: float = 1.0, priority: int = 0) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+==============================================================================
+metric: function from verifiers.v1.utils.decorators
+  signature: (func: Optional[~F] = None, priority: int = 0) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+==============================================================================
+tool: function from verifiers.v1.utils.decorators
+  signature: (func: Optional[~F] = None, name: str | None = None) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+==============================================================================
+stop: function from verifiers.v1.utils.decorators
+  signature: (func: Optional[~F] = None, priority: int = 0, skip_scoring: bool | float = False) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+==============================================================================
+intercept: function from verifiers.v1.utils.decorators
+  signature: (func: Optional[~F] = None, priority: int = 0) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+==============================================================================
+Trace: ModelMetaclass from verifiers.v1.trace
+  __init__ signature: (*, version: int = 1, id: str = <factory>, attempt: int = 1, verifiers: verifiers.v1.trace.VersionInfo = <factory>, task: verifiers.v1.trace.TraceTask, run: Optional[Annotated[verifiers.v1.trace.TrainRunInfo | verifiers.v1.trace.EvalRunInfo, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] = None, agent: verifiers.v1.trace.AgentInfo, tools: list[verifiers.v1.types.Tool] = <factory>, nodes: list[verifiers.v1.graph.MessageNode] = <factory>, calls: list[verifiers.v1.trace.ModelCall] = <factory>, mm_token_type_id_map: dict[int, int] = <factory>, request_rewrites: list[verifiers.v1.trace.InterceptRecord] = <factory>, response_rewrites: list[verifiers.v1.trace.InterceptRecord] = <factory>, checkpoints: list[verifiers.v1.trace.Checkpoint] = <factory>, rewards: dict[str, verifiers.v1.trace.Reward | None] = <factory>, metrics: dict[str, float | None] = <factory>, info: dict[str, typing.Any] = <factory>, root_reply: str | None = None, state: ~StateT = <factory>, extra_usage: list[verifiers.v1.types.Usage] = <factory>, is_completed: bool = False, ok: bool = False, stop_condition: str | None = None, stop_info: dict[str, typing.Any] = <factory>, is_timeout: bool = False, errors: list[verifiers.v1.trace.Error] = <factory>, dropped: str | None = None, timing: verifiers.v1.trace.Timing = <factory>) -> None
+  public attrs/methods: ['add_semantic_edges', 'assistant_messages', 'branches', 'clear_preview', 'construct', 'copy', 'dict', 'drop', 'from_orm', 'generation', 'has_error', 'has_restored', 'is_dropped', 'is_format_violation', 'is_truncated', 'json', 'last_error', 'last_message', 'last_reply', 'messages', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'notify', 'num_branches', 'num_input_tokens', 'num_output_tokens', 'num_total_tokens', 'num_turns', 'parse_file', 'parse_obj', 'parse_raw', 'pending', 'preview', 'record_error', 'record_judge_call', 'record_metric', 'record_metrics', 'record_reward', 'record_timeout', 'reward', 'rewind', 'schema', 'schema_json', 'serialize_mm_token_type_id_map', 'split_agent_time', 'stop', 'to_json', 'to_record', 'tool_messages', 'transcript', 'update_forward_refs', 'usage', 'validate', 'watch']
+  PYDANTIC FIELDS:
+    version: <class 'int'>  = 1
+    id: <class 'str'>  = PydanticUndefined
+    attempt: <class 'int'>  = 1
+    verifiers: <class 'verifiers.v1.trace.VersionInfo'>  = PydanticUndefined
+    task: <class 'verifiers.v1.trace.TraceTask'>  = PydanticUndefined
+    run: typing.Optional[typing.Annotated[verifiers.v1.trace.TrainRunInfo | verifiers.v1.trace.EvalRunInfo, FieldInfo(annotation=NoneType, required=True, discriminator='type')]]  = None
+    agent: <class 'verifiers.v1.trace.AgentInfo'>  = PydanticUndefined
+    tools: list[verifiers.v1.types.Tool]  = PydanticUndefined
+    nodes: list[verifiers.v1.graph.MessageNode]  = PydanticUndefined
+    calls: list[verifiers.v1.trace.ModelCall]  = PydanticUndefined
+    mm_token_type_id_map: dict[int, int]  = PydanticUndefined
+    request_rewrites: list[verifiers.v1.trace.InterceptRecord]  = PydanticUndefined
+    response_rewrites: list[verifiers.v1.trace.InterceptRecord]  = PydanticUndefined
+    checkpoints: list[verifiers.v1.trace.Checkpoint]  = PydanticUndefined
+    rewards: dict[str, verifiers.v1.trace.Reward | None]  = PydanticUndefined
+    metrics: dict[str, float | None]  = PydanticUndefined
+    info: dict[str, typing.Any]  = PydanticUndefined
+    root_reply: str | None  = None
+    state: ~StateT  = PydanticUndefined
+    extra_usage: list[verifiers.v1.types.Usage]  = PydanticUndefined
+    is_completed: <class 'bool'>  = False
+    ok: <class 'bool'>  = False
+    stop_condition: str | None  = None
+    stop_info: dict[str, typing.Any]  = PydanticUndefined
+    is_timeout: <class 'bool'>  = False
+    errors: list[verifiers.v1.trace.Error]  = PydanticUndefined
+    dropped: str | None  = None
+    timing: <class 'verifiers.v1.trace.Timing'>  = PydanticUndefined
+==============================================================================
+ModelCall: ModelMetaclass from verifiers.v1.trace
+  __init__ signature: (*, node: int | None = None, model: str | None = None, sampling: verifiers.v1.configs.sampling.SamplingConfig | None = None, endpoint: str | None = None, finish_reason: Optional[Literal['stop', 'length', 'tool_calls']] = None, usage: verifiers.v1.types.Usage | None = None, time: verifiers.v1.trace.TimeSpan = <factory>, error: verifiers.v1.trace.Error | None = None, policy: verifiers.v1.trace.PolicyEvent | None = None, acp: verifiers.v1.semantic.ACPInfo | None = None) -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'parse_file', 'parse_obj', 'parse_raw', 'schema', 'schema_json', 'update_forward_refs', 'validate']
+  PYDANTIC FIELDS:
+    node: int | None  = None
+    model: str | None  = None
+    sampling: verifiers.v1.configs.sampling.SamplingConfig | None  = None
+    endpoint: str | None  = None
+    finish_reason: typing.Optional[typing.Literal['stop', 'length', 'tool_calls']]  = None
+    usage: verifiers.v1.types.Usage | None  = None
+    time: <class 'verifiers.v1.trace.TimeSpan'>  = PydanticUndefined
+    error: verifiers.v1.trace.Error | None  = None
+    policy: verifiers.v1.trace.PolicyEvent | None  = None
+    acp: verifiers.v1.semantic.ACPInfo | None  = None
+==============================================================================
+Runtime: type from verifiers.v1.runtimes.runtime
+  __init__ signature: (backend: 'RuntimeBackend', env: 'Mapping[str, str]' = <factory>, user: 'str | None' = None, home: 'str | None' = None) -> None
+  public attrs/methods: ['alive', 'attach', 'config', 'exec', 'expose', 'home', 'host_url', 'info', 'is_local', 'name', 'network_restricted', 'prepare_uv_script', 'process_env', 'published_port', 'read', 'run', 'run_background', 'run_uv_script', 'set_network', 'temp_path', 'type', 'user', 'with_env', 'with_user', 'write']
+==============================================================================
+ToolsetConfig: ModelMetaclass from verifiers.v1.mcp.toolset
+  __init__ signature: (*, runtime: Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, SerializeAsAny()] = SubprocessConfig(type='subprocess'), url: str | None = None, timeout: verifiers.v1.mcp.toolset.ToolsetTimeoutConfig = ToolsetTimeoutConfig(startup=600.0), service: str | None = None) -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'parse_file', 'parse_obj', 'parse_raw', 'schema', 'schema_json', 'update_forward_refs', 'validate']
+  PYDANTIC FIELDS:
+    runtime: verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig  = SubprocessConfig(type='subprocess')
+    url: str | None  = None
+    timeout: <class 'verifiers.v1.mcp.toolset.ToolsetTimeoutConfig'>  = ToolsetTimeoutConfig(startup=600.0)
+    service: str | None  = None
+==============================================================================
+SharedToolsetConfig: ModelMetaclass from verifiers.v1.mcp.toolset
+  __init__ signature: (*, runtime: Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, SerializeAsAny()] = SubprocessConfig(type='subprocess'), url: str | None = None, timeout: verifiers.v1.mcp.toolset.ToolsetTimeoutConfig = ToolsetTimeoutConfig(startup=600.0)) -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'parse_file', 'parse_obj', 'parse_raw', 'schema', 'schema_json', 'update_forward_refs', 'validate']
+  PYDANTIC FIELDS:
+    runtime: verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig  = SubprocessConfig(type='subprocess')
+    url: str | None  = None
+    timeout: <class 'verifiers.v1.mcp.toolset.ToolsetTimeoutConfig'>  = ToolsetTimeoutConfig(startup=600.0)
+==============================================================================
+Judge: type from verifiers.v1.judge
+  __init__ signature: (config: 'ConfigT | None' = None) -> 'None'
+  public attrs/methods: ['build_messages', 'complete', 'evaluate', 'parse', 'prompt', 'reward_name', 'schema', 'score']
+==============================================================================
+RubricJudge: type from verifiers.v1.judges.rubric
+  __init__ signature: (config: 'ConfigT | None' = None) -> 'None'
+  public attrs/methods: ['build_messages', 'complete', 'criteria', 'evaluate', 'grade_batch', 'parse', 'prompt', 'reward_name', 'schema', 'score']
+==============================================================================
+DecisionJudge: type from verifiers.v1.judges.decision
+  __init__ signature: (config: 'ConfigT | None' = None) -> 'None'
+  public attrs/methods: ['build_messages', 'complete', 'evaluate', 'evaluate_batch', 'parse', 'prompt', 'reward_name', 'schema', 'score']
+==============================================================================
+ReferenceJudge: type from verifiers.v1.judges.reference
+  __init__ signature: (config: 'ConfigT | None' = None) -> 'None'
+  public attrs/methods: ['build_messages', 'complete', 'evaluate', 'parse', 'prompt', 'reward_name', 'schema', 'score']
+==============================================================================
+Deployment: type from verifiers.v1.runtimes.deployment
+  __init__ signature: (backend: 'RuntimeBackend', *, spec: 'ComposeSpec | ServicesSpec | None' = None, tool_vms: 'Mapping[str, PrimeConfig] | None' = None, env: 'dict[str, str] | None' = None, config: 'DeploymentConfig | None' = None, borrowed_runtime: 'Runtime | None' = None)
+  public attrs/methods: ['close', 'enter', 'execution_name', 'own', 'prepare_execution', 'prepare_verifier', 'start', 'stop_execution', 'target', 'verifier', 'workspace']
+==============================================================================
+DeploymentConfig: ModelMetaclass from verifiers.v1.configs.deployment
+  __init__ signature: (*, mode: Literal['colocated'] = 'colocated', trust_compose: bool = False) -> None
+  public attrs/methods: ['construct', 'copy', 'dict', 'from_orm', 'json', 'model_computed_fields', 'model_config', 'model_construct', 'model_copy', 'model_dump', 'model_dump_json', 'model_extra', 'model_fields', 'model_fields_set', 'model_json_schema', 'model_parametrized_name', 'model_post_init', 'model_rebuild', 'model_validate', 'model_validate_json', 'model_validate_strings', 'parse_file', 'parse_obj', 'parse_raw', 'schema', 'schema_json', 'update_forward_refs', 'validate']
+  PYDANTIC FIELDS:
+    mode: typing.Literal['colocated']  = 'colocated'
+    trust_compose: <class 'bool'>  = False
+==============================================================================
+ARTIFACTS_DIR: str from ?

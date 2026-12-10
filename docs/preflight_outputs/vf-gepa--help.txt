@@ -1,0 +1,2 @@
+error: Failed to spawn: vf-gepa
+  cause: No such file or directory (os error 2)

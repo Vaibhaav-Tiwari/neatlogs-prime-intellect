@@ -1,0 +1,17 @@
+task.data.answer = 2 | task key: 91109f5d96334e22
+
+--- GOLD: assistant reply='2' ---
+  trace.last_reply = '2' | num_turns = 1
+  rescore() returned: None
+  trace.rewards: {'exact_match': (1.0, 1.0)}
+  trace.metrics: {'replied': 1.0}
+  trace.reward  = 1.0
+
+--- FAIL: assistant reply='totally wrong' ---
+  trace.last_reply = 'totally wrong' | num_turns = 1
+  rescore() returned: None
+  trace.rewards: {'exact_match': (0.0, 1.0)}
+  trace.metrics: {'replied': 1.0}
+  trace.reward  = 0.0
+
+3x rescore determinism (Gate 5): [1.0, 1.0, 1.0] | variance 0 = True
