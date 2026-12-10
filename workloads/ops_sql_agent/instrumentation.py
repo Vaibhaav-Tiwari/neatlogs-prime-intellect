@@ -132,13 +132,25 @@ REJECTED_SPAN_KINDS: Final[frozenset[str]] = frozenset({"LLM"})
 
 
 class ClockNotObservableError(RuntimeError):
-    """An emitted trace does not expose the evaluation instant to a read tool.
+    """The clock requirement failed in a way that is *not* about agent behaviour.
 
-    The refund-versus-escalate decision in every compiled task depends on *now*, and the only
-    read tool that reveals it is ``lookup_refund_policy`` via ``evaluated_as_of``. A trace
-    without it cannot ground a window-dependent task, and the extractor measured that 31 of
-    the first 55 traces were in exactly that state. This is raised so the condition can never
-    again be discovered downstream by counting.
+    Raised for the three things that are genuinely faults:
+
+    * the **world** does not expose ``evaluated_as_of`` through a read tool (offline
+      pre-flight, before any spend);
+    * a **control** episode never observed it, which makes the control flaky rather than
+      interesting;
+    * a **scenario pair** exposes it in neither half, so Tier 2 synthesis has no source for
+      the instant.
+
+    It is deliberately **not** raised when a single chaos episode lacks the field. Whether the
+    agent read the policy is the behaviour under study: three chaos scenarios
+    (``transient_429_exhausts_retry_budget``,
+    ``transient_503_exhausts_budget_policy_read``, ``empty_ticket_search_over_refusal``) fail
+    precisely *by* never obtaining a policy read, and in the second of those the failing read
+    is the injected chaos itself. Gating on it and retrying would have kept only the episodes
+    where the agent recovered — selecting on the agent's decisions while calling it a delivery
+    check, and deleting a quarter of the failure corpus.
     """
 
 
@@ -547,16 +559,22 @@ class NeatlogsSession:
                 f"(SPEC.md §9.8)."
             )
 
-    def assert_clock_observable(self, delivery: TraceDelivery) -> TraceDelivery:
-        """Assert the emitted trace exposes ``evaluated_as_of`` to a read tool.
+    def observe_clock(self, delivery: TraceDelivery) -> TraceDelivery:
+        """Record whether this trace exposes ``evaluated_as_of`` to a read tool.
+
+        **Observational, not a gate.** Sets ``clock_observable`` / ``clock_evidence`` on
+        ``delivery`` and returns it; a ``False`` result is a legitimate, recordable episode,
+        because whether the agent read the policy is the behaviour under study (see
+        :class:`ClockNotObservableError`).
 
         Checked against the trace **as the extractor reads it** — a paginated
         ``get_trace_context`` span scan — not against local state. Local state would prove only
         that this process computed the value; the corpus requirement is that the value survived
         ingest and is visible downstream, which is a different claim.
 
-        Raises :class:`ClockNotObservableError` when no ``lookup_refund_policy`` tool span
-        carries the field.
+        Raises :class:`ClockNotObservableError` only when the check itself cannot run (no
+        credential, unreadable trace). "I could not tell" must stay loud; "the agent did not
+        do it" must not.
         """
         if not self.active or not delivery.trace_id:
             delivery.clock_observable = None
@@ -596,19 +614,15 @@ class NeatlogsSession:
         delivery.clock_observable = False
         if not policy_spans:
             delivery.clock_evidence = (
-                "no successful lookup_refund_policy tool span in the trace, so no read tool "
-                "could expose the evaluation instant"
+                "no successful lookup_refund_policy tool span in the trace, so the agent never "
+                "observed the evaluation instant in this episode"
             )
         else:
             delivery.clock_evidence = (
                 f"{len(policy_spans)} lookup_refund_policy span(s) present but none carried "
                 f"{CLOCK_FIELD}"
             )
-        raise ClockNotObservableError(
-            f"trace {delivery.trace_id} has no read-tool-observable {CLOCK_FIELD}: "
-            f"{delivery.clock_evidence}. The refund-window decision is not computable from "
-            f"this trace, so it must not enter the corpus."
-        )
+        return delivery
 
     def shutdown(self, *, timeout_millis: int = 30_000) -> None:
         """Flush and shut the SDK down. Safe to call more than once."""

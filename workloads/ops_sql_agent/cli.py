@@ -22,6 +22,7 @@ import typer
 from workloads.ops_sql_agent.episode import (
     DEFAULT_MANIFEST_PATH,
     EpisodeRunner,
+    assert_pair_clock_coverage,
     preflight_clock_observable,
 )
 from workloads.ops_sql_agent.instrumentation import (
@@ -152,8 +153,8 @@ def run(
         typer.Option(
             "--require-observable-clock/--allow-unobservable-clock",
             help=(
-                f"Refuse to record any episode whose trace lacks a read-tool-observable "
-                f"{CLOCK_FIELD}. Keep this on."
+                f"Observe {CLOCK_FIELD} per trace, retry a control that misses it, and "
+                f"require every scenario pair to expose it in at least one half. Keep this on."
             ),
         ),
     ] = True,
@@ -250,23 +251,39 @@ def run(
     typer.echo(f"\n{passed}/{total} episode(s) matched ground truth. Manifest: {manifest}")
 
     if trace and require_observable_clock:
-        # Corpus-wide gate: not one episode slipped through without an observable clock.
-        unobservable = [
-            r.episode_id for r in runner.results if r.delivery.clock_observable is not True
-        ]
-        if unobservable:
-            typer.secho(
-                f"CORPUS GATE FAILED: {len(unobservable)} episode(s) lack a "
-                f"read-tool-observable {CLOCK_FIELD}: {unobservable}",
-                fg=typer.colors.RED,
-                err=True,
-            )
-            raise typer.Exit(code=4)
+        # Pair-level gate. Deliberately NOT per-episode: three chaos scenarios fail by never
+        # obtaining a policy read, so requiring every trace to carry the instant would select
+        # on the agent's behaviour and delete a quarter of the failure corpus. What the
+        # compiler needs is that the instant is available somewhere in the pair (SPEC.md §5.C
+        # Tier 2 synthesises from the failing trace *and* its control).
+        try:
+            coverage = assert_pair_clock_coverage(runner.results)
+        except ClockNotObservableError as exc:
+            typer.secho(f"PAIR CLOCK GATE FAILED: {exc}", fg=typer.colors.RED, err=True)
+            raise typer.Exit(code=4) from exc
+
+        complete = [c for c in coverage if c.complete]
+        incomplete = [c for c in coverage if not c.complete]
+        observed = sum(1 for r in runner.results if r.delivery.clock_observable is True)
+        retries = sum(r.clock_gate_retries for r in runner.results)
         typer.secho(
-            f"corpus gate: all {total} trace(s) expose {CLOCK_FIELD} to a read tool "
-            f"(workflow_name={workflow})",
+            f"pair clock gate: {len(complete)}/{len(complete)} complete pair(s) expose "
+            f"{CLOCK_FIELD} (workflow_name={workflow})",
             fg=typer.colors.GREEN,
         )
+        typer.echo(
+            f"clock observed in {observed}/{total} episode(s) — a chaos episode without it is "
+            f"a valid policy-unread failure, not a defect"
+        )
+        if retries:
+            typer.echo(f"control re-runs for a missing clock: {retries} (orphan traces)")
+        if incomplete:
+            typer.secho(
+                f"note: {len(incomplete)} pair(s) ran only one half, so pair coverage was not "
+                f"judged for them: "
+                + ", ".join(f"{'/'.join(c.pair)}@{c.seed}" for c in incomplete),
+                fg=typer.colors.YELLOW,
+            )
 
     if failures and fail_on_control_regression:
         typer.secho(

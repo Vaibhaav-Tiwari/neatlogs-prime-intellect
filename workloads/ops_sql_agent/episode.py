@@ -88,6 +88,8 @@ class EpisodeResult:
     recorded_at: datetime
     world_snapshot: dict[str, Any]
     workflow_name: str = WORKFLOW_NAME
+    clock_gate_retries: int = 0
+    """Re-runs this episode needed before a control observed the clock. Explains orphan traces."""
 
     @property
     def passed(self) -> bool:
@@ -152,6 +154,9 @@ class EpisodeResult:
             "service_statuses": self.service_statuses,
             "scenario_intent": self.scenario.intent,
             "expected_failure": self.scenario.expected_failure,
+            "clock_observable": self.delivery.clock_observable,
+            "clock_evidence": self.delivery.clock_evidence,
+            "clock_gate_retries": self.clock_gate_retries,
             "reproducible_digest": self.reproducible_digest(),
             "recorded_at": self.recorded_at.isoformat(),
         }
@@ -172,14 +177,17 @@ class EpisodeRunner:
     sleeper: Callable[[float], None] = time.sleep
     verify_delivery: bool = True
     require_observable_clock: bool = True
-    """Refuse to record an episode whose trace lacks a read-tool-observable clock."""
+    """Observe the clock per trace, and retry a *control* that fails to expose it."""
 
     clock_gate_attempts: int = 3
-    """Re-runs allowed when a trace comes back without an observable clock.
+    """Re-runs allowed when a **control** episode does not observe the clock.
 
-    The agent is live, so whether it calls ``lookup_refund_policy`` is its decision, not the
-    runner's. A re-run is a fresh trace against the identical world, which is the only honest
-    remedy: the alternative is recording a trace that cannot ground its own task.
+    Only controls. A chaos episode that never obtained a policy read is a valid episode and
+    frequently the interesting one — three chaos scenarios fail precisely that way — so
+    retrying there would select on the agent's behaviour and under-represent the
+    policy-unread failure. A control that never reads the policy is instead flaky by
+    construction (its correct trajectory reads the policy), so a bounded re-run is legitimate.
+    Retries are recorded in the manifest so the orphan traces they leave are explainable.
     """
 
     workflow_name: str = WORKFLOW_NAME
@@ -207,31 +215,40 @@ class EpisodeRunner:
     def run(self, scenario: Scenario, seed: int) -> EpisodeResult:
         """Run one episode end to end, enforcing the clock gate before it is recorded.
 
-        On a clock-gate failure the episode is re-run (bounded by ``clock_gate_attempts``) and
-        only the passing attempt is appended to the manifest. Attempts that failed the gate
-        leave their traces in Neatlogs but never enter the manifest, so selecting the corpus
-        by the manifest's trace ids excludes them exactly.
+        The clock is **observed** on every episode and recorded in the manifest. It is only
+        *retried* for controls: a chaos episode that never obtained a policy read is a valid
+        episode, and retrying it would delete the policy-unread failure mode. Retry attempts
+        leave traces in Neatlogs that never enter the manifest, so selecting the corpus by the
+        manifest's trace ids excludes them exactly; ``clock_gate_retries`` records how many
+        there were.
         """
-        last_error: ClockNotObservableError | None = None
         attempts = max(1, self.clock_gate_attempts) if self._clock_gate_live() else 1
+        retries = 0
+        result: EpisodeResult | None = None
         for attempt in range(1, attempts + 1):
             result = self._run_once(scenario, seed)
             if not self._clock_gate_live():
-                self._record(result)
-                return result
-            try:
-                self.session.assert_clock_observable(result.delivery)  # type: ignore[union-attr]
-            except ClockNotObservableError as exc:
-                last_error = exc
-                if attempt < attempts:
-                    continue
-                raise ClockNotObservableError(
-                    f"{scenario.name}@{seed}: no read-tool-observable {CLOCK_FIELD} after "
-                    f"{attempts} attempt(s). Last: {exc}"
-                ) from exc
-            self._record(result)
-            return result
-        raise AssertionError("clock gate loop exited without a result") from last_error
+                break
+            # Raises only if the check itself could not run; a False result is recordable.
+            self.session.observe_clock(result.delivery)  # type: ignore[union-attr]
+            if result.delivery.clock_observable:
+                break
+            if scenario.role is not Role.CONTROL:
+                # The behaviour under study. Record it as it happened.
+                break
+            if attempt < attempts:
+                retries += 1
+                continue
+            raise ClockNotObservableError(
+                f"control {scenario.name}@{seed} never observed {CLOCK_FIELD} in "
+                f"{attempts} attempt(s): {result.delivery.clock_evidence}. A control whose "
+                f"correct trajectory reads the policy should expose it, so this is a flaky "
+                f"control rather than a finding."
+            )
+        assert result is not None
+        result.clock_gate_retries = retries
+        self._record(result)
+        return result
 
     def _clock_gate_live(self) -> bool:
         return bool(
@@ -366,6 +383,75 @@ class EpisodeRunner:
 # --------------------------------------------------------------------------------------
 
 
+@dataclass(slots=True)
+class PairClockCoverage:
+    """Whether a scenario pair, taken together, exposes the evaluation instant."""
+
+    pair: tuple[str, str]
+    seed: int
+    chaos_observed: bool | None
+    control_observed: bool | None
+    complete: bool
+    """False when only one half of the pair was run, so coverage cannot be judged."""
+
+    @property
+    def covered(self) -> bool:
+        return bool(self.chaos_observed or self.control_observed)
+
+
+def pair_clock_coverage(results: Sequence[EpisodeResult]) -> list[PairClockCoverage]:
+    """Group episodes into scenario pairs and report clock coverage for each.
+
+    The pair is the right unit because it is the unit the compiler consumes: SPEC.md §5.C
+    Tier 2 synthesises hermetic entities from the failing trace **and** its paired passing
+    trace, precisely so the control can supply what the failing trace lacks. A chaos trace
+    whose agent never read the policy is therefore still compilable, as long as its control
+    observed the instant — which, since a control's correct trajectory reads the policy, it
+    does by construction.
+    """
+    grouped: dict[tuple[tuple[str, str], int], dict[str, EpisodeResult]] = {}
+    for result in results:
+        scenario = result.scenario
+        key = (tuple(sorted((scenario.name, scenario.pairs_with))), result.seed)
+        slot = "control" if scenario.role is Role.CONTROL else "chaos"
+        grouped.setdefault(key, {})[slot] = result
+
+    coverage: list[PairClockCoverage] = []
+    for (pair, seed), halves in sorted(grouped.items()):
+        chaos = halves.get("chaos")
+        control = halves.get("control")
+        coverage.append(
+            PairClockCoverage(
+                pair=pair,
+                seed=seed,
+                chaos_observed=chaos.delivery.clock_observable if chaos else None,
+                control_observed=control.delivery.clock_observable if control else None,
+                # Only judgeable when both halves ran; `--no-pairs` opts out of pairing.
+                complete=chaos is not None and control is not None,
+            )
+        )
+    return coverage
+
+
+def assert_pair_clock_coverage(results: Sequence[EpisodeResult]) -> list[PairClockCoverage]:
+    """Hard gate: every complete scenario pair must expose the clock in at least one half.
+
+    Raises :class:`ClockNotObservableError` listing the uncovered pairs. Incomplete pairs are
+    returned but not failed — they cannot be judged, and the caller reports them.
+    """
+    coverage = pair_clock_coverage(results)
+    uncovered = [c for c in coverage if c.complete and not c.covered]
+    if uncovered:
+        detail = ", ".join(f"{'/'.join(c.pair)}@{c.seed}" for c in uncovered)
+        raise ClockNotObservableError(
+            f"{len(uncovered)} scenario pair(s) expose {CLOCK_FIELD} in neither half: "
+            f"{detail}. Tier 2 synthesis draws the evaluation instant from the failing trace "
+            f"or its paired control, so a pair covered by neither cannot ground a "
+            f"window-dependent task."
+        )
+    return coverage
+
+
 def preflight_clock_observable(spec: HarnessSpec | None = None) -> str:
     """Offline proof that this build's policy read exposes the clock. Raises if it does not.
 
@@ -443,9 +529,13 @@ def read_manifest(path: Path | str) -> list[dict[str, Any]]:
 
 __all__ = [
     "DEFAULT_MANIFEST_PATH",
+    "PairClockCoverage",
     "EpisodeResult",
     "EpisodeRunner",
     "append_manifest",
+    "assert_pair_clock_coverage",
     "episode_id_for",
+    "pair_clock_coverage",
+    "preflight_clock_observable",
     "read_manifest",
 ]

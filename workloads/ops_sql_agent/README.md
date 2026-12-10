@@ -103,25 +103,43 @@ namespace that is deliberately absent from the manifest.
 ### The observable-clock gate
 
 Every compiled task's refund-versus-escalate decision depends on *now*, and the only read tool
-that reveals it is `lookup_refund_policy` via `evaluated_as_of`. Three independent checks
-enforce that, none of them a manual inspection:
+that reveals it is `lookup_refund_policy` via `evaluated_as_of`.
 
-1. **Offline pre-flight** (`preflight_clock_observable`) — before any emission, calls the real
-   tool through the real `ToolBox` and asserts the payload carries the field *and* that the
-   derived order age is sane. A build where the fix is missing or reverted fails here, for free.
-2. **Per-trace read-back assertion** (`NeatlogsSession.assert_clock_observable`) — scans the
-   emitted trace as the extractor reads it (a paginated `get_trace_context` span walk) and
-   requires a `lookup_refund_policy` **`tool_call`** span whose output carries the field. Local
-   state is not consulted: it would prove only that this process computed the value, not that
-   it survived ingest. A log line that merely mentions the field does not count.
-3. **Corpus-wide check** — after the batch, the CLI asserts that no recorded episode has
-   `clock_observable != True`.
+**The gate separates two properties that are easy to conflate, and getting this wrong biases
+the corpus.** *Does the world expose the clock through a read tool* is a property of the world
+and is a hard gate. *Did the agent read the clock in this episode* is a property of the agent's
+decisions — the behaviour under study — and must never be a gate. An earlier version of this
+gate required every trace to carry the field and retried until it did; measured against the
+catalogue, that would have silently re-rolled the three chaos scenarios whose failure **is** the
+absent policy read (`transient_429_exhausts_retry_budget`,
+`transient_503_exhausts_budget_policy_read`, `empty_ticket_search_over_refusal`) — a quarter of
+the failure corpus, and in the second of those the failing policy read is the injected chaos
+itself. That is selecting on agent behaviour while calling it a delivery check.
 
-The agent is live, so whether it reads the policy is its decision. On a gate failure the
-episode is re-run against the identical world (bounded by `clock_gate_attempts`, default 3)
-and only the passing attempt enters the manifest; after that it raises
-`ClockNotObservableError`. Recording a trace that cannot ground its own task is never the
-fallback.
+So:
+
+1. **Offline pre-flight** (`preflight_clock_observable`) — **hard, spend-blocking.** Before any
+   emission, calls the real tool through the real `ToolBox` and asserts the payload carries the
+   field *and* that the derived order age is sane. A build where the fix is missing or reverted
+   fails here, for free. This is the world-property check.
+2. **Per-trace observation** (`NeatlogsSession.observe_clock`) — **informational, never
+   retried.** Scans the emitted trace as the extractor reads it (a paginated
+   `get_trace_context` span walk) for a `lookup_refund_policy` **`tool_call`** span whose output
+   carries the field, and records `clock_observable` / `clock_evidence` in the manifest. Local
+   state is not consulted: it would prove only that this process computed the value, not that it
+   survived ingest. A log span that merely mentions the field does not count. A `False` result is
+   a valid episode and often the interesting one. The check still *raises* when it cannot run at
+   all (no credential, unreadable trace) — "I could not tell" stays loud.
+3. **Pair-level gate** (`assert_pair_clock_coverage`) — **hard.** For each scenario pair and
+   seed, the failing trace and its paired control must expose the field in **at least one**
+   half. This is the unit the compiler consumes: SPEC.md §5.C Tier 2 synthesises hermetic
+   entities from the failing trace *and* its paired passing trace, precisely so the control can
+   supply what the failing trace lacks. Since a control's correct trajectory reads the policy,
+   all twelve pairs are covered in practice while every policy-unread failure is preserved.
+4. **Control-only retry.** A control that never observed the clock is flaky rather than
+   interesting, so it is re-run against the identical world (bounded by `clock_gate_attempts`,
+   default 3) and then raises. `clock_gate_retries` is recorded per episode, so the orphan
+   traces a retry leaves are explainable. Retries are rare by construction.
 
 ## The world
 
@@ -306,7 +324,7 @@ lost. If a future SDK really drops it, that test fails and the finding retires.
 ## Tests
 
 ```bash
-uv run pytest tests/ops_sql_agent -q    # 381 tests, no inference, no external network
+uv run pytest tests/ops_sql_agent -q    # 391 tests, no inference, no external network
 uv run ruff check .
 ```
 
