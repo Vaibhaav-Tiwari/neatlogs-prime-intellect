@@ -1,8 +1,46 @@
-# Device-flow login runbook — PREPARED, NOT STARTED
+# Device-flow login runbook — ATTEMPTED AND BLOCKED BY NETWORK EGRESS
 
-Nothing in this file has been executed. It is the exact sequence this session will run once the
-human agrees, written out first so the scopes, the storage and the lifetime can be checked
-*before* a credential exists.
+> ## ⛔ BLOCKED: `app.neatlogs.com` is unreachable from this sandbox
+>
+> The login was attempted on 2026-12-10 and failed instantly with
+> `{"code":"OAUTH_NETWORK_ERROR"}`, before printing any verification URL or user code. No
+> credential exists and no human approval was consumed.
+>
+> | Host | Result |
+> | :-- | :-- |
+> | `app.neatlogs.com` (OAuth issuer **and** Public API) | **TCP connect timeout.** DNS resolves (`216.150.16.129`, `216.150.1.129`); the connection never completes |
+> | `ingest.neatlogs.com` (MCP) | HTTP 401 — reachable |
+> | `github.com`, `registry.npmjs.org` | HTTP 200 — general egress is fine |
+>
+> No proxy variables are set. So this sandbox reaches `ingest.neatlogs.com` but not
+> `app.neatlogs.com`.
+>
+> ### This corrects a standing project belief
+>
+> SPEC.md §9.12 and §9.18 record the Public API as "unreachable **with every credential we
+> hold**", which reads as a credential problem. **It is not.** From this sandbox
+> `app.neatlogs.com` is network-unreachable, so no request ever got far enough to be rejected.
+> Every 401 we attributed to a bad credential was against `ingest.neatlogs.com`; the Public API
+> was never actually contacted. **A credential alone would not have unlocked Detection
+> authoring, incident push or dataset freezing** — all three live on `app.neatlogs.com`.
+>
+> ### What would unlock it
+>
+> 1. **Open sandbox egress to `app.neatlogs.com:443`.** Then re-run §1 unchanged; everything
+>    else in this runbook stands.
+> 2. **The human logs in on their own machine.** Note the credential is `--allow-file-credentials`
+>    plaintext and tokens are bound to the exact host *and profile*, so transferring it needs
+>    care and may not work.
+> 3. **Move the gateway role to a session that has that egress.** Hand over this file,
+>    [`api_guard.py`](api_guard.py), [`DETECTIONS.md`](DETECTIONS.md) and
+>    [`INCIDENT_PUSH.md`](INCIDENT_PUSH.md).
+>
+> Everything below was verified against the CLI bundle and this sandbox before the attempt, and
+> remains correct — it is the sequence to run once egress exists.
+
+Nothing in this file was executed beyond the single blocked login attempt above. It is the exact
+sequence this session will run once egress exists, written out first so the scopes, the storage
+and the lifetime could be checked *before* a credential exists.
 
 All of it was derived from the CLI's own bundled documentation and a live inspection of this
 sandbox. The one thing I could not determine from here is marked **[cannot verify]** in §5.
