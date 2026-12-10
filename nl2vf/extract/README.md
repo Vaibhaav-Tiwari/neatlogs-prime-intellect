@@ -1,0 +1,156 @@
+# Subsystem B — Neatlogs ingestion, forensic span graph, control mining, holdout split
+
+Owner: Agent 2. Spec: `SPEC.md` §5 Subsystem B, §3 invariant 2, §9.7–§9.9, §9.18.
+
+```bash
+uv run nl2vf extract --workload ops_sql_agent --out artifacts/incidents
+```
+
+Reads Neatlogs over MCP only. **Never** reads `workloads/` — those episode manifests are a
+test oracle, not an input.
+
+## For Agent 3 (reward Layer 1): the span-kind mapping lives here
+
+```python
+from nl2vf.extract.span_kinds import resolve_span_kind, SPAN_KIND_ROWS
+```
+
+`nl2vf/extract/span_kinds.py` is the single bidirectional span-kind table. Import it rather
+than reimplementing the mapping — a second copy that disagrees is a silent Detection-parity
+bug that surfaces at Gate 2A as "our Detection rules are wrong".
+
+Neatlogs spells the same kind three ways, and the MCP read path **renames five of them**
+server-side:
+
+| SDK / `search_traces` | `get_trace_context` |
+| :-- | :-- |
+| `AGENT` | `agent_action` |
+| `TOOL` | `tool_call` |
+| `RERANKER` | `re_ranker` |
+| `VECTOR_STORE` | `vector` |
+| `MCP_TOOL` | `mcp` |
+
+So normalization is a **lookup table, never a case fold**: `"tool_call".upper()` is
+`TOOL_CALL`, which is not `TOOL`. Measured live on 2026-12-10 — trace
+`1dadce094f8fd901829757aff3cdd5bb`, one span per kind, read through both paths and matched
+span-id to span-id. The capture is committed at `tests/fixtures/mcp/span_kind_cross_path.json`
+and replayed by `tests/test_extract_span_kinds.py`.
+
+**Authoring vs normalized.** `@neatlogs.span(kind=...)` accepts 12 values and rejects `LLM`,
+`TASK` and `LOG`. This module normalizes 15, because the server emits `llm` (from
+`neatlogs.wrap`) and `log` (from `neatlogs.log()`) regardless. `contracts.SpanKind` is the
+*normalized* enum, so `LLM` belongs in it — removing it would make 241 of the live corpus's
+1170 spans unrepresentable.
+
+### Known contract gap
+
+`contracts.SpanKind` has 6 members; 9 of the 15 receivable kinds have no exact member, and
+`CHAIN` + `LOG` alone are **594 of 1170 live spans (50.8%)**. Those spans carry a declared
+projection in `SpanNode.kind`, flagged per span with
+`attributes["nl2vf.span_kind_exact"] = False`, and the measured kind verbatim in
+`attributes["nl2vf.span_kind"]`. No span is ever dropped. `test_extract_span_kinds.py` pins
+the gap so it fails loudly when `SpanKind` is widened.
+
+## Labelling: failing vs passing
+
+The spec's criterion — "did the incident's Detections fire" — **inverts this corpus**, so it is
+applied first and then falls through. Ordered policy, recorded per trace in
+`attributes["nl2vf.label_provenance"]` and in `extraction_report.json`:
+
+| Source | Rule |
+| :-- | :-- |
+| `incident_detections` | a Detection **the incident cites** fired → `failing` |
+| `episode_role` | the workload's recorded `role=chaos\|control` → `failing`/`passing` |
+| `unlabelled` | nothing identified it → excluded and reported, never guessed |
+
+Why the fallback is needed: of 15 active Detections, 11 are bound by their own descriptions to
+third-party workflows. Across all 55 live `nl2vf_ops_sql_agent` traces the only Detection that
+ever fires is the project default `Execution Failed`, on 8 traces — and it marks the *injected*
+HTTP fault, not an agent mistake. Trace `7c0510d6…` fires it while the agent behaves correctly.
+
+**`episode_role` labels the arm, not a verdict.** `failing` means the incident's failure mode is
+reachable in this world, not that the agent erred on this rollout. Neatlogs records no
+pass/fail verdict for these traces; a real verdict must come from reward Layer 2 at grading
+time. The caveat is attached to every such label.
+
+## Control matching criteria
+
+Hard gates — a candidate failing any one is rejected, with the reason recorded:
+
+1. same `workflow_name`, confirmed on the candidate's own `get_trace_context.workflow`;
+2. the candidate is labelled `passing`;
+3. no Detection **cited by the incident** fired on it;
+4. it is not one of the incident's own failing traces;
+5. **the declared pairing** — if the incident's failing traces record a `pairs_with` scenario,
+   the candidate's scenario must be one of those.
+
+Then a candidate must meet at least one of `{declared_pairing, same_family}` — a structural
+requirement, not a score threshold. Scores only *rank*:
+
+| Criterion | Weight |
+| :-- | --: |
+| `declared_pairing` | 100 |
+| `same_family` | 10 |
+| `same_order_type` | 4 |
+| `same_region` | 3 |
+| `same_order_status` | 2 |
+| `similar_shape` | 1 |
+
+Two corrections worth knowing, both caught by measurement rather than review:
+
+- Scoring the declared pairing instead of **gating** on it let `same_family` alone suffice, so
+  each of the 6 `policy_edge` incidents accepted all 6 `policy_edge` control scenarios — 10
+  controls where 2 were right.
+- The circumstantial weights sum to exactly 10, the old floor, so a candidate sharing neither
+  the pairing nor the family was accepted by arithmetic coincidence. Hence the structural
+  requirement.
+
+An incident with no acceptable candidate gets **zero** controls and says so. Padding with an
+unmatched "healthy" trace would manufacture a non-regression number out of nothing.
+
+Every verdict on every candidate is in `extraction_report.json` under `control_mining`.
+
+## Holdout split (invariant 2) — built to run once
+
+Stratified by `(incident_id, outcome)`, so both failing and passing traces are split per
+incident and neither side loses a stratum. Deterministic: a pure function of
+`(seed, stratum key, trace ids)` — no wall clock, no `hash()`, no unordered iteration. Each
+stratum is seeded from its own key, so adding an incident later cannot reshuffle an
+already-frozen one.
+
+Rounding: `n == 1` → compile; `n >= 2` → `max(1, round(n·f))` clamped to `n-1`. The clamps are
+what make "neither split loses a stratum" true for the 2–4-trace strata this corpus actually
+has — and they force the achieved fraction above the target (0.4545 vs 0.4 live). Both numbers
+are written into the lock's `note`; the lock's `holdout_fraction` field is the *parameter*.
+
+`seal_split()` refuses to overwrite an existing `holdout_lock.json` without an explicit
+`--reseal`. Re-partitioning after a holdout result is indistinguishable from leaking. The
+digest is always computed by `nl2vf.firewall.write_holdout_lock`, never here.
+
+## Dataset freezing — implemented, not runnable here
+
+`neatlogs datasets from-traces` needs a **human OAuth CLI login** (`neatlogs local connect`);
+project keys and `nlsa_` service-account tokens are rejected (§9.9), and the credential is
+sandbox-local. So `freeze.py` **builds and validates the command and does not execute it**,
+honouring the 500-traces-per-capture and 64 KiB payload limits. `nl2vf extract` prints the
+commands. The holdout is already cryptographically frozen by the lock plus
+`assert_no_leakage`; the Dataset is a second, human-held receipt.
+
+## Measured MCP behaviours this code exists to handle
+
+All verified live on 2026-12-10; each one, unhandled, yields a silently short corpus.
+
+- `triage_list` has **no pagination** and defaults to `status="open"`. The project's 11
+  incidents are **all `draft`**, so the bare call returns `{"total": 0}`. Every status is swept.
+- `search_traces` **requires** `query`, keyword mode is fuzzy, and its per-result
+  `workflow_name` is the **root span name** (`ops_sql_episode`), not the workflow — so the
+  filter is trusted and the workflow is confirmed on `get_trace_context.workflow`.
+- `search_traces`' per-result `detections` array is **empty on all 55 traces**, including the 8
+  that fired one. §9.8's client-side negation on that array cannot work.
+- `get_trace_context` paginates spans; all pages are followed, and
+  `span_tree_complete`/`span_payload_complete` are checked before compiling.
+- The endpoint answers with either `application/json` or `text/event-stream`.
+- Rate limiting is real (`"Too many requests, please try again later"`), retried with backoff
+  and raised rather than returned as empty.
+- Span payloads carry **no** `filepath`/`lineno` and no per-span tokens, so §5.B's code
+  location is unavailable and token usage is trace-level (recorded on the root).

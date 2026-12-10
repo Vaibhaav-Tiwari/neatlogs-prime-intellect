@@ -1,0 +1,78 @@
+{
+ "_evidence": "Measured live 2026-12-10 against https://ingest.neatlogs.com/mcp, trace 1dadce094f8fd901829757aff3cdd5bb (the 12-kind probe trace named in docs/preflight_outputs/neatlogs_span_kinds.txt). Each row is ONE span id read through BOTH MCP read paths.",
+ "trace_id": "1dadce094f8fd901829757aff3cdd5bb",
+ "spans": [
+  {
+   "span_id": "260a1da308be0086",
+   "name": "probe_memory",
+   "read_type": "memory",
+   "search_type": "MEMORY"
+  },
+  {
+   "span_id": "274d3644e71e1101",
+   "name": "probe_tool",
+   "read_type": "tool_call",
+   "search_type": "TOOL"
+  },
+  {
+   "span_id": "34f14a4a95fbc758",
+   "name": "probe_evaluator",
+   "read_type": "evaluator",
+   "search_type": "EVALUATOR"
+  },
+  {
+   "span_id": "3db567d4cf997ee3",
+   "name": "nl2vf_kind_roundtrip_root",
+   "read_type": "workflow",
+   "search_type": "WORKFLOW"
+  },
+  {
+   "span_id": "550e429ff810d51e",
+   "name": "probe_vector_store",
+   "read_type": "vector",
+   "search_type": "VECTOR_STORE"
+  },
+  {
+   "span_id": "667abba4e7dc8b5f",
+   "name": "probe_retriever",
+   "read_type": "retriever",
+   "search_type": "RETRIEVER"
+  },
+  {
+   "span_id": "6de053124ff6a60f",
+   "name": "probe_chain",
+   "read_type": "chain",
+   "search_type": "CHAIN"
+  },
+  {
+   "span_id": "76f8edb9a4197df5",
+   "name": "probe_guardrail",
+   "read_type": "guardrail",
+   "search_type": "GUARDRAIL"
+  },
+  {
+   "span_id": "7d00a3ec8acea04e",
+   "name": "probe_mcp_tool",
+   "read_type": "mcp",
+   "search_type": "MCP_TOOL"
+  },
+  {
+   "span_id": "c55fb0be88ffd060",
+   "name": "probe_agent",
+   "read_type": "agent_action",
+   "search_type": "AGENT"
+  },
+  {
+   "span_id": "eb6e4205efad0eae",
+   "name": "probe_embedding",
+   "read_type": "embedding",
+   "search_type": "EMBEDDING"
+  },
+  {
+   "span_id": "fb46ddb6fb6fea8f",
+   "name": "probe_reranker",
+   "read_type": "re_ranker",
+   "search_type": "RERANKER"
+  }
+ ]
+}
