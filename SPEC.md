@@ -222,9 +222,15 @@ Every autonomous coding session MUST obey these four rules:
 > **Status:** authoritative. Overrides Sections 1–8 wherever they conflict.
 > **Evidence:** §9.1–§9.13 come from `docs/PREFLIGHT.md` — commands executed on 2026-12-10
 > against pinned commits, raw captures in `docs/preflight_outputs/` — and each cites the
-> PREFLIGHT section that proves it. §9.14–§9.18 were verified later by the agents building
+> PREFLIGHT section that proves it. §9.14 onward were verified later by the agents building
 > against these surfaces, and each names the agent and the measurement instead. Nothing here
 > is asserted from memory; anything that could not be checked is tagged **[unverified]**.
+>
+> **Retractions stay visible.** A correction in this section can itself turn out to be wrong.
+> When that happens the original claim is struck through in place and points to the
+> retraction, rather than being quietly edited away — see §9.7 → §9.21. Knowing that a claim
+> was checked, believed and then overturned, and *why*, is worth more than a section that
+> reads as though it was right the first time.
 > **Scope:** this section corrects *claims about external surfaces*. It does not relax any
 > gate threshold, any invariant's intent, or any anti-cheat requirement.
 
@@ -332,9 +338,19 @@ Also from PREFLIGHT §3.3:
 `TaskData.artifact_max_bytes` defaults to `33554432` (32 MiB) — size the emitted artifacts
 accordingly.
 
-> **Implied code change** (not done in this addendum — see §9.20):
-> `nl2vf.contracts.ARTIFACT_ROOT` currently hardcodes `/workspace/artifacts` and
-> `TaskSpec.artifact_paths` validates against it.
+> **Code-level consequence, now fixed.** `nl2vf.contracts.ARTIFACT_ROOT` hardcoded
+> `/workspace/artifacts`, and `TaskSpec.artifact_paths` validated against it — so every
+> artifact path the compiler tried to declare was rejected and **every emitted
+> `artifact_paths` list came out empty**, leaving reward Layer 2 with nothing to grade
+> against. Agent 3 correctly declared the field blocked rather than working around a
+> protected file.
+>
+> `ARTIFACT_ROOT` now defaults to `/logs/artifacts` and, **where the optional `verifiers`
+> extra is installed, is derived from `verifiers.v1.ARTIFACTS_DIR`** so the library remains
+> the single source of truth. A test asserts our constant equals the library's value when the
+> extra is present, and pins the documented literal otherwise: if a future release moves the
+> directory, CI says so instead of us silently emitting dead paths a second time. Downstream
+> code must build paths from `nl2vf.contracts.ARTIFACT_ROOT`, never from either literal.
 
 ---
 
@@ -489,13 +505,13 @@ layer at the subprocess boundary, and Agents 4 and 5 should use both.
 
 **[verified]** PREFLIGHT §6.1, §6.2, §6.3, §6.4, §9.9.
 
-- **`@neatlogs.span(kind=...)` accepts exactly seven values:** `WORKFLOW`, `AGENT`, `CHAIN`,
-  `TOOL`, `RETRIEVER`, `EMBEDDING`, `MCP_TOOL`. **`LLM` and `GUARDRAIL` are not valid span
-  kinds.** Replacement for **§5 Subsystem B**, Span-Tree Normalization: model the observed
-  `type` values that `get_trace_context` actually returns (`workflow`, `tool_call`,
-  `retriever`, `log`, and LLM-typed spans produced by auto-instrumentation) rather than the
-  `kind` enum. LLM spans come from auto-instrumentation and surface as `llm_calls` plus
-  LLM-typed spans; they are not a `kind` you can pass. There is no guardrail span kind at all.
+- ~~**`@neatlogs.span(kind=...)` accepts exactly seven values** … `LLM` and `GUARDRAIL` are
+  not valid span kinds … there is no guardrail span kind at all.~~ **RETRACTED — see §9.21.**
+  The decorator accepts **twelve** kinds and **`GUARDRAIL` is valid**; `LLM` is the only
+  invalid leaf of §5.B's nesting. The claim above came from reading the decorator's docstring
+  instead of its `valid_kinds` set. The one part that stands: LLM spans come from
+  auto-instrumentation and surface as `llm_calls` plus LLM-typed spans, not as a `kind` you
+  can pass.
 - **`flush()` returns `True` even when delivery failed** — a real trap. Against a rejecting
   credential: `401 Unauthorized`, `span_export_failures: 3`, and `flush() == True`.
   `flush()` returning `True` means only that the flush completed within the timeout. Assert
@@ -538,9 +554,12 @@ layer at the subprocess boundary, and Agents 4 and 5 should use both.
 - **`get_trace_context` is paginated** (`limit`, `offset`, `next_offset`) and exposes
   `span_payload_complete`, `span_tree_complete` and `verification_ready`. **Check those flags
   before compiling**, or you will compile a truncated span tree.
-- **Span type casing differs by endpoint:** `get_trace_context` returns lower snake case
-  (`workflow`, `tool_call`, `retriever`, `log`) while `search_traces` returns upper case
-  (`TOOL`, `LOG`). The normalizer must accept both.
+- **Span kinds differ by endpoint by more than casing.** `get_trace_context` returns lower
+  snake case (`workflow`, `tool_call`, `retriever`, `log`) while `search_traces` returns
+  upper case (`TOOL`, `LOG`) for the same spans — **and the server also renames five of the
+  twelve kinds on the read path**, so normalization is a bidirectional lookup table, never a
+  case fold. See **§9.21** for the table and for why a case-folding normalizer is a Gate 2A
+  defect.
 - **`npx @neatlogs/wizard@latest mcp` is an installer, not a server.** It writes
   `.mcp.json` / `.cursor/mcp.json`. The MCP server is the remote HTTP endpoint
   `https://ingest.neatlogs.com/mcp` with `Authorization: Bearer <project key>`, transport
@@ -745,14 +764,16 @@ load-bearing**:
 
 **Consequence:** a coding-agent workload must be instrumented **by the runner itself** with
 the Neatlogs Python SDK — `neatlogs.init(..., capture_logs=True)` plus explicit
-`@neatlogs.span` nesting built from the seven valid span kinds (§9.7) — and never by
+`@neatlogs.span` nesting built from the twelve valid span kinds (§9.21) — and never by
 installing hooks or calling `coding-tools connect`. Replacement text for the first bullet of
 **§5 Subsystem A, Workload 2**:
 
 > - Run a real coding agent (Claude Code, Codex, or OpenCode — first-class `verifiers`
->   harnesses, but **not** natively captured by Neatlogs) on an external benchmark subset with
->   **zero injected traps**. The runner itself must emit the Neatlogs span tree via the Python
->   SDK from the agent's streamed events (§9.17); there is no hook-based capture path.
+>   harnesses, but **not** natively captured by Neatlogs *hooks*) on an external benchmark
+>   subset with **zero injected traps**. The runner itself must emit the Neatlogs span tree
+>   via the Python SDK; there is no hook-based capture path. For Claude Code specifically the
+>   SDK ships first-class `claude_agent_sdk` instrumentation that emits the nested subtree
+>   natively — **see §9.23, and prefer it over hand-parsing `stream-json`.**
 
 ---
 
@@ -847,8 +868,10 @@ pays twice.
   nothing. This is the kind of failure that looks like a broken harness rather than a missing
   environment variable.
 - **`stream-json` carries enough to build a nested span tree**: per-turn timestamps, per-call
-  token usage, and paired `tool_use` / `tool_result` events. That is the input Workload 2's
-  runner converts into Neatlogs spans (§9.14) and `ForensicTrace` nodes.
+  token usage, and paired `tool_use` / `tool_result` events. Useful if you drive the CLI
+  directly — but **no longer the required path**: §9.23 found first-class `claude_agent_sdk`
+  instrumentation that emits the subtree natively, so hand-parsing is a fallback, not the
+  design.
 
 ---
 
@@ -924,7 +947,7 @@ implies a code change is listed here for its owning agent.
 | From | Change needed | Where | Owner |
 | :-- | :-- | :-- | :-- |
 | §9.2 | `ARTIFACT_ROOT` hardcodes `/workspace/artifacts`; `TaskSpec.artifact_paths` validates against it. Derive from `vf.ARTIFACTS_DIR` (`/logs/artifacts`) and update the validator message. | `nl2vf/contracts.py` | Agent 0 (contract) + Agent 3 (emitters) |
-| §9.7 | `SpanKind` enum includes `LLM` and `GUARDRAIL`, which are not valid Neatlogs span kinds; `CHAIN`, `EMBEDDING`, `MCP_TOOL` are missing. Decide whether `SpanKind` models span `kind` (seven values) or the `type` values `get_trace_context` returns, and normalize both casings. | `nl2vf/contracts.py`, `nl2vf/extract/` | Agent 0 (contract) + Agent 2 |
+| §9.21 | Decide **which** of the two sets `SpanKind` models, and say so in its docstring. `ForensicTrace` is a **read-path** model, so the 15-name `SEMANTIC_SPAN_KINDS` (which includes `LLM`) is the likely fit — **do not simply drop `LLM`**; a model that validates *emitted* spans wants the decorator's 12-name set instead. Either way keep `GUARDRAIL`, add the missing kinds, and give the normalizer a **bidirectional lookup table** for the server's five read-path renames, round-tripped under test — a case fold mis-buckets `tool_call` vs `TOOL`. | `nl2vf/contracts.py`, `nl2vf/extract/` | Agent 0 (contract) + Agent 2 |
 | §9.1 | `OptimizerId.B2_VF_GEPA` names a binary that does not exist — rename to `B2_GEPA`. CLI `--mode` help text likewise. | `nl2vf/contracts.py`, `nl2vf/cli.py` | Agent 0 (contract) + Agent 5 |
 | §9.4 | Every emitted `vf-validate` / `vf-run` invocation must pass `--runtime.type subprocess\|docker`, and Tier 4 network isolation must be set explicitly and asserted. | `nl2vf/validation/`, `nl2vf/optimize/`, `nl2vf/compiler/` | Agents 3, 4, 5 |
 | §9.4 | Emit `--select.include.files.ids` from `holdout_lock.json` as a second firewall layer at the subprocess boundary, in addition to the mandatory in-process `assert_no_leakage`. | `nl2vf/validation/`, `nl2vf/optimize/` | Agents 4, 5 |
@@ -937,3 +960,154 @@ implies a code change is listed here for its owning agent.
 | §9.16 | Treat every Docker-dependent path as **blocked pending Q1–Q4**, not as silently substituted. Do not emit `--runtime.type docker`. | `nl2vf/compiler/`, `nl2vf/validation/`, `nl2vf/optimize/` | Agents 3, 4, 5 + human decision |
 | §9.17 | Drive inference through `$ANTHROPIC_BASE_URL` with `claude-haiku-4-5-20251001`; set `ANTHROPIC_API_KEY` to a non-empty placeholder for the headless CLI. | `workloads/`, `nl2vf/optimize/`, `bench/` | Agents 1, 5, 6 |
 | §9.18 | Assert delivery via `get_delivery_diagnostics()` **and** an MCP trace read-back; never trust `flush()`. | `workloads/` | Agent 1 |
+| §9.21 | Treat a case-folding span-kind normalizer as a **Gate 2A defect**, not a style issue: it mis-buckets exactly the spans Layer 1 Detection parity asserts over. | `nl2vf/validation/` | Agent 4 |
+| §9.22 | Seed Tier 2 worlds from the **declared tool contracts**, not §5.A.1's table list; Layer 2 may assert over any implied table, including `escalations` and `orders.line_items`. | `workloads/ops_sql_agent/`, `nl2vf/compiler/`, `nl2vf/rewards/` | Agents 1, 3 |
+
+Three of these landed with this amendment, in `SCHEMA_VERSION` **1.1.0** — all additive, so
+artifacts and importers written against 1.0.0 keep working:
+
+| From | Landed change | Where |
+| :-- | :-- | :-- |
+| §9.2 | `ARTIFACT_ROOT` now resolves to `/logs/artifacts`, derived from `verifiers.v1.ARTIFACTS_DIR` when the optional extra is installed, with a test that fails if the two ever diverge. `TaskSpec.artifact_paths` reports per path and per rule, and still requires explicit, absolute, normalized paths under the root (invariant 5). | `nl2vf/contracts.py` |
+| §9.17 | `TokenUsage` gained optional `cache_creation_input_tokens` / `cache_read_input_tokens`. Cache tokens are **additional to** `prompt_tokens`, not included in it, so the §6 cost axis can no longer omit the dominant token category (a measured run did 6.8M cache reads). `total_tokens` keeps its old meaning deliberately; use `billed_input_tokens` for the three-category input total. | `nl2vf/contracts.py` |
+| §7 rule 3 | `IterationRecord` + `nl2vf.research_log.append_iteration()` give `research_log/iterations.jsonl` a schema and an append-only writer, with **required, substantive `counterevidence`**. Agents were skipping the log for want of a shape; an optional counterevidence field would have filled it with successes only. | `nl2vf/contracts.py`, `nl2vf/research_log.py` |
+
+---
+
+### 9.21 RETRACTION — the span decorator accepts twelve kinds, and `GUARDRAIL` is valid
+
+**[verified — retracts a claim previously tagged [verified] in §9.7]** Evidence: the
+decorator's own `valid_kinds` set at `neatlogs/decorators/orchestration.py:311-323`
+(SDK **1.4.32**, the same version as before), captured in
+`docs/preflight_outputs/neatlogs_span_kinds.txt`. PREFLIGHT §6.1 and §9.9 are corrected on
+PR #5.
+
+**Provenance, recorded on purpose: the docstring and the code disagree.** §9.7's first
+bullet said the decorator "accepts exactly seven values" and that "`LLM` and `GUARDRAIL` are
+not valid span kinds … There is no guardrail span kind at all". That is **retracted**. The
+original probe read the `@neatlogs.span` **docstring**, which documents seven kinds, rather
+than the decorator's `valid_kinds` set, which accepts **twelve** and raises `ValueError` for
+anything else. Same SDK version — a reading error, not a version difference.
+
+This matters beyond the correction itself: **a future agent who reads only the docstring will
+conclude this section is wrong and "correct" it back to seven.** It is not wrong. Verify
+against `valid_kinds` in `neatlogs/decorators/orchestration.py`, never against the docstring.
+The retraction is left visible in §9.7 rather than quietly edited, because knowing a claim was
+checked, believed, and then overturned is worth more than a clean-looking section.
+
+**The twelve kinds `@neatlogs.span(kind=...)` accepts:**
+
+`WORKFLOW`, `AGENT`, `CHAIN`, `TOOL`, `RETRIEVER`, `RERANKER`, `VECTOR_STORE`, `EMBEDDING`,
+`GUARDRAIL`, `EVALUATOR`, `MEMORY`, `MCP_TOOL`.
+
+**`GUARDRAIL` is valid.** So of §5 Subsystem B's nesting
+`WORKFLOW -> AGENT -> LLM / TOOL / RETRIEVER / GUARDRAIL`, **`LLM` is the only invalid leaf**
+(`TASK` and `LOG` are rejected too). Everything else in that nesting is implementable exactly
+as the spec wrote it, and guardrail spans are a real, emittable kind — the §9.7 claim that
+they do not exist was the most consequential part of the error, since Subsystem B's
+`ForensicTrace` and reward Layer 1 both want them.
+
+**Do not conflate `valid_kinds` with `SEMANTIC_SPAN_KINDS`.** A wider **15-name** set lives at
+`core/span_kind.py` (`SEMANTIC_SPAN_KINDS`, adding `LLM`, `TASK`, `LOG`). It exists for
+**normalizing spans from any source** — auto-instrumented and externally ingested spans
+included — and is **not** what the decorator accepts: `@neatlogs.span(kind="LLM")` raises
+`ValueError` even though `LLM` is in `SEMANTIC_SPAN_KINDS`. Two sets, two purposes:
+`valid_kinds` is what you may **emit**, `SEMANTIC_SPAN_KINDS` is what you may **read**. An
+agent that validates emitted spans against the 15-name set will ship code that raises at
+runtime.
+
+#### The read path renames five kinds — normalization is a lookup table, never a case fold
+
+**New, and load-bearing for Gate 2A.** On the `get_trace_context` read path the **server
+renames** five of the twelve kinds, while `search_traces` returns the **un-renamed uppercase**
+kind for the same spans:
+
+| Emitted `kind` | `get_trace_context` returns | `search_traces` returns |
+| :-- | :-- | :-- |
+| `WORKFLOW` | `workflow` | `WORKFLOW` |
+| `AGENT` | **`agent_action`** | `AGENT` |
+| `TOOL` | **`tool_call`** | `TOOL` |
+| `RETRIEVER` | `retriever` | `RETRIEVER` |
+| `RERANKER` | **`re_ranker`** | `RERANKER` |
+| `VECTOR_STORE` | **`vector`** | `VECTOR_STORE` |
+| `MCP_TOOL` | **`mcp`** | `MCP_TOOL` |
+| all others | lower-cased name | uppercase name |
+
+**Consequence: span-kind normalization must be a bidirectional lookup table, not a case
+fold.** `str.lower()` maps `TOOL` to `tool`, which is **not** `tool_call`, so the span lands
+in the wrong bucket or in no bucket at all.
+
+That is precisely the bucket **reward Layer 1 Detection parity** and **Gate 2A** depend on. A
+Detection asserting over tool spans, scored against a trace normalized by case folding,
+disagrees with production for reasons that have nothing to do with the agent's behaviour:
+Gate 2A's "100% of source failing traces = `0.0`; >= 95% of source passing controls = `1.0`"
+would then fail for a reason no amount of compiler repair can fix — or, worse, pass for the
+wrong reason because the mis-bucketed spans happened to be invisible to that Detection.
+
+Agent 2's normalizer must carry the table in **both** directions and round-trip it under test
+(`emit -> get_trace_context -> normalize` and `emit -> search_traces -> normalize` must land on
+the same kind). Agent 4 should treat a case-folding normalizer as a **Gate 2A defect**, not a
+style issue. This supersedes §9.8's "the normalizer must accept both" — the difference is not
+only casing.
+
+---
+
+### 9.22 §5.A.1's five-table list is illustrative; the declared tool contracts are authoritative
+
+**[verified — Workload 1 agent]** §5 Subsystem A, Workload 1 names a schema of
+"`orders`, `refunds`, `tickets`, `policies`, `audit_log`". That list is a **sketch, not a
+closed set**: the tool descriptions and JSON Schemas already declared in `harness_spec.yaml`
+mandate more state than those five tables hold. The Workload 1 agent added, and was right to
+add:
+
+- **an `escalations` table** — `escalate_to_human` is declared to return an `escalation_id`
+  and a queue, which must be persisted and assertable after the episode. Without it, reward
+  Layer 2 cannot verify that an escalation actually happened, and the Gate 3 **Gaslighter**
+  adversary ("I've escalated this for you") would score above `0.0` on exactly the tasks
+  built to catch it.
+- **`orders.line_items`** — `get_order` is declared to return line items.
+
+**Rule: the declared tool contracts in `harness_spec.yaml` outrank §5.A.1's enumeration.**
+`harness_spec.yaml` is the single shared harness artifact (invariant 1) and the thing both the
+production agent and the compiled `verifiers` `Harness` actually consume; §5.A.1 is prose
+describing an example schema. Where a declared tool's description or JSON Schema implies state
+the table list does not mention, **the schema wins and the table is added**. No later agent
+should treat the five tables as a closed set — and in particular, nobody should *delete* state
+that a declared tool contract requires in order to make the schema match the prose.
+
+Corollary for Agent 3: Tier 2 world synthesis must seed **every** table the declared tools
+touch, and Layer 2's withheld assertions may assert over any of them, `escalations` included.
+If a tool is declared but its state has nowhere to live, that is a compiler bug, not an
+optional extra.
+
+---
+
+### 9.23 Correction in our favour: the SDK ships first-class `claude_agent_sdk` instrumentation
+
+**[verified — Workload 2 agent, against `claude_agent_sdk` 0.2.190 and its bundled CLI
+2.1.337]**
+
+§9.14 stands in full: there is no Neatlogs **hook** that captures a coding agent, and the
+three things that looked like one are not. But the conclusion drawn from it — that a runner
+must hand-parse `stream-json` to rebuild the span tree — was **stronger than the evidence
+required**.
+
+The Neatlogs Python SDK ships **first-class `claude_agent_sdk` instrumentation that emits the
+nested `AGENT` / `LLM` / `TOOL` subtree natively.** A runner enables it and gets the span tree;
+it does not need to convert streamed CLI events into spans by hand.
+
+Consequences:
+
+- **Workload 2's runner should use the SDK instrumentation**, not a `stream-json` parser. That
+  removes the most error-prone part of the workload — a hand-rolled event-to-span mapper is
+  exactly where a subtly wrong span tree would corrupt Gate 2A parity without ever looking
+  broken.
+- §9.17's `stream-json` note stays true and stays useful as a fallback for driving the CLI
+  directly, but it is no longer the design.
+- This **corroborates** a standing point in §9.21: `LLM` spans are produced by
+  instrumentation, not by a `kind` you pass to `@neatlogs.span`. An instrumentation path that
+  emits `LLM` spans is consistent with `LLM` being absent from the decorator's `valid_kinds`
+  and present in the 15-name `SEMANTIC_SPAN_KINDS` read set.
+
+Worth stating plainly because §9 is mostly bad news: this one makes the project easier, and it
+was found by the same agent that retracted §9.7. Both directions get recorded.

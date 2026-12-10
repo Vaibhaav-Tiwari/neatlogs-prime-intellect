@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 from nl2vf import contracts
 from nl2vf.contracts import (
     ARTIFACT_ROOT,
+    ARTIFACT_ROOT_DEFAULT,
     EXPERIMENTAL_VARIANTS,
     SCHEMA_VERSION,
     AdversaryId,
@@ -209,6 +210,69 @@ def test_token_usage_total_defaults_to_the_sum() -> None:
     assert TokenUsage(prompt_tokens=10, completion_tokens=5, total_tokens=99).total_tokens == 99
 
 
+def test_token_usage_cache_fields_default_to_not_reported() -> None:
+    """None means "the provider did not report this", which is not the same as zero."""
+    usage = TokenUsage(prompt_tokens=10, completion_tokens=5)
+    assert usage.cache_creation_input_tokens is None
+    assert usage.cache_read_input_tokens is None
+    assert usage.billed_input_tokens == 10
+
+
+def test_token_usage_cache_tokens_are_additional_to_prompt_tokens() -> None:
+    """Cache tokens sit alongside prompt_tokens; total_tokens deliberately excludes them.
+
+    Magnitudes are the measured Workload 2 run: ~21.5k cached in one turn, 6.8M cache reads
+    across the run. If these were folded into total_tokens, the §6 cost axis would silently
+    change meaning for every artifact written before SCHEMA_VERSION 1.1.0.
+    """
+    usage = TokenUsage(
+        prompt_tokens=1_200,
+        completion_tokens=300,
+        cache_creation_input_tokens=21_500,
+        cache_read_input_tokens=6_800_000,
+    )
+    assert usage.total_tokens == 1_500
+    assert usage.billed_input_tokens == 1_200 + 21_500 + 6_800_000
+
+    payload = json.loads(usage.model_dump_json())
+    assert payload["cache_creation_input_tokens"] == 21_500
+    assert payload["cache_read_input_tokens"] == 6_800_000
+    assert TokenUsage.model_validate(payload) == usage
+
+
+def test_token_usage_rejects_negative_cache_counts() -> None:
+    with pytest.raises(ValidationError):
+        TokenUsage(prompt_tokens=1, completion_tokens=1, cache_read_input_tokens=-1)
+    with pytest.raises(ValidationError):
+        TokenUsage(prompt_tokens=1, completion_tokens=1, cache_creation_input_tokens=-1)
+
+
+def test_pre_cache_payloads_still_validate() -> None:
+    """Backward compatibility: artifacts written before 1.1.0 carry no cache fields."""
+    legacy = {"prompt_tokens": 820, "completion_tokens": 64, "total_tokens": 884}
+    usage = TokenUsage.model_validate(legacy)
+    assert usage.total_tokens == 884
+    assert usage.billed_input_tokens == 820
+
+    legacy_span = {
+        "span_id": "s1",
+        "kind": "WORKFLOW",
+        "name": "w",
+        "tokens": legacy,
+    }
+    assert SpanNode.model_validate(legacy_span).tokens == usage
+
+
+def test_a_1_0_0_artifact_still_validates_against_1_1_0_models() -> None:
+    """schema_version is recorded data, not a gate: older artifacts must still load."""
+    spec = task_spec()
+    payload = json.loads(spec.model_dump_json())
+    payload["schema_version"] = "1.0.0"
+    restored = TaskSpec.model_validate(payload)
+    assert restored.schema_version == "1.0.0"
+    assert SCHEMA_VERSION == "1.1.0"
+
+
 # --------------------------------------------------------------------------------------
 # Encoded invariants
 # --------------------------------------------------------------------------------------
@@ -251,11 +315,78 @@ def test_incident_bundle_requires_at_least_one_failing_trace() -> None:
         )
 
 
-def test_task_spec_rejects_artifact_paths_outside_the_artifact_root() -> None:
-    with pytest.raises(ValidationError, match="invariant 5"):
-        task_spec(artifact_paths=["artifacts/ops.sqlite"])
-    with pytest.raises(ValidationError, match="invariant 5"):
-        task_spec(artifact_paths=["/tmp/ops.sqlite"])
+def test_artifact_root_is_the_verified_library_path() -> None:
+    """Pins the directory SPEC.md §9.2 corrected, and the §9.2 doc alongside it.
+
+    If this fails because ``verifiers`` moved ``ARTIFACTS_DIR``, that is the alarm working:
+    update SPEC.md §9.2, ``ARTIFACT_ROOT_DEFAULT`` and this test together. The previous
+    literal (``/workspace/artifacts``) silently made every emitted ``artifact_paths`` list
+    unusable, so this constant gets a test rather than trust.
+    """
+    assert ARTIFACT_ROOT_DEFAULT == "/logs/artifacts"
+    assert ARTIFACT_ROOT == ARTIFACT_ROOT_DEFAULT
+    assert ARTIFACT_ROOT.startswith("/")
+    assert not ARTIFACT_ROOT.endswith("/")
+
+
+def test_artifact_root_equals_the_library_constant_when_the_extra_is_installed() -> None:
+    """The library is the single source of truth; skipped where the extra is absent."""
+    vf = pytest.importorskip(
+        "verifiers.v1", reason="the optional `verifiers` extra is not installed"
+    )
+    assert ARTIFACT_ROOT == vf.ARTIFACTS_DIR.rstrip("/"), (
+        f"nl2vf.contracts.ARTIFACT_ROOT ({ARTIFACT_ROOT}) has drifted from "
+        f"verifiers.v1.ARTIFACTS_DIR ({vf.ARTIFACTS_DIR}); emitted artifact paths would "
+        f"grade nothing"
+    )
+
+
+def test_task_spec_accepts_nested_paths_under_the_artifact_root() -> None:
+    spec = task_spec(
+        artifact_paths=[f"{ARTIFACT_ROOT}/ops.sqlite", f"{ARTIFACT_ROOT}/db/post_episode.sqlite"]
+    )
+    assert spec.artifact_paths[1].startswith(f"{ARTIFACT_ROOT}/")
+
+
+@pytest.mark.parametrize(
+    ("bad_path", "expected"),
+    [
+        ("artifacts/ops.sqlite", "must be an absolute path"),
+        ("./ops.sqlite", "must be an absolute path"),
+        ("/tmp/ops.sqlite", f"must be under {ARTIFACT_ROOT}/"),
+        ("/workspace/artifacts/ops.sqlite", f"must be under {ARTIFACT_ROOT}/"),
+        (f"{ARTIFACT_ROOT}/../etc/passwd", "must already be normalized"),
+        (f"{ARTIFACT_ROOT}/./ops.sqlite", "must already be normalized"),
+        (f"{ARTIFACT_ROOT}//ops.sqlite", "must already be normalized"),
+        (f"{ARTIFACT_ROOT}/", "must already be normalized"),
+    ],
+    ids=[
+        "relative",
+        "relative-dot",
+        "absolute-outside-root",
+        "the-old-wrong-root",
+        "parent-traversal",
+        "unnormalized-dot",
+        "duplicate-separator",
+        "trailing-separator",
+    ],
+)
+def test_task_spec_rejects_artifact_paths_that_break_invariant_5(
+    bad_path: str, expected: str
+) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        task_spec(artifact_paths=[bad_path])
+    message = str(excinfo.value)
+    assert "invariant 5" in message
+    assert expected in message
+
+
+def test_artifact_path_errors_name_every_offender() -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        task_spec(artifact_paths=["relative.sqlite", "/tmp/a", f"{ARTIFACT_ROOT}/ok.sqlite"])
+    message = str(excinfo.value)
+    assert "relative.sqlite" in message
+    assert "/tmp/a" in message
 
 
 def test_active_detection_requires_admin_confirmation() -> None:

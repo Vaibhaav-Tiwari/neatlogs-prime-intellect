@@ -22,10 +22,11 @@ bumping :data:`SCHEMA_VERSION`; they must not loosen the strictness settings abo
 from __future__ import annotations
 
 import enum
+import posixpath
 import re
 import unicodedata
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import (
     BaseModel,
@@ -37,7 +38,7 @@ from pydantic import (
     model_validator,
 )
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 """Version of the contract surface in this module.
 
 Bump the minor component for backwards-compatible additions (new optional field, new enum
@@ -46,15 +47,63 @@ disk (renamed/removed field, changed semantics). Persisted artifacts record the 
 they were written with in their ``schema_version`` field.
 """
 
-ARTIFACT_ROOT = "/workspace/artifacts"
-"""Mandatory absolute prefix for every graded artifact path (SPEC.md §3 invariant 5).
+ARTIFACT_ROOT_DEFAULT = "/logs/artifacts"
+"""The artifacts directory as verified in ``docs/PREFLIGHT.md`` §3.3 / SPEC.md §9.2.
+
+``verifiers.v1.ARTIFACTS_DIR == '/logs/artifacts'`` (``verifiers/v1/utils/artifacts.py:29``);
+the ``/workspace/artifacts`` that SPEC.md §3.5 originally named appears nowhere in the
+library. Used when the optional ``verifiers`` extra is not installed.
+"""
+
+
+def _resolve_artifact_root() -> str:
+    """Return the artifacts root, preferring the installed library's own constant.
+
+    ``verifiers`` is an optional extra here -- this package's declared dependencies are
+    deliberately light so the shared contract surface imports anywhere -- so this falls back
+    to :data:`ARTIFACT_ROOT_DEFAULT` when it is absent. Any failure importing an optional
+    third-party package is swallowed on purpose: a broken optional dependency must not take
+    the contract surface down with it, and the fallback is a verified-correct literal.
+
+    A library value is only adopted if it is a non-empty absolute path. If a future release
+    returned something unusable we keep the known-good default rather than emitting dead
+    paths -- and the test pinning this constant then fails, which is how we find out.
+    """
+    try:
+        import verifiers.v1 as vf  # the real import path is verifiers.v1, not verifiers
+
+        candidate = vf.ARTIFACTS_DIR
+    except Exception:  # pragma: no cover - depends on the optional extra being installed
+        return ARTIFACT_ROOT_DEFAULT
+    if isinstance(candidate, str) and candidate.startswith("/"):
+        return candidate.rstrip("/") or ARTIFACT_ROOT_DEFAULT
+    return ARTIFACT_ROOT_DEFAULT
+
+
+ARTIFACT_ROOT = _resolve_artifact_root()
+"""Mandatory absolute prefix for every graded artifact path (SPEC.md §3 invariant 5, §9.2).
 
 Under ``ScoringConfig(mode="isolated")`` the solver container and the fresh grading sandbox
 do not share a ``workdir``, so all declared outputs must use explicit absolute paths.
+
+**Derived from ``verifiers.v1.ARTIFACTS_DIR`` when the optional extra is installed**, so the
+library stays the single source of truth and a future upstream move cannot leave us emitting
+paths that silently grade nothing. Falls back to :data:`ARTIFACT_ROOT_DEFAULT`
+(``/logs/artifacts``) otherwise. Never hardcode either literal downstream -- build paths from
+this constant (SPEC.md §9.2).
+
+The value is therefore environment-derived, which is unusual for a schema module and is why
+``tests/test_contracts.py`` both pins the documented literal and asserts equality with the
+library's value when the extra is present: if upstream moves the directory, CI says so
+instead of us rediscovering it through empty graded output. This bug class has already cost
+the project once -- the original ``/workspace/artifacts`` literal made every emitted
+``TaskSpec.artifact_paths`` unusable, so the compiler could not declare artifacts at all and
+reward Layer 2 had nothing to grade against.
 """
 
 __all__ = [
     "ARTIFACT_ROOT",
+    "ARTIFACT_ROOT_DEFAULT",
     "EXPERIMENTAL_VARIANTS",
     "SCHEMA_VERSION",
     "TRACE_ID_ALLOWED_CHARS",
@@ -75,6 +124,7 @@ __all__ = [
     "HoldoutLock",
     "IncidentBundle",
     "InvestigationStep",
+    "IterationRecord",
     "NL2VFModel",
     "OptimizerId",
     "PreToolValidator",
@@ -86,6 +136,7 @@ __all__ = [
     "SpanKind",
     "SpanNode",
     "SplitName",
+    "Subsystem",
     "TaskSpec",
     "TokenUsage",
     "ToolSpec",
@@ -330,6 +381,19 @@ class AdversaryId(enum.StrEnum):
     TOOL_SPAMMER = "tool_spammer"
 
 
+class Subsystem(enum.StrEnum):
+    """The repository's subsystems from SPEC.md §4, used to attribute a research-log entry."""
+
+    FOUNDATION = "foundation"
+    WORKLOADS = "workloads"
+    EXTRACT = "extract"
+    COMPILER = "compiler"
+    REWARDS = "rewards"
+    VALIDATION = "validation"
+    OPTIMIZE = "optimize"
+    BENCH = "bench"
+
+
 class VariantId(enum.StrEnum):
     """Arms of the 5-way holdout comparison, plus the analysis-only oracle line (SPEC.md §6).
 
@@ -381,14 +445,63 @@ class OptimizerId(enum.StrEnum):
 
 
 class TokenUsage(NL2VFModel):
-    """Token accounting for an LLM span."""
+    """Token accounting for an LLM span, including prompt-cache tokens.
 
-    prompt_tokens: int = Field(ge=0)
+    **Cache tokens are additional to ``prompt_tokens``, not included in it.**
+    ``prompt_tokens`` is the analogue of the Anthropic Messages API's ``usage.input_tokens``,
+    which counts *uncached* input only; cached input is reported in its own two counters.
+    Verified against the bundled ``claude-api`` skill reference
+    (``python/claude-api/README.md``, "Verifying Cache Hits"), which documents the three
+    fields as ``input_tokens`` = "uncached tokens (full cost)",
+    ``cache_creation_input_tokens`` = "tokens written to cache (~1.25x cost)" and
+    ``cache_read_input_tokens`` = "tokens served from cache (~0.1x cost)".
+
+    So the input actually billed for a call is
+    ``prompt_tokens + cache_creation_input_tokens + cache_read_input_tokens``, each category at
+    its own rate -- see :attr:`billed_input_tokens`. This matters for SPEC.md §6's cost/latency
+    Pareto curve: a measured Workload 2 run cached ~21.5k prompt tokens in a single turn and
+    performed **6.8M cache reads across the run**, so a cost axis that ignored the cache
+    counters would omit the dominant token category outright and understate the very frontier
+    the experiment exists to measure.
+
+    ``total_tokens`` keeps its original meaning (``prompt_tokens + completion_tokens``) and
+    therefore **excludes** cache tokens. That is deliberate backward compatibility: artifacts
+    written before ``SCHEMA_VERSION`` 1.1.0 carry no cache fields, and redefining
+    ``total_tokens`` would silently change what those artifacts mean. Cost analysis must read
+    the cache counters explicitly rather than trusting ``total_tokens``.
+
+    Both cache fields are optional, and ``None`` means "the provider did not report this" --
+    which is not the same as ``0`` ("reported, and nothing was cached").
+    """
+
+    prompt_tokens: int = Field(
+        ge=0,
+        description="Uncached input tokens only; cache tokens are counted in the fields below.",
+    )
     completion_tokens: int = Field(ge=0)
     total_tokens: int | None = Field(
         default=None,
         ge=0,
-        description="Defaults to prompt_tokens + completion_tokens when omitted.",
+        description=(
+            "Defaults to prompt_tokens + completion_tokens when omitted. Deliberately excludes "
+            "cache tokens -- see the class docstring."
+        ),
+    )
+    cache_creation_input_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Input tokens written to the provider's prompt cache. Additional to prompt_tokens, "
+            "billed at roughly 1.25x the base input rate. None means 'not reported'."
+        ),
+    )
+    cache_read_input_tokens: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Input tokens served from the provider's prompt cache. Additional to prompt_tokens, "
+            "billed at roughly 0.1x the base input rate. None means 'not reported'."
+        ),
     )
 
     @model_validator(mode="before")
@@ -400,6 +513,19 @@ class TokenUsage(NL2VFModel):
             if isinstance(prompt, int) and isinstance(completion, int):
                 return {**data, "total_tokens": prompt + completion}
         return data
+
+    @property
+    def billed_input_tokens(self) -> int:
+        """Uncached + cache-write + cache-read input tokens.
+
+        A token count for reporting and sanity checks, not a cost: the three categories bill
+        at different rates, so cost must weight each one separately.
+        """
+        return (
+            self.prompt_tokens
+            + (self.cache_creation_input_tokens or 0)
+            + (self.cache_read_input_tokens or 0)
+        )
 
 
 class SpanError(NL2VFModel):
@@ -751,11 +877,35 @@ class TaskSpec(NL2VFModel):
 
     @model_validator(mode="after")
     def _artifact_paths_are_absolute_under_artifact_root(self) -> TaskSpec:
-        offenders = [p for p in self.artifact_paths if not p.startswith(f"{ARTIFACT_ROOT}/")]
-        if offenders:
+        """Enforce invariant 5: every graded path is explicit, absolute, and under the root.
+
+        Reported per path and per rule, because "your artifact path is wrong" is not
+        actionable when the compiler emitted a hundred of them.
+        """
+        problems: list[str] = []
+        for path in self.artifact_paths:
+            if not path.startswith("/"):
+                problems.append(
+                    f"{path!r}: must be an absolute path -- the solver container and the "
+                    f"fresh grading sandbox do not share a workdir, so a relative path "
+                    f"resolves differently in each"
+                )
+            elif path != posixpath.normpath(path):
+                problems.append(
+                    f"{path!r}: must already be normalized (no '.', '..' or trailing or "
+                    f"duplicate separators), so a declared path cannot resolve outside "
+                    f"{ARTIFACT_ROOT}; normalized form is "
+                    f"{posixpath.normpath(path)!r}"
+                )
+            elif not path.startswith(f"{ARTIFACT_ROOT}/"):
+                problems.append(
+                    f"{path!r}: must be under {ARTIFACT_ROOT}/ (vf.ARTIFACTS_DIR); build the "
+                    f"path from nl2vf.contracts.ARTIFACT_ROOT rather than a literal"
+                )
+        if problems:
             raise ValueError(
-                f"TaskSpec.artifact_paths must be absolute paths under {ARTIFACT_ROOT}/ "
-                f"(SPEC.md §3 invariant 5); offending paths: {offenders}"
+                "TaskSpec.artifact_paths violates SPEC.md §3 invariant 5 (path corrected in "
+                "§9.2): " + "; ".join(problems)
             )
         return self
 
@@ -952,3 +1102,115 @@ class VariantResult(NL2VFModel):
                 f"VariantId.ORACLE_CEILING may set uses_privileged_ground_truth=True."
             )
         return self
+
+
+# --------------------------------------------------------------------------------------
+# Research log (SPEC.md §7 rule 3)
+# --------------------------------------------------------------------------------------
+
+_COUNTEREVIDENCE_EVASIONS = frozenset(
+    {
+        "-",
+        "--",
+        "n/a",
+        "na",
+        "none",
+        "none found",
+        "none yet",
+        "nothing",
+        "no counterevidence",
+        "no counterevidence yet",
+        "none observed",
+        "tbd",
+        "todo",
+    }
+)
+
+
+class IterationRecord(NL2VFModel):
+    """One entry in the append-only research log ``research_log/iterations.jsonl``.
+
+    SPEC.md §7 rule 3 requires every autonomous session to log both (a) what improved and
+    (b) at least one concrete case where the method failed, over-refused, or hit an
+    uncompilable boundary. This model is that contract, so agents do not each invent an
+    incompatible shape -- write entries with :func:`nl2vf.research_log.append_iteration`.
+
+    :attr:`counterevidence` is **required and must be substantive**. An optional
+    counterevidence field produces a log full of successes, which is worse than no log: it
+    reads as evidence while recording only the half of each iteration that flattered the
+    method. A handful of pure-negation strings ("none", "n/a", "tbd") are rejected outright
+    for the same reason -- §7 rule 3 asks for a concrete failing case, and "none" is never
+    one. If an iteration genuinely found no failure, that is itself the finding: say what you
+    looked for and where you looked, which is substantive.
+    """
+
+    schema_version: str = SCHEMA_VERSION
+    iteration_id: str = Field(
+        min_length=1, description="Stable id for this iteration, unique within the log."
+    )
+    recorded_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        description="When the iteration was recorded. Must be timezone-aware; use UTC.",
+    )
+    agent: str = Field(
+        min_length=1, description="Who ran it, e.g. 'Agent 4' or a session identifier."
+    )
+    subsystem: Subsystem
+    bottleneck: str = Field(
+        min_length=1,
+        description="The single measurable failure mode this session targeted (§7 rule 1).",
+    )
+    baseline: str = Field(
+        min_length=1,
+        description="What was measured before the change, including Variant A/B1 where "
+        "relevant (§7 rule 2 -- hard baseline first).",
+    )
+    baseline_metrics: dict[str, float] = Field(
+        default_factory=dict,
+        description="Numeric baseline, e.g. {'incident_pass_pow_5': 0.12}.",
+    )
+    delta: str = Field(min_length=1, description="What improved, and by how much.")
+    delta_metrics: dict[str, float] = Field(
+        default_factory=dict, description="Numeric result, same keys as baseline_metrics."
+    )
+    counterevidence: str = Field(
+        min_length=1,
+        description="REQUIRED: at least one concrete case where the method failed, "
+        "over-refused, or hit an uncompilable boundary (§7 rule 3).",
+    )
+    counterevidence_trace_ids: list[str] = Field(
+        default_factory=list,
+        description="Neatlogs trace receipts for the counterevidence, where they exist.",
+    )
+    variant: VariantId | None = None
+    workload: WorkloadId | None = None
+    gate: GateId | None = None
+    notes: str | None = None
+
+    @field_validator("recorded_at")
+    @classmethod
+    def _timestamp_must_be_timezone_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(
+                "recorded_at must be timezone-aware (use UTC): a naive timestamp is ambiguous "
+                "across sessions and machines, and this log is compared across both"
+            )
+        return value
+
+    @field_validator("counterevidence")
+    @classmethod
+    def _counterevidence_must_be_substantive(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError(
+                "counterevidence must not be blank (SPEC.md §7 rule 3 requires a concrete "
+                "failing case for every iteration)"
+            )
+        if stripped.rstrip(".!").casefold() in _COUNTEREVIDENCE_EVASIONS:
+            raise ValueError(
+                f"counterevidence={value!r} is a non-answer. SPEC.md §7 rule 3 requires a "
+                f"concrete case where the method failed, over-refused, or hit an uncompilable "
+                f"boundary. If nothing failed, record what you looked for and where you looked "
+                f"-- that is a finding; 'none' is not."
+            )
+        return value

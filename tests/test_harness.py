@@ -87,7 +87,14 @@ def minimal_spec() -> HarnessSpec:
 
 def test_committed_harness_spec_loads_and_is_a_usable_skeleton(repo_root: Path) -> None:
     spec = load_harness_spec(repo_root / "harness_spec.yaml")
-    assert spec.schema_version == SCHEMA_VERSION
+    # Not `== SCHEMA_VERSION`: the artifact records the version it was WRITTEN with, which is
+    # the whole point of the field, so it legitimately lags the code after a minor bump. What
+    # must hold is that the major versions agree -- a major bump invalidates the artifact.
+    assert spec.schema_version
+    assert spec.schema_version.split(".")[0] == SCHEMA_VERSION.split(".")[0], (
+        f"harness_spec.yaml was written with schema {spec.schema_version}, which is "
+        f"major-incompatible with the current {SCHEMA_VERSION}; regenerate it"
+    )
     assert spec.version >= 1
     assert "\n" in spec.system_prompt, "the production system prompt should be a real prompt"
     assert spec.tools, "harness must declare the production tools"
