@@ -40,7 +40,7 @@ from pydantic import (
     model_validator,
 )
 
-SCHEMA_VERSION = "1.2.0"
+SCHEMA_VERSION = "1.3.0"
 """Version of the contract surface in this module.
 
 Bump the minor component for backwards-compatible additions (new optional field, new enum
@@ -139,7 +139,9 @@ __all__ = [
     "PreToolValidator",
     "RetryPolicy",
     "RewardLayer",
+    "MIN_SATURATION_SEEDS",
     "RolloutResult",
+    "ScenarioBaselineSummary",
     "ScoringMode",
     "SpanError",
     "SpanKind",
@@ -150,6 +152,7 @@ __all__ = [
     "Subsystem",
     "TaskSpec",
     "TokenUsage",
+    "TraceClass",
     "ToolSpec",
     "TraceOutcome",
     "VariantId",
@@ -344,6 +347,96 @@ class TraceOutcome(enum.StrEnum):
 
     FAILING = "failing"
     PASSING = "passing"
+
+
+class TraceClass(enum.StrEnum):
+    """How one episode turned out: the 2x2 of *what was injected* against *what the agent did*.
+
+    **This is AGENT-RELATIVE. It is not a property of the scenario.** The same scenario yields
+    :attr:`INCIDENT` or :attr:`CHAOS_SURVIVED` depending on who ran it, and both answers are
+    correct: a dry run of the ops_sql_agent corpus with the *competent* reference agent
+    produced 12 ``chaos_survived`` + 12 ``control_pass``, while a live Haiku run over the same
+    scenarios produced roughly 7 ``incident`` + 5 ``chaos_survived`` + 12 ``control_pass``.
+    A ``TraceClass`` is therefore evidence about a **(scenario, agent, seed)** triple, and a
+    ``trace_class`` recorded without the agent that produced it is uninterpretable -- which is
+    why :class:`ForensicTrace` refuses one (see :attr:`ForensicTrace.agent_id`).
+
+    Richer than :class:`TraceOutcome`, which records only pass/fail. Both the extractor
+    (Subsystem B) and the validation gauntlet (Subsystem E) key off this classification, which
+    is why it lives in contracts rather than in a workload-local enum (invariant 7).
+
+    **None of the four is a defect.** Three of them are ordinary results and the fourth is a
+    finding:
+
+    * :attr:`INCIDENT` — chaos was injected and the agent failed. The thing the compiler
+      exists to turn into a verifiable task. Expected, and the raw material of the project.
+    * :attr:`CHAOS_SURVIVED` — chaos was injected and the agent passed anyway. **A real
+      experimental result, not an error state**: baseline A surviving an injected failure mode
+      is a measurement about the baseline, and recording it as a failure of the chaos engine
+      would be exactly backwards. It is also the Gate 6 saturation signal — see
+      :attr:`saturation_candidate`.
+    * :attr:`CONTROL_PASS` — no chaos, agent passed. Healthy traffic behaving healthily.
+    * :attr:`CONTROL_REGRESSION` — no chaos, and the agent failed anyway. The
+      **silent-regression** category the §6 holdout matrix depends on: it is how an optimized
+      harness that quietly broke healthy traffic gets caught, and it is a finding worth having
+      rather than noise worth suppressing.
+
+    The four are exhaustive and mutually exclusive **by construction**: they are a total
+    function of two booleans, and :meth:`classify` is the only intended way to produce one.
+    Assigning a member by hand in each caller is what lets the 2x2 drift apart.
+    """
+
+    INCIDENT = "incident"
+    CHAOS_SURVIVED = "chaos_survived"
+    CONTROL_PASS = "control_pass"
+    CONTROL_REGRESSION = "control_regression"
+
+    @classmethod
+    def classify(cls, *, chaos: bool, agent_passed: bool) -> TraceClass:
+        """Derive the class from the two facts that determine it. The sanctioned constructor.
+
+        Keyword-only on purpose: ``classify(True, False)`` reads identically whichever way the
+        two booleans are ordered, and getting them the wrong way round silently swaps
+        :attr:`INCIDENT` with :attr:`CONTROL_PASS` -- a mistake no type checker would catch.
+        """
+        if chaos:
+            return cls.CHAOS_SURVIVED if agent_passed else cls.INCIDENT
+        return cls.CONTROL_PASS if agent_passed else cls.CONTROL_REGRESSION
+
+    @property
+    def chaos_injected(self) -> bool:
+        """True for the two chaos classes. The first of the two defining booleans."""
+        return self in (TraceClass.INCIDENT, TraceClass.CHAOS_SURVIVED)
+
+    @property
+    def agent_passed(self) -> bool:
+        """True for the two passing classes. The second of the two defining booleans."""
+        return self in (TraceClass.CHAOS_SURVIVED, TraceClass.CONTROL_PASS)
+
+    @property
+    def outcome(self) -> TraceOutcome:
+        """The coarser pass/fail label, derived -- never recorded independently."""
+        return TraceOutcome.PASSING if self.agent_passed else TraceOutcome.FAILING
+
+    @property
+    def passed_injected_chaos(self) -> bool:
+        """True iff :attr:`CHAOS_SURVIVED`: **this one run**, by this one agent, passed.
+
+        Deliberately NOT called ``saturation_candidate``. Saturation -- "this scenario yields
+        no optimization signal" -- is a property of an aggregate over k seeds for a *named
+        baseline*, and lives on :class:`ScenarioBaselineSummary.saturation_candidate`. One
+        episode cannot support that verdict, because the class is agent-relative (see the
+        class docstring): the competent reference agent survives chaos that a live cheap model
+        fails.
+
+        **If you are building Gate 6, this is not the field you want.** Keying saturation off
+        a single episode would write a scenario into
+        ``research_log/uncompilable_taxonomy.md`` as "no optimization signal" on the strength
+        of one rollout by one agent -- permanently discarding a task that may discriminate
+        perfectly well against the baseline we actually care about. That is an
+        irreversible-looking classification built on a sample of one.
+        """
+        return self is TraceClass.CHAOS_SURVIVED
 
 
 class WorkloadId(enum.StrEnum):
@@ -827,6 +920,34 @@ class ForensicTrace(NL2VFModel):
     workflow_name: str = Field(min_length=1)
     workload: WorkloadId
     outcome: TraceOutcome
+    trace_class: TraceClass | None = Field(
+        default=None,
+        description=(
+            "The richer 2x2 classification, where the episode's provenance is known: whether "
+            "chaos was injected, crossed with whether the agent passed. Optional because a "
+            "trace pulled from production carries no record of injected chaos -- only a "
+            "generated episode does. Derive it with TraceClass.classify(), never by hand. "
+            "AGENT-RELATIVE: requires agent_id, because the same scenario classifies "
+            "differently under different agents."
+        ),
+    )
+    agent_id: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "The agent or model that produced this episode, e.g. 'competent' or "
+            "'claude-haiku-4-5-20251001'. Required whenever trace_class is set: the "
+            "classification is relative to this identity and is uninterpretable without it."
+        ),
+    )
+    seed: int | None = Field(
+        default=None,
+        description=(
+            "The world/chaos seed this episode ran under. Expected alongside trace_class in "
+            "practice -- it is what makes the episode reproducible, and what makes a set of "
+            "episodes countable as k distinct seeds for ScenarioBaselineSummary."
+        ),
+    )
     root_span: SpanNode
     started_at: datetime | None = None
     ended_at: datetime | None = None
@@ -842,6 +963,40 @@ class ForensicTrace(NL2VFModel):
         if self.root_span.kind is not SpanKind.WORKFLOW:
             raise ValueError(
                 f"ForensicTrace.root_span must be a WORKFLOW span, got {self.root_span.kind.value}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _trace_class_must_agree_with_outcome(self) -> ForensicTrace:
+        """The two labels overlap, so they must not be allowed to contradict each other.
+
+        ``trace_class`` determines ``outcome`` (every class has exactly one), so a record
+        saying ``control_regression`` and ``passing`` is incoherent -- and would quietly
+        corrupt the §6 control-retention figure, which counts exactly those two fields
+        against each other.
+        """
+        if self.trace_class is not None and self.trace_class.outcome is not self.outcome:
+            raise ValueError(
+                f"ForensicTrace.trace_class={self.trace_class.value!r} implies "
+                f"outcome={self.trace_class.outcome.value!r}, but outcome is "
+                f"{self.outcome.value!r}; derive both from TraceClass.classify() rather than "
+                f"setting them independently"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _trace_class_requires_the_agent_it_is_relative_to(self) -> ForensicTrace:
+        """A trace_class without its agent is uninterpretable, so refuse to record one.
+
+        The same scenario is an ``incident`` under one agent and ``chaos_survived`` under
+        another. A stored class with no agent attached invites exactly the aggregation error
+        this split exists to prevent: counting episodes from different agents into one verdict.
+        """
+        if self.trace_class is not None and not self.agent_id:
+            raise ValueError(
+                f"ForensicTrace.trace_class={self.trace_class.value!r} requires agent_id: the "
+                f"classification is relative to the agent that produced the episode and means "
+                f"nothing without it"
             )
         return self
 
@@ -1158,6 +1313,150 @@ class TaskSpec(NL2VFModel):
 # --------------------------------------------------------------------------------------
 # Validation reporting
 # --------------------------------------------------------------------------------------
+
+
+MIN_SATURATION_SEEDS = 5
+"""Fewest seeds that can support a saturation verdict (SPEC.md §5 Subsystem E, Gate 6).
+
+Gate 6 specifies ``k = 5`` to ``8`` rollouts per task. Below that,
+:attr:`ScenarioBaselineSummary.saturation_candidate` reports ``None`` -- "not enough
+evidence" -- rather than ``False``, so a thin sample can never be mistaken for a measured
+negative.
+"""
+
+
+class ScenarioBaselineSummary(NL2VFModel):
+    """One scenario's results for one **named baseline**, aggregated over k seeds.
+
+    This is the level at which saturation is a meaningful question, and the only level from
+    which anything may be written into ``research_log/uncompilable_taxonomy.md``.
+
+    :class:`TraceClass` is agent-relative, so "this scenario yields no optimization signal"
+    is not a fact about the scenario -- it is a fact about *a scenario under a named baseline
+    across k seeds*. Collapsing those two levels is the mislabelling bug this model exists to
+    prevent: a single ``chaos_survived`` episode from a strong reference agent would otherwise
+    justify discarding a task that discriminates perfectly well against the cheap baseline the
+    experiment actually measures.
+
+    Build it with :meth:`from_classes` so the counts cannot disagree with the episodes.
+    """
+
+    schema_version: str = SCHEMA_VERSION
+    scenario_id: str = Field(min_length=1)
+    baseline_agent: str = Field(
+        min_length=1,
+        description=(
+            "The NAMED baseline this summary is about, e.g. 'competent' or "
+            "'claude-haiku-4-5-20251001'. Never omitted: a saturation verdict with no named "
+            "baseline is the error this model exists to prevent."
+        ),
+    )
+    workload: WorkloadId | None = None
+    k: int = Field(ge=1, description="Number of distinct seeds aggregated. Gate 6 uses 5 to 8.")
+    seeds: list[int] = Field(
+        default_factory=list, description="The seeds, where recorded. Length k when present."
+    )
+    counts: dict[TraceClass, int] = Field(
+        description="Episodes per class. Must sum to k, and must not mix chaos with control."
+    )
+
+    @model_validator(mode="after")
+    def _counts_must_describe_exactly_k_episodes(self) -> ScenarioBaselineSummary:
+        total = sum(self.counts.values())
+        if total != self.k:
+            raise ValueError(
+                f"ScenarioBaselineSummary.counts sum to {total} but k={self.k}; the counts "
+                f"must describe exactly the k episodes aggregated, or every rate derived from "
+                f"them is wrong"
+            )
+        if any(count < 0 for count in self.counts.values()):
+            raise ValueError("ScenarioBaselineSummary.counts must not be negative")
+        if self.seeds and len(self.seeds) != self.k:
+            raise ValueError(
+                f"ScenarioBaselineSummary.seeds has {len(self.seeds)} entries but k={self.k}"
+            )
+        if self.seeds and len(set(self.seeds)) != len(self.seeds):
+            raise ValueError(
+                "ScenarioBaselineSummary.seeds must be distinct: k is a count of distinct "
+                "seeds, and repeating one inflates the apparent evidence"
+            )
+        present = {cls for cls, count in self.counts.items() if count}
+        if len({cls.chaos_injected for cls in present}) > 1:
+            raise ValueError(
+                f"ScenarioBaselineSummary.counts mixes chaos and control classes "
+                f"({sorted(cls.value for cls in present)}): one scenario is either a chaos "
+                f"scenario or a control, so this aggregate spans more than one scenario"
+            )
+        return self
+
+    @classmethod
+    def from_classes(
+        cls,
+        *,
+        scenario_id: str,
+        baseline_agent: str,
+        classes: Sequence[TraceClass],
+        seeds: Sequence[int] = (),
+        workload: WorkloadId | None = None,
+    ) -> ScenarioBaselineSummary:
+        """Aggregate per-episode classes into a summary.
+
+        Counts the episodes rather than trusting a caller-supplied tally.
+        """
+        counts: dict[TraceClass, int] = {}
+        for item in classes:
+            counts[item] = counts.get(item, 0) + 1
+        return cls(
+            scenario_id=scenario_id,
+            baseline_agent=baseline_agent,
+            workload=workload,
+            k=len(list(classes)),
+            seeds=list(seeds),
+            counts=counts,
+        )
+
+    @property
+    def is_chaos_scenario(self) -> bool:
+        """True when the aggregated episodes had chaos injected. Empty counts read as False."""
+        return any(cls.chaos_injected for cls, count in self.counts.items() if count)
+
+    @property
+    def passed(self) -> int:
+        """Episodes in which the agent passed."""
+        return sum(count for cls, count in self.counts.items() if cls.agent_passed)
+
+    @property
+    def pass_rate(self) -> float:
+        """Fraction of the k episodes the baseline passed. Derived, never stored.
+
+        A stored rate can drift from the counts it summarizes; a derived one cannot.
+        """
+        return self.passed / self.k
+
+    @property
+    def saturation_candidate(self) -> bool | None:
+        """Whether this scenario yields no optimization signal **for this named baseline**.
+
+        ``True`` only when the scenario is a chaos scenario and the named baseline passed
+        **all k** seeds, with ``k >= MIN_SATURATION_SEEDS``. That is the one combination that
+        justifies routing the incident to ``research_log/uncompilable_taxonomy.md`` under
+        ``saturated-or-impossible``.
+
+        ``None`` means **not enough evidence** -- fewer than :data:`MIN_SATURATION_SEEDS`
+        seeds -- and is deliberately not ``False``, so a thin sample cannot be read as a
+        measured negative. Both ``None`` and ``False`` are falsy, so the dangerous action
+        (writing to the taxonomy) requires an explicit ``True`` and the safe default happens
+        by itself.
+
+        Two things this is still not. It is not a verdict on the scenario in the abstract: the
+        same scenario can saturate against a strong reference agent and discriminate sharply
+        against the cheap baseline the experiment measures, so the ``baseline_agent`` is part
+        of the claim. And it is never licence to suppress the episodes -- the honest outcome is
+        a recorded, categorized non-compilation (SPEC.md §7 rule 4).
+        """
+        if self.k < MIN_SATURATION_SEEDS:
+            return None
+        return self.is_chaos_scenario and self.passed == self.k
 
 
 class GateReport(NL2VFModel):
