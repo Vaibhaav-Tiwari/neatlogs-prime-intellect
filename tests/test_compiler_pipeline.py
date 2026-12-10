@@ -17,6 +17,7 @@ from nl2vf.compiler.emit import (
     package_name_for,
     taskset_class_name_for,
 )
+from nl2vf.compiler.engine import engine_digest
 from nl2vf.compiler.fixtures import (
     FIXTURE_DIR,
     FIXTURE_HOLDOUT_LOCK,
@@ -41,6 +42,7 @@ from nl2vf.compiler.plan import (
     UncompilableReason,
 )
 from nl2vf.compiler.recipes.ops_sql_agent import OPS_TABLES
+from nl2vf.compiler.synthesize import harness_digest
 from nl2vf.contracts import (
     GateId,
     GateReport,
@@ -294,7 +296,20 @@ def test_the_manifest_records_how_the_package_grades(emitted) -> None:
     manifest = json.loads((module_dir / "nl2vf_manifest.json").read_text(encoding="utf-8"))
     assert manifest["grading_profile"] == "shared_workspace"
     assert manifest["scoring_mode"] == "shared"
-    assert manifest["engine_digest"] and manifest["harness_spec_digest"]
+    # RECOMPUTED and compared, not asserted truthy. A digest that is present but wrong is
+    # worse than an absent one: it asserts provenance that does not hold, and a truthiness
+    # check cannot tell the two apart -- so a manifest whose digest went stale against a
+    # changed harness would pass while claiming to pin a revision it was not built from.
+    assert manifest["harness_spec_digest"] == harness_digest(HARNESS), (
+        f"manifest harness_spec_digest {manifest['harness_spec_digest'][:8]} does not match "
+        f"the digest recomputed from harness_spec.yaml ({harness_digest(HARNESS)[:8]}). The "
+        f"package was compiled against a different harness revision than the one on disk, so "
+        f"its invariant-1 provenance claim is false. Recompile."
+    )
+    assert manifest["engine_digest"] == engine_digest(), (
+        "manifest engine_digest does not match the engine on disk, so a plan compiled by a "
+        "different interpreter version is being presented as current"
+    )
     assert manifest["harness_version"] == HARNESS.version
     assert len(manifest["source_neatlogs_trace_ids"]) == 3
     degraded = {record["property_name"] for record in manifest["degradations"]}
@@ -562,6 +577,40 @@ def _assertion_names(package_root: Path, module_name: str) -> dict[str, set[str]
 # --------------------------------------------------------------------------------------
 # The committed fixture artifacts
 # --------------------------------------------------------------------------------------
+
+
+def test_the_committed_package_was_compiled_against_the_harness_on_disk() -> None:
+    """The COMMITTED manifest's provenance must still hold, not just a fresh compile's.
+
+    The fresh-compile check above cannot fail: it digests the same harness it just compiled
+    from. The artifact that goes stale is the committed one -- a harness revision landing on
+    main (``version: 2`` -> ``3``, as PR #17 did) leaves
+    ``compiled_tasksets/`` claiming a digest it was not built from, and the old assertion was
+    ``assert manifest["harness_spec_digest"]``, which a wrong-but-present digest satisfies.
+
+    A digest that is present but wrong is worse than an absent one. An absent one says "no
+    provenance claim"; a wrong one asserts a claim that does not hold, and invariant 1's whole
+    purpose is that a harness mutated by B2/B3 without recompiling is *detectable* rather than
+    silently divergent. So this recomputes and compares, and the remedy when it fails is to
+    recompile -- never to update the expected digest.
+    """
+    manifests = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/nl2vf_manifest.json"))
+    assert manifests, "no compiled taskset is committed"
+    expected = harness_digest(HARNESS)
+    for path in manifests:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        assert manifest["harness_spec_digest"] == expected, (
+            f"{path.relative_to(REPO_ROOT)} records harness_spec_digest "
+            f"{manifest['harness_spec_digest'][:8]} but harness_spec.yaml on disk digests to "
+            f"{expected[:8]} (version {HARNESS.version}). The committed package was compiled "
+            f"against a different harness revision, so its invariant-1 provenance claim is "
+            f"false and its model-facing surface may differ from production's. Recompile with "
+            f"`nl2vf compile`; do NOT update an expected digest to match."
+        )
+        assert manifest["harness_version"] == HARNESS.version, (
+            f"{path.relative_to(REPO_ROOT)} records harness_version "
+            f"{manifest['harness_version']}, on-disk harness is {HARNESS.version}"
+        )
 
 
 def test_committed_fixture_bundles_match_the_module(tmp_path: Path) -> None:

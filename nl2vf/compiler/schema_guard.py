@@ -110,12 +110,14 @@ class UnsupportedSchemaError(SchemaGuardError):
 
 
 class ValidationFailure(BaseModel):
-    """One rejected argument, as a realistic typed error payload.
+    """One rejected argument, as the Tier 3 guard records it.
 
-    The shape mirrors what a real validating service returns -- an error ``type``, a
-    machine-readable ``code``, the offending ``field`` as a dotted path, and a message that
-    names the constraint -- so the agent's recovery path has something concrete to work
-    with rather than prose.
+    **Not** a solver-visible payload. It used to be: ``as_payload()`` serialized every field
+    here into a ``details`` array on the tool's error response, which production does not
+    emit -- production puts the joined failure text inside the ``message``, which is now what
+    the dispatcher does. So this is internal bookkeeping, and the richer fields
+    (``expected``, ``received``, the dotted ``field`` path) exist for the compiler's own
+    tests and diagnostics rather than for the agent.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -126,17 +128,6 @@ class ValidationFailure(BaseModel):
     message: str = Field(min_length=1)
     expected: JsonValue = Field(default=None, description="The constraint that was violated.")
     received: JsonValue = Field(default=None, description="What was actually passed.")
-
-    def as_payload(self) -> dict[str, JsonValue]:
-        """The dict form embedded in a tool's typed error response."""
-        return {
-            "type": self.type,
-            "code": self.code,
-            "field": self.field,
-            "message": self.message,
-            "expected": self.expected,
-            "received": self.received,
-        }
 
 
 def assert_schema_supported(tool: str, schema: dict[str, Any], *, path: str = "") -> None:

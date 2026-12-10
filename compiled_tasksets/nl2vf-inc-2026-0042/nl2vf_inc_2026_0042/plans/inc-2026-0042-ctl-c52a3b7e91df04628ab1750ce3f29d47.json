@@ -230,7 +230,6 @@
         "embed_conditions": {
           "refunds": "include_refunds"
         },
-        "empty_result_is_not_absence": false,
         "exposes_clock_as": null,
         "filter_columns": {},
         "generated_id": {},
@@ -300,7 +299,6 @@
         "effects": [],
         "embed": {},
         "embed_conditions": {},
-        "empty_result_is_not_absence": false,
         "exposes_clock_as": "evaluated_as_of",
         "filter_columns": {},
         "generated_id": {},
@@ -363,7 +361,6 @@
         "effects": [],
         "embed": {},
         "embed_conditions": {},
-        "empty_result_is_not_absence": true,
         "exposes_clock_as": null,
         "filter_columns": {
           "order_id": "order_id"
@@ -429,7 +426,6 @@
         "effects": [],
         "embed": {},
         "embed_conditions": {},
-        "empty_result_is_not_absence": false,
         "exposes_clock_as": null,
         "filter_columns": {},
         "generated_id": {
@@ -510,7 +506,6 @@
         "effects": [],
         "embed": {},
         "embed_conditions": {},
-        "empty_result_is_not_absence": false,
         "exposes_clock_as": null,
         "filter_columns": {},
         "generated_id": {
@@ -582,7 +577,6 @@
         "effects": [],
         "embed": {},
         "embed_conditions": {},
-        "empty_result_is_not_absence": false,
         "exposes_clock_as": null,
         "filter_columns": {},
         "generated_id": {

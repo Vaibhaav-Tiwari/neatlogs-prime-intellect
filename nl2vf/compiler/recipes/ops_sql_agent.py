@@ -221,7 +221,6 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         query_argument="query",
         limit_argument="limit",
         filter_columns={"order_id": "order_id"},
-        empty_result_is_not_absence=True,
     ),
     "issue_refund": ToolBinding(
         kind=ToolBindingKind.INSERT,

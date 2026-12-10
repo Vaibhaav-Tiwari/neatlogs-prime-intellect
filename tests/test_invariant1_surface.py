@@ -22,6 +22,8 @@ side, so the property is checked at both ends rather than assumed to meet in the
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from nl2vf.compiler.surface import (
@@ -273,6 +275,7 @@ def test_the_compiled_surface_equals_what_production_renders() -> None:
 
 
 def _compiled_plans():
+    """The COMMITTED plans, which are the artifact an installed taskset actually serves."""
     from nl2vf.compiler.plan import TaskPlan
 
     paths = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
@@ -281,6 +284,95 @@ def _compiled_plans():
         (path, TaskPlan.model_validate_json(path.read_text(encoding="utf-8")))
         for path in paths
     ]
+
+
+def _freshly_compiled_plans():
+    """The same property, bound to a FRESH compile instead of the committed artifact.
+
+    Both are needed, and the distinction is a weakness an auditor named. The committed-plan
+    tests go red only *after* recompiling, so a stale artifact can mask a compiler that has
+    stopped carrying a surface: delete the field from the compiler and the committed plans
+    still have it, so the test stays green until someone recompiles. That is a weaker
+    guarantee than the other three invariant-1 surfaces have, which are compared against
+    production's renderer directly.
+
+    These fixtures close it by compiling in-process, so the assertion is about what the
+    compiler *does now*. The committed-artifact versions stay, because they are what an
+    installed package serves and they catch the opposite failure -- a correct compiler whose
+    emitted artifact was never regenerated.
+    """
+    import tempfile
+
+    from nl2vf.compiler.fixtures import FIXTURE_HOLDOUT_LOCK, ops_sql_incident_bundle
+    from nl2vf.compiler.pipeline import compile_incident
+    from nl2vf.compiler.plan import GradingProfile, TaskPlan
+
+    with tempfile.TemporaryDirectory(prefix="nl2vf-fresh-") as scratch:
+        outcome = compile_incident(
+            ops_sql_incident_bundle(),
+            harness=HARNESS,
+            out_dir=Path(scratch),
+            holdout_lock_path=FIXTURE_HOLDOUT_LOCK,
+            profile=GradingProfile.SHARED_WORKSPACE,
+            research_log=None,
+        )
+        assert outcome.package_dir is not None
+        return [
+            (path.name, TaskPlan.model_validate_json(path.read_text(encoding="utf-8")))
+            for path in sorted(Path(outcome.package_dir).glob("*/plans/*.json"))
+        ]
+
+
+FRESH_PLANS = _freshly_compiled_plans()
+
+
+@pytest.mark.parametrize("name_and_plan", FRESH_PLANS, ids=lambda item: item[0])
+def test_a_freshly_compiled_task_carries_all_five_surfaces(name_and_plan) -> None:
+    """The compiler, not the artifact. Red the moment the compiler stops carrying a surface.
+
+    Without this, removing ``pre_tool_validators=...`` from the compiler would leave every
+    invariant-1 test green until someone happened to recompile -- and "recompile before
+    trusting the test" is not a property.
+    """
+    name, plan = name_and_plan
+    missing = uncarried_surfaces(plan)
+    assert not missing, f"freshly compiled {name} omits invariant-1 surface(s): {missing}"
+
+
+@pytest.mark.parametrize("name_and_plan", FRESH_PLANS, ids=lambda item: item[0])
+def test_a_freshly_compiled_tasks_enforced_surfaces_equal_the_artifact(name_and_plan) -> None:
+    """And byte-for-byte against ``harness_spec.yaml``, from the compiler's live output."""
+    name, plan = name_and_plan
+    assert enforced_surface(plan) == harness_enforced_surface(HARNESS), (
+        f"freshly compiled {name}'s enforced surfaces differ from harness_spec.yaml"
+    )
+
+
+@pytest.mark.parametrize("name_and_plan", FRESH_PLANS, ids=lambda item: item[0])
+def test_a_freshly_compiled_tasks_shown_surface_equals_productions(name_and_plan) -> None:
+    """The SHOWN surfaces, also bound to a fresh compile rather than the committed artifact.
+
+    This closes the last corner of the stale-artifact mask. The byte-identity test below
+    reads ``compiled_tasksets/``, so a change to the system-prompt renderer stays invisible
+    until someone recompiles -- the identical weakness an auditor identified for the two
+    enforced surfaces, still open for the other three. Both halves are needed: that one
+    proves the shipped artifact is right, this one proves the compiler is.
+
+    Measured consequence: with this in place, deleting the recipe's exemplar renderer fails
+    four tests rather than three. The missing fourth was not a miscount on anyone's part --
+    it was a guard that did not exist.
+    """
+    name, plan = name_and_plan
+    from workloads.ops_sql_agent.agent import render_model_surface
+
+    assert model_facing_surface(plan) == render_model_surface(HARNESS), (
+        f"freshly compiled {name}'s model-facing surface differs from what production "
+        f"renders from the same harness_spec.yaml"
+    )
+    assert "# Worked examples" in plan.system_prompt, (
+        f"freshly compiled {name} omits the rendered exemplars, so Variant B3's exemplar "
+        f"mutations would be inert on the compiled holdout"
+    )
 
 
 def test_the_guard_covers_every_surface_invariant_1_enumerates() -> None:

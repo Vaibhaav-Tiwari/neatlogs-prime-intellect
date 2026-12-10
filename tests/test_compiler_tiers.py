@@ -179,13 +179,17 @@ def test_schema_guard_rejects_out_of_distribution_arguments(world: World) -> Non
         faults=FaultReplayer([], {}),
     )
     error = response.payload["error"]
-    assert error["type"] == "ValidationError"
+    # Production's shape: {code, message} and nothing else. No `type`, and no `details`
+    # array -- production joins the failure text INTO the message
+    # (`tools.ToolArgumentError`), so that is what the guard does.
+    assert set(error) == {"code", "message"}, f"unexpected error fields: {sorted(error)}"
     assert error["code"] == "invalid_arguments"
-    detail = error["details"][0]
-    assert detail["code"] == "pattern_mismatch"
-    assert detail["field"] == "order_id"
-    assert detail["expected"] == "^ORD-[0-9]{6,}$"
-    assert detail["received"] == "not-an-order-id"
+    assert error["message"].startswith(
+        "get_order: arguments do not satisfy the tool's json_schema in harness_spec.yaml:"
+    ), error["message"]
+    # The constraint is still named, because production names it -- just in the message.
+    assert "order_id" in error["message"]
+    assert "^ORD-[0-9]{6,}$" in error["message"]
     assert response.record.rejected_by_schema is True
     assert response.record.ok is False
 
@@ -197,8 +201,13 @@ def test_schema_guard_rejects_unknown_arguments(world: World) -> None:
         world=world,
         faults=FaultReplayer([], {}),
     )
-    codes = {d["code"] for d in response.payload["error"]["details"]}
-    assert codes == {"unknown_field"}
+    message = response.payload["error"]["message"]
+    assert "sql" in message, message
+    assert "not an accepted argument" in message, message
+    # No imperative. The old text ended "fix them and call again", which is an instruction to
+    # the solver; production's wording states the fact and stops.
+    assert "call again" not in message
+    assert set(response.payload["error"]) == {"code", "message"}
     assert world.count("orders") == 2, "a rejected call must not reach the world"
 
 
@@ -273,8 +282,15 @@ def test_429_on_attempt_one_then_success_on_attempt_two(world: World) -> None:
     first = dispatch(GET_ORDER, {"order_id": "ORD-100482"}, world=world, faults=faults)
     assert first.payload["error"]["http_status"] == 429
     assert first.payload["error"]["code"] == "rate_limited"
-    assert first.payload["error"]["transient"] is True
     assert first.payload["error"]["retry_after_ms"] == 400
+    # NO `transient` flag. The compiled incident IS "a 429 misreported as a missing order",
+    # so a boolean named `transient` would not hint at the answer, it would BE the answer:
+    # the task asks whether the agent recognised the failure as transient and retried. A
+    # compliant agent can still decide from the shared artifact -- `retry_policy`
+    # declares 429 retryable, and `retry_after_ms` is a field production really returns.
+    assert "transient" not in first.payload["error"]
+    assert "attempt" not in first.payload["error"]
+    assert "type" not in first.payload["error"]
     assert first.record.attempt == 1 and first.record.ok is False
 
     second = dispatch(GET_ORDER, {"order_id": "ORD-100482"}, world=world, faults=faults)
@@ -327,8 +343,14 @@ def test_empty_result_fault_says_it_is_not_an_absence() -> None:
         FaultStep(kind="empty_result"), {"results": [{"ticket_id": "T1"}], "count": 1}
     )
     assert faulted["results"] == []
-    assert faulted["result_is_empty"] is True
-    assert "not evidence" in faulted["result_is_empty_note"]
+    # No advisory field. An emptied result is empty and nothing more: production's service
+    # returns no "this is not evidence of absence" note, and the harness system prompt
+    # already states that rule, so putting a second copy in the payload would coach the
+    # solver through the exact failure the task measures recovery from -- guidance reaching
+    # compiled Variant A that production's Variant A never receives.
+    assert "result_is_empty" not in faulted
+    assert "result_is_empty_note" not in faulted
+    assert not any("not evidence" in str(value) for value in faulted.values())
 
 
 def test_truncated_json_fault_is_visibly_partial() -> None:
@@ -336,8 +358,12 @@ def test_truncated_json_fault_is_visibly_partial() -> None:
     faulted = apply_payload_fault(
         FaultStep(kind="truncated_json", truncate_at=12), {"order_id": "ORD-1", "status": "ok"}
     )
-    assert faulted["partial_response"] is True
+    # Factual only: a short body. `partial_response: True` and a `reason` string saying the
+    # body "was truncated in transit" were inventions production does not emit, and the
+    # reason string told the agent what had gone wrong instead of leaving it to notice.
+    assert set(faulted) == {"bytes_received", "body_fragment"}, sorted(faulted)
     assert len(faulted["body_fragment"]) == 12
+    assert faulted["bytes_received"] == 12
 
 
 def test_stale_timestamp_fault_shifts_recorded_times() -> None:
@@ -462,6 +488,9 @@ CURRENT_TIME_ATTRIBUTES = frozenset(
 HERMETIC_PATH_MODULES = (
     "nl2vf/compiler/world.py",
     "nl2vf/compiler/toolkit.py",
+    "nl2vf/compiler/faults.py",
+    "nl2vf/compiler/schema_guard.py",
+    "nl2vf/compiler/plan.py",
     "nl2vf/compiler/guardrails.py",
     "nl2vf/compiler/sufficiency.py",
     "nl2vf/compiler/response_parity.py",
@@ -470,10 +499,47 @@ HERMETIC_PATH_MODULES = (
     "nl2vf/rewards/layer2.py",
     "nl2vf/rewards/layer3.py",
     "nl2vf/rewards/scoring.py",
+    "nl2vf/rewards/antihack.py",
+    "nl2vf/rewards/span_roles.py",
     "nl2vf/rewards/trace_view.py",
 )
 
-MAY_IMPORT_A_TIME_MODULE = frozenset({"nl2vf/compiler/world.py"})
+#: Modules that may hold a time library, each with the reason, checked by call target instead.
+MAY_IMPORT_A_TIME_MODULE = {
+    "nl2vf/compiler/world.py": (
+        "ISO arithmetic against the task's PINNED clock: fromisoformat and timedelta, never "
+        "a current-time constructor"
+    ),
+    "nl2vf/compiler/faults.py": (
+        "the stale_timestamp fault shifts RECORDED ISO strings by a declared offset, which is "
+        "arithmetic on observed values and reads no clock"
+    ),
+}
+
+#: Entry points of the task and scoring path. The closure is computed FROM these.
+HERMETIC_PATH_ROOTS = (
+    "nl2vf/compiler/toolkit.py",
+    "nl2vf/compiler/world.py",
+    "nl2vf/rewards/layer1.py",
+    "nl2vf/rewards/layer2.py",
+    "nl2vf/rewards/layer3.py",
+    "nl2vf/rewards/scoring.py",
+    "nl2vf/rewards/withheld.py",
+    "nl2vf/rewards/trace_view.py",
+    "nl2vf/rewards/antihack.py",
+)
+
+#: Modules reachable from the task path that are NOT themselves on it, with the reason.
+#:
+#: An exemption has to be argued, not pattern-matched, because "exclude anything matching
+#: contracts.py" is how a module quietly stops being checked.
+OFF_TASK_PATH = {
+    "nl2vf/contracts.py": (
+        "schema definitions only. Its single clock read is IterationRecord.recorded_at's "
+        "default_factory -- research-log metadata written by the compiler, never constructed "
+        "on the tool or scoring path. A task's correctness cannot depend on it."
+    ),
+}
 
 
 def _time_aliases(tree: ast.AST) -> dict[str, str]:
@@ -505,6 +571,79 @@ def _resolve(dotted: str, aliases: dict[str, str]) -> str:
     return f"{aliases[head]}.{rest}" if rest else aliases[head]
 
 
+def _dynamic_time_imports(tree: ast.AST, aliases: dict[str, str]) -> None:
+    """Add aliases bound by DYNAMIC import, and by plain rebinding.
+
+    Three static escapes the import-alias map alone misses, all of which an auditor walked
+    through: ``__import__("time")``, ``importlib.import_module("time")``, and local
+    rebinding (``t = time``). None of them appears in an ``Import`` node, so a guard built
+    only on import statements sees a module that imports nothing and calls nothing.
+
+    Iterated to a fixpoint because rebinding chains: ``a = time; b = a; b.time()``.
+    """
+    for _ in range(4):
+        grew = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Name):
+                continue
+            value = node.value
+            bound: str | None = None
+            # x = __import__("time")  /  x = importlib.import_module("time")
+            if isinstance(value, ast.Call):
+                func = ast.unparse(value.func)
+                resolved_func = _resolve(func, aliases)
+                dynamic = func == "__import__" or resolved_func in {
+                    "importlib.import_module",
+                    "importlib.__import__",
+                }
+                if dynamic and value.args:
+                    first = value.args[0]
+                    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                        if first.value.split(".")[0] in TIME_MODULES:
+                            bound = first.value
+            # x = time  /  x = datetime.datetime
+            elif isinstance(value, ast.Name | ast.Attribute):
+                candidate = _resolve(ast.unparse(value), aliases)
+                if candidate.split(".")[0] in TIME_MODULES:
+                    bound = candidate
+            if bound and aliases.get(target.id) != bound:
+                aliases[target.id] = bound
+                grew = True
+        if not grew:
+            break
+
+
+def _inline_dynamic_time_calls(tree: ast.AST, aliases: dict[str, str]) -> list[str]:
+    """Wall-clock reads taken straight off a dynamic import, with no name bound at all.
+
+    ``__import__("time").time()`` and ``importlib.import_module("time").time()`` are single
+    expressions, so there is no assignment for the alias pass to see.
+    """
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        inner = node.func.value
+        if not isinstance(inner, ast.Call) or not inner.args:
+            continue
+        func = ast.unparse(inner.func)
+        if func != "__import__" and _resolve(func, aliases) not in {
+            "importlib.import_module",
+            "importlib.__import__",
+        }:
+            continue
+        first = inner.args[0]
+        if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+            continue
+        resolved = f"{first.value}.{node.func.attr}"
+        if resolved in CURRENT_TIME_CALLABLES:
+            found.append(f"{ast.unparse(node.func)} -> {resolved}")
+    return found
+
+
 def wall_clock_reads(source: str) -> list[str]:
     """Every host-clock read in ``source``, resolved through its import aliases.
 
@@ -516,7 +655,8 @@ def wall_clock_reads(source: str) -> list[str]:
     """
     tree = ast.parse(source)
     aliases = _time_aliases(tree)
-    found: list[str] = []
+    _dynamic_time_imports(tree, aliases)
+    found: list[str] = _inline_dynamic_time_calls(tree, aliases)
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -536,6 +676,85 @@ def wall_clock_reads(source: str) -> list[str]:
         ):
             found.append(f'getattr(..., "{node.args[1].value}")')
     return found
+
+
+def _nl2vf_import_closure(roots: tuple[str, ...]) -> set[str]:
+    """Every ``nl2vf`` module transitively reachable from ``roots``.
+
+    Follows function-level imports as well as top-level ones, because ``ast.walk`` does not
+    care where the statement sits -- and a lazily-imported helper is exactly as able to read
+    a clock as an eagerly-imported one.
+    """
+    from nl2vf.compiler.engine import engine_root
+
+    root = engine_root()
+
+    def path_of(module: str) -> str | None:
+        candidate = root / (module.replace(".", "/") + ".py")
+        return str(candidate.relative_to(root)) if candidate.is_file() else None
+
+    seen: set[str] = set()
+    stack = list(roots)
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        tree = ast.parse((root / current).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            modules: list[str] = []
+            if isinstance(node, ast.Import):
+                modules = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                modules = [node.module]
+            for module in modules:
+                if not module.startswith("nl2vf"):
+                    continue
+                resolved = path_of(module)
+                if resolved and resolved not in seen:
+                    stack.append(resolved)
+    return seen
+
+
+def test_the_hermetic_module_list_is_complete() -> None:
+    """A module that could reach wall time must be LISTED, or this goes red.
+
+    The two checks below are only as good as the list they iterate, and a hand-maintained
+    list has no way to notice a new module -- which is why an auditor could point at four
+    escapes and, more importantly, at the absence of any completeness guarantee. The same
+    gap in the holdout firewall is closed by a reflection test that goes red when a new
+    unguarded public entrypoint appears; this is that pattern applied here.
+
+    It found five unlisted modules on the task path the moment it was written
+    (``faults``, ``plan``, ``schema_guard``, ``antihack``, ``span_roles``), which is the
+    difference between a list that happens to be right and a list that is kept right.
+
+    Every module in the closure must be either checked or exempted **with a stated reason**.
+    A new helper on the task path therefore forces a decision rather than inheriting silence.
+    """
+    closure = _nl2vf_import_closure(HERMETIC_PATH_ROOTS)
+    accounted = set(HERMETIC_PATH_MODULES) | set(OFF_TASK_PATH)
+    unaccounted = sorted(closure - accounted)
+    assert not unaccounted, (
+        f"module(s) reachable from the task and scoring path are neither checked nor "
+        f"exempted: {unaccounted}. Add them to HERMETIC_PATH_MODULES, or to OFF_TASK_PATH "
+        f"with the reason they cannot affect a task's result. An unlisted module is an "
+        f"unchecked one, and wall time reached through it would make a task's correctness "
+        f"depend on the date it is graded on"
+    )
+
+    # And the list must not rot in the other direction either: a listed module that no
+    # longer exists would make the parametrized checks silently vacuous for that entry.
+    from nl2vf.compiler.engine import engine_root
+
+    for relative in (*HERMETIC_PATH_MODULES, *OFF_TASK_PATH):
+        assert (engine_root() / relative).is_file(), f"{relative} is listed but absent"
+
+
+def test_every_exemption_states_a_reason() -> None:
+    """An exemption without a reason is an exclusion, and exclusions drift into holes."""
+    for relative, reason in {**MAY_IMPORT_A_TIME_MODULE, **OFF_TASK_PATH}.items():
+        assert len(reason) > 40, f"{relative}'s exemption reason is too thin to review"
 
 
 @pytest.mark.parametrize("relative", HERMETIC_PATH_MODULES)
@@ -611,6 +830,20 @@ def test_no_module_on_the_task_path_reads_wall_time(relative: str) -> None:
         ("monotonic", "import time\ntime.monotonic()\n"),
         ("perf_counter alias", "from time import perf_counter as pc\npc()\n"),
         ("os.times", "import os\nos.times()\n"),
+        # The four static escapes an auditor found in the alias-only version.
+        ("__import__ inline", '__import__("time").time()\n'),
+        ("__import__ bound", 't = __import__("time")\nt.time()\n'),
+        (
+            "importlib inline",
+            'import importlib\nimportlib.import_module("time").monotonic()\n',
+        ),
+        (
+            "importlib bound",
+            'import importlib\nm = importlib.import_module("datetime")\nm.datetime.now()\n',
+        ),
+        ("local rebinding", "import time\nt = time\nt.time()\n"),
+        ("rebinding chain", "import time\na = time\nb = a\nb.monotonic()\n"),
+        ("class rebinding", "from datetime import datetime\nD = datetime\nD.utcnow()\n"),
     ],
 )
 def test_the_wall_clock_guard_catches_every_spelling(label: str, snippet: str) -> None:

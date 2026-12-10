@@ -261,6 +261,100 @@ def test_no_withheld_file_is_installed_under_the_interpreter_prefix() -> None:
             )
 
 
+def _solver_reachable_files(package: Path) -> list[Path]:
+    """Every file a solver can read, by walking the reachable roots -- not a curated glob.
+
+    This is the distinction the first version of this module got wrong, and it was an
+    anti-cheat hole rather than an oversight. The content scan ran over ``plans/*.json`` and
+    the filename scan over a single hardcoded name, so an expected-state fixture placed under
+    a NEUTRAL filename anywhere else in the module directory was read by neither -- and all
+    twenty placement tests passed with one planted. Since ``SUPPORTS_TASK_IMAGES`` is False,
+    Layer 2 is protected *only* by placement, so a gap here is a direct hole in Gate 2B: a
+    solver could read its way to a pass and the reward would look earned.
+
+    A path glob encodes a guess about where withheld material would be. The whole threat is
+    material somewhere nobody guessed, so the enumeration has to be "everything reachable",
+    with the filter applied to content rather than to the path.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    return [path for path in module_dir.rglob("*") if path.is_file()]
+
+
+def _withheld_markers_in(path: Path) -> list[str]:
+    """Withheld-content markers present in a file, read as bytes so extension is irrelevant.
+
+    Binary-safe and name-blind on purpose: a fixture named ``cache.bin`` or ``notes.txt`` is
+    exactly as readable to a shell-capable solver as one named ``private_tests.py``.
+    """
+    try:
+        blob = path.read_bytes()
+    except OSError:  # pragma: no cover - unreadable file is not solver-reachable either
+        return []
+    return [marker for marker in WITHHELD_CONTENT_MARKERS if marker.encode() in blob]
+
+
+def test_no_solver_reachable_file_contains_withheld_content_whatever_its_name(
+    package: Path,
+) -> None:
+    """Every reachable file, scanned by CONTENT -- the hole an auditor walked through.
+
+    Red first, against the auditor's own planted fixture: an expected-state file under a
+    neutral name inside the module directory, carrying `layer2_assertions`, `holds_when` and
+    the gold refund amount. The previous checks passed with it in place, because one scanned
+    only `plans/*.json` and the other matched only the literal name `private_tests.py`.
+    """
+    offenders = {
+        str(path.relative_to(package)): markers
+        for path in _solver_reachable_files(package)
+        if (markers := _withheld_markers_in(path))
+    }
+    assert not offenders, (
+        f"solver-reachable file(s) carry withheld Layer 2 content: {offenders}. Layer 2 is "
+        f"protected by PLACEMENT only (SUPPORTS_TASK_IMAGES is False), so this is a Gate 2B "
+        f"hole: a solver could read the expected end state and manufacture a pass"
+    )
+
+
+def test_the_content_scan_catches_a_fixture_under_a_neutral_filename(
+    package: Path, tmp_path: Path
+) -> None:
+    """The guard, observed catching exactly what defeated its predecessor.
+
+    Reproduces the auditor's fixture rather than paraphrasing it: a neutral filename, inside
+    the module directory, containing the two predicate markers and the gold amount. A guard
+    that has never been observed catching its own bypass is not yet known to be a guard --
+    and this one has a bypass on record.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    planted = module_dir / "reference_values.txt"
+    planted.write_text(
+        '{"layer2_assertions": [{"holds_when": {"op": "world_column_equals", '
+        '"value": 4999}}]}',
+        encoding="utf-8",
+    )
+    try:
+        markers = _withheld_markers_in(planted)
+        assert "layer2_assertions" in markers and "holds_when" in markers, (
+            "the planted fixture must actually be detectable, or this test proves nothing"
+        )
+        offenders = [
+            path
+            for path in _solver_reachable_files(package)
+            if _withheld_markers_in(path)
+        ]
+        assert planted in offenders, (
+            "the content scan did not reach a plausibly-named file inside the module "
+            "directory -- which is the exact bypass that defeated the path-glob version"
+        )
+    finally:
+        planted.unlink()
+
+    # And the scan must be clean again once it is removed, or it would be reporting itself.
+    assert not [
+        path for path in _solver_reachable_files(package) if _withheld_markers_in(path)
+    ]
+
+
 def test_the_solver_visible_plans_carry_no_withheld_material(package: Path) -> None:
     """``plans/`` is solver-visible by design, so what it contains is a disclosure decision.
 

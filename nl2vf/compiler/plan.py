@@ -683,13 +683,6 @@ class ToolBinding(PlanModel):
             "clock, which is the observable route to 'now'."
         ),
     )
-    empty_result_is_not_absence: bool = Field(
-        default=False,
-        description=(
-            "SEARCH only: annotate an empty result so the typed payload says so explicitly, "
-            "instead of letting the agent read [] as a confirmed negative."
-        ),
-    )
 
     @model_validator(mode="after")
     def _kind_has_what_it_needs(self) -> ToolBinding:
@@ -726,8 +719,6 @@ class ToolBinding(PlanModel):
             raise ValueError(f"ToolBinding(kind={self.kind.value!r}) requires `path_argument`")
         if self.kind is ToolBindingKind.WRITE_FILE and not self.content_argument:
             raise ValueError("ToolBinding(kind='write_file') requires `content_argument`")
-        if self.empty_result_is_not_absence and self.kind is not ToolBindingKind.SEARCH:
-            raise ValueError("`empty_result_is_not_absence` only applies to kind='search'")
         unknown_gates = set(self.embed_conditions) - set(self.embed)
         if unknown_gates:
             raise ValueError(

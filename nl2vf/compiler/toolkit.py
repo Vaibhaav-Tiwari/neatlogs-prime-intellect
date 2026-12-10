@@ -144,15 +144,19 @@ def dispatch(
     # --- Tier 3 ---------------------------------------------------------------------
     failures = validate_arguments(schema, with_defaults)
     if failures:
+        # Production's wording, verbatim from `workloads.ops_sql_agent.tools`'
+        # `ToolArgumentError`: the per-failure detail goes INSIDE the message, which is what
+        # production does, rather than into a `details` array production never emits. The old
+        # text -- "rejected N argument problem(s); fix them and call again" -- was an
+        # instruction to the solver, and the instruction is the part that does not belong.
         payload: dict[str, JsonValue] = {
             "error": {
-                "type": "ValidationError",
                 "code": "invalid_arguments",
                 "message": (
-                    f"{contract.name} rejected {len(failures)} argument problem(s); fix them "
-                    f"and call again"
+                    f"{contract.name}: arguments do not satisfy the tool's json_schema in "
+                    f"harness_spec.yaml: "
+                    + "; ".join(failure.message for failure in failures)
                 ),
-                "details": [failure.as_payload() for failure in failures],
             }
         }
         return ToolResponse(
@@ -174,17 +178,15 @@ def dispatch(
             contract.name, dict(with_defaults), list(calls or [])
         )
         if rejection is not None:
+            # `on_violation` verbatim from harness_spec.yaml and nothing else. The
+            # production agent is told exactly that text, so a compiled solver told anything
+            # more is facing a different harness. The validator name and the failing-clause
+            # detail stay on the CallRecord, where Layer 2 reads them, rather than in the
+            # payload, where they would be extra explanation the production agent never gets.
             payload = {
                 "error": {
-                    "type": "ValidationError",
                     "code": "pre_tool_validator_blocked",
-                    # Verbatim from harness_spec.yaml. The production agent is told exactly
-                    # this, so a compiled solver told anything else is facing a different
-                    # harness -- which is what invariant 1 forbids.
                     "message": rejection.message,
-                    "validator": rejection.validator,
-                    "detail": rejection.detail,
-                    "transient": False,
                 }
             }
             return ToolResponse(
@@ -237,12 +239,12 @@ def dispatch(
     try:
         payload = _execute(contract.binding, with_defaults, world=world)
     except AppendOnlyViolation as exc:
-        payload = _typed_error("AppendOnlyError", "append_only_table", str(exc))
+        payload = _service_error("append_only_table", str(exc))
     except WorldError as exc:
         # A structural mismatch between the plan and the world is a compiler bug, but it
         # must surface as a typed error rather than killing the rollout, so the gauntlet
         # records it against the task instead of losing the run.
-        payload = _typed_error("UpstreamStateError", "world_error", str(exc))
+        payload = _service_error("world_error", str(exc))
 
     errored = "error" in payload
     if outcome.applied and outcome.step is not None and not errored:
@@ -295,19 +297,14 @@ def _read_one(
     }
     missing = [name for _, name in binding.key_columns.items() if arguments.get(name) is None]
     if missing:
-        return _typed_error(
-            "ValidationError",
-            "missing_key",
-            f"cannot look up a record without {missing}",
-        )
+        return _service_error("missing_key", f"cannot look up a record without {missing}")
     assert binding.table is not None  # guaranteed by ToolBinding validation
     rows = world.select(binding.table, where=where, limit=1)
     if not rows:
-        return _typed_error(
-            "NotFoundError",
-            "not_found",
-            f"no {_singular(binding.table)} matches {where}",
-            extra={"searched": _jsonable(where)},
+        # No `searched` echo: production's not-found error is code + message, and repeating
+        # the agent's own lookup keys back to it is a field production does not emit.
+        return _service_error(
+            "not_found", f"no {_singular(binding.table)} matches {where}"
         )
     row = dict(rows[0])
     embedded: dict[str, list[dict[str, Any]]] = {}
@@ -400,14 +397,6 @@ def _search(binding: ToolBinding, arguments: dict[str, Any], world: World) -> di
         "query": query,
     }
     _attach_clock(binding, arguments, payload, world)
-    if not rows and binding.empty_result_is_not_absence:
-        # The harness's own system prompt forbids reading [] as a confirmed negative, so
-        # the world says so in the payload rather than leaving it to the model's judgement.
-        payload["result_is_empty"] = True
-        payload["result_is_empty_note"] = (
-            "no records matched this query; this is not evidence that no such record exists. "
-            "Widen the query or say explicitly that the search returned nothing."
-        )
     return payload
 
 
@@ -486,8 +475,8 @@ def _read_file(
     assert binding.path_argument is not None
     path = str(arguments.get(binding.path_argument) or "")
     if not world.file_exists(path):
-        return _typed_error(
-            "NotFoundError", "file_not_found", f"no such file in the workspace: {path!r}"
+        return _service_error(
+            "file_not_found", f"no such file in the workspace: {path!r}"
         )
     return {"path": path, "content": world.read_file(path)}
 
@@ -516,22 +505,19 @@ def _resolve_template(template: str, arguments: dict[str, Any], stored: dict[str
     return template
 
 
-def _typed_error(
-    error_type: str,
-    code: str,
-    message: str,
-    *,
-    extra: dict[str, JsonValue] | None = None,
-) -> dict[str, JsonValue]:
-    body: dict[str, JsonValue] = {
-        "type": error_type,
-        "code": code,
-        "message": message,
-        "transient": False,
-    }
-    if extra:
-        body.update(extra)
-    return {"error": body}
+def _service_error(code: str, message: str) -> dict[str, JsonValue]:
+    """An error body shaped exactly as production shapes one: ``{code, message}``.
+
+    Production's ``services.py`` ``_error`` emits a stable ``code`` and a ``message``, plus
+    ``retry_after_ms`` where the failure has one. It emits no ``type`` and no ``transient``.
+
+    Both of those were inventions here, and ``transient`` was the damaging one -- the
+    compiled incident *is* "a 429 misreported as a missing order", so a boolean naming the
+    failure as transient handed the solver the answer to the question being scored. They are
+    gone, and the shape is production's, so the only way to add a field now is to add it to
+    production too.
+    """
+    return {"error": {"code": code, "message": message}}
 
 
 def _singular(table: str) -> str:
