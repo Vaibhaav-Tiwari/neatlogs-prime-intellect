@@ -1,0 +1,72 @@
+{
+ "triage_id": "99178c6c-a7e9-4832-bd4b-50902c48b044",
+ "title": "claude-code Bash tool calls fail on unsplit multi-word $A/$E variables and mask cleanup failures with tail",
+ "status": "draft",
+ "severity": "medium",
+ "category": "",
+ "triage_label": "tool_contract_misuse",
+ "workflow_name": "claude-code",
+ "source": "neatlogs_agent",
+ "thread_id": "f5a5de51-dec9-56f0-9586-5d027d10a7df",
+ "root_cause": "In two of the four linked traces, `claude-code` `Bash` tool calls stored a multi-word `env -u AO_SESSION_ID -u AO_BROWSER_CAPABILITY ...` command prefix in a scalar variable (`$A` or `$E`) and invoked it unquoted, causing the shell to treat the whole string as one executable path and fail with `(eval):1: no such file or directory` ({{trace:ca16364dcc3125d437fe886da8fd2e3a}}) or `(eval):1: command not found` ({{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC)), whereas inline `env -u` calls in those same traces ran. In {{trace:ca16364dcc3125d437fe886da8fd2e3a}}, piping the failing cleanup commands through `tail` masked the non-zero exit status so execution continued without killing `standalone-1` via `aob.sh`, while in {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC) the step failed with exit code 1. Root cause is not established\u2014whether the underlying `Bash` wrapper runs `zsh` without `SH_WORD_SPLIT` or lacks prompt guidance, and how many of the 701 runs were affected\u2014because the `OrchestratorInc/agent-orchestrator` and `claude-code` repositories are inaccessible here and archive coverage was incomplete; the other two linked traces reflect an unrelated `grep` to `rg` error.",
+ "evidence_reasoning": "### Confirmed Findings\n- **Unsplit scalar `$A` variable and `| tail` exit-code masking:** See {{trace:ca16364dcc3125d437fe886da8fd2e3a}}, span 1cea5744e3cdd8ce. The complete `Bash` input ran `cd /tmp; A=\"env -u AO_SESSION_ID -u AO_BROWSER_CAPABILITY /tmp/ao-9924-tools/aob.sh\"; $A session kill standalone-1 2>&1 | tail -1; $A stop 2>&1 | tail -2`. Its complete JSON output (`parses_as_json: true`, `interrupted: false`) recorded `(eval):1: no such file or directory: env -u AO_SESSION_ID -u AO_BROWSER_CAPABILITY /tmp/ao-9924-tools/aob.sh` twice without surfacing a tool error because `| tail` exited 0, leaving `session kill standalone-1` and `stop` unexecuted in that span; execution later continued with manual `kill -KILL` calls (see {{trace:ca16364dcc3125d437fe886da8fd2e3a}}, `span 066c27b23097583d`) and a tmux relaunch (see {{trace:ca16364dcc3125d437fe886da8fd2e3a}}, `span 6980fed65dfb6cd9`).\n- **Unsplit scalar `$E` variable causing `command not found` and step failure:** See {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC), `span e92609c8978c545e`. The complete `Bash` input set `E=\"env -u AO_SESSION_ID -u AO_BROWSER_CAPABILITY\"` and ran `$E $A send ... >/dev/null 2>&1; $E $A session wait standalone-2 --timeout 150s 2>&1 | tail -1; ... && node cdp.mjs ...`. Its `error_message` recorded `Exit code 1`, `(eval):1: command not found: env -u AO_SESSION_ID -u AO_BROWSER_CAPABILITY`, and `no target [ '[private link omitted]' ]`.\n- **Inline `env -u` invocations succeed in the same traces:** Unlike `$A` and `$E`, direct inline `env -u` commands executed `env` and `$AO` without `(eval):1:` errors in {{trace:ca16364dcc3125d437fe886da8fd2e3a}}, `span 6980fed65dfb6cd9` (`stdout: ok`), and in {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC), spans `ec1fe111e4cf26a6`, `6260783f0e0f1f2f`, and `bb729b5f0cf939d7`.\n\n### Unrelated Linked Traces\n- Two of the four linked anchor traces fail because `grep` routes to `rg` rather than unsplit `$A`/`$E` command variables: see {{trace:3a924797b5e58d1419243e6215fa65b4}} (started Dec 07, 11:08 UTC), spans `d3652e1d6b601bcf`, `22acb8b7a1c36356`, and `1cbbfc057b84fc2a`, and {{trace:c38b99996b07ea41fddf2c127b9fe2e6}} (started Dec 07, 11:06 UTC), `span 821a05fc14d3106e`. That separate issue already matches a draft in Past Suggestion History.\n\n### Uncertainties & Evidence Limits\n- **Missing source access:** `GITHUB_LIST_REPOSITORIES` only mapped `Vaibhaav-Tiwari/neatlogs-hack`, so the `OrchestratorInc/agent-orchestrator` and `claude-code` repositories could not be read to establish the `Bash` tool's `(eval)` wrapper, active shell options (`SH_WORD_SPLIT`, `pipefail`), or existing prompt rules.\n- **Unverified incidence and truncated trace spans:** Four spans in {{trace:ca16364dcc3125d437fe886da8fd2e3a}} and 37 spans in {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC) were truncated in the evidence bundle, and `search_trace_archives` coverage was incomplete, so the reported 2-of-701 run count and final cleanup status of `standalone-1` and `standalone-2` remain unverified. Detection signals (`Execution Failed (6x)`, `Bash .zshenv Job Table or Recursion Limit Exceeded (1x)`) lacked span coordinates, detection evidence was unavailable for {{trace:ca16364dcc3125d437fe886da8fd2e3a}}, and the workflow `error_rate` (`1.8`) is outside 0\u20131 and treated as unavailable.",
+ "recommended_action": {
+  "title": "Audit full trace spans and add stdout/error detection for masked (eval):1: command-variable failures",
+  "steps": [
+   {
+    "type": "step",
+    "title": "**Inspect the truncated spans of the two affected traces:** Open the remaining 4 spans of {{trace:ca16364dcc3125d437fe886da8fd2e3a}} and 37 spans of {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC) in the trace store to confirm whether `aob.sh session kill standalone-1`, `aob.sh stop`, or `standalone-2` cleanup succeeded in a later turn or remained incomplete.",
+    "content": "",
+    "code_location": ""
+   },
+   {
+    "type": "step",
+    "title": "**Add a detection rule matching `(eval):1:` output and error strings:** Configure a `claude-code` detection rule on `Bash` spans matching `output.stdout` or `error_message` against `(eval):1: (command not found|no such file or directory): env -u` so `| tail` masking (as in {{trace:ca16364dcc3125d437fe886da8fd2e3a}}, `span 1cea5744e3cdd8ce`) is surfaced alongside exit-code-1 failures.",
+    "content": "",
+    "code_location": ""
+   },
+   {
+    "type": "step",
+    "title": "**Measure true incidence across indexed traces before changing prompts or wrappers:** Query indexed `claude-code` traces with the `(eval):1:` pattern\u2014and compare against inline `env -u` spans\u2014to separate `$A`/`$E` variable failures from unrelated `grep` to `rg` errors and establish scope before proposing shell-wrapper or prompt edits in external repositories not mapped here.",
+    "content": "",
+    "code_location": ""
+   }
+  ],
+  "verification": [
+   "**Verify cleanup outcome in truncated spans:** Inspect the unviewed spans of {{trace:ca16364dcc3125d437fe886da8fd2e3a}} and {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC); finding a later successful `aob.sh session kill` / `stop` confirms recovery, whereas absence of those calls confirms cleanup remained skipped.",
+   "**Verify detection rule specificity against the four anchor traces:** Test the `(eval):1: (command not found|no such file or directory): env -u` rule against the four anchor traces and confirm it triggers on {{trace:ca16364dcc3125d437fe886da8fd2e3a}} (`span 1cea5744e3cdd8ce`) and {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC, `span e92609c8978c545e`) while excluding {{trace:3a924797b5e58d1419243e6215fa65b4}} (started Dec 07, 11:08 UTC) and {{trace:c38b99996b07ea41fddf2c127b9fe2e6}} (started Dec 07, 11:06 UTC).",
+   "**Confirm symptom isolation via inline `env -u` spans:** Verify in {{trace:ca16364dcc3125d437fe886da8fd2e3a}} (`span 6980fed65dfb6cd9`) and {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC, spans `ec1fe111e4cf26a6`, `6260783f0e0f1f2f`, `bb729b5f0cf939d7`) that inline `env -u` invocations succeed, distinguishing unsplit scalar variable expansion from a missing `env` or `aob.sh` binary."
+  ],
+  "risk_assessment": "- **Read-only trace audit:** Zero runtime risk; inspecting truncated spans and comparing inline `env -u` spans does not alter agent behavior.\n- **Adding a `(eval):1:` detection rule:** Low false-positive risk when scoped to `(eval):1: (command not found|no such file or directory): env -u`, though unindexed archive gaps may still limit historical recall.\n- **Deferring shell-wrapper or prompt edits:** Prevents breaking existing `claude-code` pipelines before the inaccessible `Bash` wrapper and `OrchestratorInc/agent-orchestrator` instructions can be verified.",
+  "rollback_plan": "If the `(eval):1:` trace detection rule creates noisy alerts, disable or remove the rule in the observability configuration; no runtime agent prompts or shell settings are changed by this diagnostic step."
+ },
+ "recommended_action_md": "## Recommended action\n\n### Audit full trace spans and add stdout/error detection for masked (eval):1: command-variable failures\n\n**Steps**\n\n1. **Inspect the truncated spans of the two affected traces:** Open the remaining 4 spans of {{trace:ca16364dcc3125d437fe886da8fd2e3a}} and 37 spans of {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC) in the trace store to confirm whether `aob.sh session kill standalone-1`, `aob.sh stop`, or `standalone-2` cleanup succeeded in a later turn or remained incomplete.\n2. **Add a detection rule matching `(eval):1:` output and error strings:** Configure a `claude-code` detection rule on `Bash` spans matching `output.stdout` or `error_message` against `(eval):1: (command not found|no such file or directory): env -u` so `| tail` masking (as in {{trace:ca16364dcc3125d437fe886da8fd2e3a}}, `span 1cea5744e3cdd8ce`) is surfaced alongside exit-code-1 failures.\n3. **Measure true incidence across indexed traces before changing prompts or wrappers:** Query indexed `claude-code` traces with the `(eval):1:` pattern\u2014and compare against inline `env -u` spans\u2014to separate `$A`/`$E` variable failures from unrelated `grep` to `rg` errors and establish scope before proposing shell-wrapper or prompt edits in external repositories not mapped here.\n\n**Verification**\n\n- **Verify cleanup outcome in truncated spans:** Inspect the unviewed spans of {{trace:ca16364dcc3125d437fe886da8fd2e3a}} and {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC); finding a later successful `aob.sh session kill` / `stop` confirms recovery, whereas absence of those calls confirms cleanup remained skipped.\n- **Verify detection rule specificity against the four anchor traces:** Test the `(eval):1: (command not found|no such file or directory): env -u` rule against the four anchor traces and confirm it triggers on {{trace:ca16364dcc3125d437fe886da8fd2e3a}} (`span 1cea5744e3cdd8ce`) and {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC, `span e92609c8978c545e`) while excluding {{trace:3a924797b5e58d1419243e6215fa65b4}} (started Dec 07, 11:08 UTC) and {{trace:c38b99996b07ea41fddf2c127b9fe2e6}} (started Dec 07, 11:06 UTC).\n- **Confirm symptom isolation via inline `env -u` spans:** Verify in {{trace:ca16364dcc3125d437fe886da8fd2e3a}} (`span 6980fed65dfb6cd9`) and {{trace:1c45d088628e4ea7f204ba5e845eb477}} (started Dec 06, 15:07 UTC, spans `ec1fe111e4cf26a6`, `6260783f0e0f1f2f`, `bb729b5f0cf939d7`) that inline `env -u` invocations succeed, distinguishing unsplit scalar variable expansion from a missing `env` or `aob.sh` binary.\n\n**Risk assessment**\n\n- **Read-only trace audit:** Zero runtime risk; inspecting truncated spans and comparing inline `env -u` spans does not alter agent behavior.\n- **Adding a `(eval):1:` detection rule:** Low false-positive risk when scoped to `(eval):1: (command not found|no such file or directory): env -u`, though unindexed archive gaps may still limit historical recall.\n- **Deferring shell-wrapper or prompt edits:** Prevents breaking existing `claude-code` pipelines before the inaccessible `Bash` wrapper and `OrchestratorInc/agent-orchestrator` instructions can be verified.\n\n**Rollback plan**\n\nIf the `(eval):1:` trace detection rule creates noisy alerts, disable or remove the rule in the observability configuration; no runtime agent prompts or shell settings are changed by this diagnostic step.",
+ "confidence": 0.4399999976158142,
+ "confidence_factors": {
+  "expected_impact": 0.5,
+  "historical_match": 0.2,
+  "evidence_strength": 0.7,
+  "user_signal_weight": 0,
+  "detection_alignment": 0.4,
+  "pattern_consistency": 0.5
+ },
+ "linked_trace_ids": [
+  "cfd10aee6d5d785c0cd971f7dec8f6b6",
+  "4fba7a7c52c442d3fd16b3cf7f9558e0",
+  "1e02bde28fca3488f96cbbac80cabc57",
+  "d137a6aee19a38ab8c596f298fdfbdc9",
+  "1c45d088628e4ea7f204ba5e845eb477",
+  "c38b99996b07ea41fddf2c127b9fe2e6",
+  "ca16364dcc3125d437fe886da8fd2e3a",
+  "3a924797b5e58d1419243e6215fa65b4",
+  "fd109221b9e86290234ae8f9b63930c7"
+ ],
+ "cloud_agent_runs": [],
+ "accepted_by": null,
+ "accepted_at": null,
+ "resolved_by": null,
+ "resolved_at": null,
+ "resolution_note": null,
+ "created_at": "2026-12-09 10:52:56.974197+00:00",
+ "updated_at": "2026-12-09 10:52:56.974197+00:00"
+}

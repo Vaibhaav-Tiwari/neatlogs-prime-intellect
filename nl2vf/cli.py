@@ -20,6 +20,7 @@ from typing import Annotated
 import typer
 
 from nl2vf.contracts import SCHEMA_VERSION, GateId, OptimizerId, SplitName, WorkloadId
+from nl2vf.extract.split import DEFAULT_SPLIT_SEED
 from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
 from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH
 
@@ -93,11 +94,104 @@ def extract(
             "--limit", min=1, help="Max traces to pull per incident (API cap: 500/capture)."
         ),
     ] = None,
+    seed: Annotated[
+        int,
+        typer.Option(
+            "--seed",
+            help="Holdout split seed, recorded in the lock. Changing it re-partitions.",
+        ),
+    ] = DEFAULT_SPLIT_SEED,
+    seal: Annotated[
+        bool,
+        typer.Option(
+            "--seal/--no-seal",
+            help="Write holdout_lock.json. --no-seal plans the split and reports it only.",
+        ),
+    ] = True,
+    reseal: Annotated[
+        bool,
+        typer.Option(
+            "--reseal",
+            help="Overwrite an EXISTING holdout lock. Re-partitioning after a holdout result "
+            "is indistinguishable from leaking, so this must be deliberate.",
+        ),
+    ] = False,
+    allow_scenario_clusters: Annotated[
+        bool,
+        typer.Option(
+            "--allow-scenario-clusters/--triage-incidents-only",
+            help="When Neatlogs has clustered no Incident for the workflow, synthesize "
+            "incident clusters from the traces' own scenario markers.",
+        ),
+    ] = True,
 ) -> None:
     """Pull Neatlogs incidents, normalize span trees, mine controls, seal the 60/40 holdout."""
-    raise _not_implemented(
-        "Agent 2", "§5 Subsystem B (Neatlogs Ingestion, Forensic Graph & Splitter)"
+    from nl2vf.extract.freeze import plan_dataset_freeze
+    from nl2vf.extract.mcp import NeatlogsMcpClient
+    from nl2vf.extract.pipeline import ExtractionSettings, extract, write_bundles
+    from nl2vf.extract.split import HoldoutLockExistsError, seal_split
+
+    settings = ExtractionSettings(
+        workload=workload,
+        incident_ids=tuple(incident_id or ()),
+        controls_per_incident=controls_per_incident or None,
+        holdout_fraction=holdout_fraction,
+        seed=seed,
+        max_traces=limit,
+        allow_scenario_clusters=allow_scenario_clusters,
     )
+    with NeatlogsMcpClient() as client:
+        result = extract(client, settings)
+
+    written = write_bundles(result, out_dir)
+    typer.echo(
+        f"extracted {len(result.bundles)} incident(s), "
+        f"{sum(len(b.failing_traces) for b in result.bundles)} failing + "
+        f"{sum(len(b.control_traces) for b in result.bundles)} control trace(s) "
+        f"-> {out_dir}"
+    )
+    for path in written:
+        typer.echo(f"  {path}")
+    for warning in result.warnings:
+        typer.secho(f"warning: {warning}", fg=typer.colors.YELLOW)
+    for item in result.unextractable:
+        typer.secho(f"NOT extracted: {item}", fg=typer.colors.RED)
+
+    plan = result.split
+    if plan is None:
+        typer.secho(
+            "no split planned: nothing was extracted, so no holdout lock was written.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(code=1)
+
+    typer.echo(
+        f"split: {len(plan.compile_trace_ids)} compile / {len(plan.holdout_trace_ids)} holdout "
+        f"across {len(plan.strata)} stratum/strata (seed {plan.seed})"
+    )
+    if not seal:
+        typer.echo("--no-seal: holdout_lock.json NOT written.")
+        return
+
+    try:
+        lock = seal_split(plan, path=holdout_lock, reseal=reseal)
+    except HoldoutLockExistsError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"sealed {holdout_lock} digest={lock.digest}")
+
+    freeze_plan = plan_dataset_freeze(lock)
+    if freeze_dataset:
+        typer.secho(
+            "Neatlogs Dataset freezing needs a HUMAN OAuth CLI login "
+            "(`neatlogs local connect`); project keys and service accounts are rejected "
+            "(SPEC.md §9.9). Not run. Commands to run in that session:",
+            fg=typer.colors.YELLOW,
+        )
+        for line in freeze_plan.preflight:
+            typer.echo(f"  # {line}")
+        for batch in freeze_plan.batches:
+            typer.echo(f"  {batch.shell_command()}")
 
 
 @app.command(name="compile")
