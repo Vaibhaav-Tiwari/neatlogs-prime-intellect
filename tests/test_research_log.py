@@ -331,3 +331,47 @@ def test_details_does_not_excuse_a_missing_required_field() -> None:
 def test_details_rejects_non_json_values() -> None:
     with pytest.raises(ValidationError):
         record(1, details={"when": object()})
+
+
+def test_the_legacy_singular_subsystem_key_is_still_read() -> None:
+    """Entries were written against the singular key before it became a list.
+
+    This log is append-only, so refusing a well-formed historical entry would eventually
+    force a history edit — the one thing the file's guarantee forbids. Reading both spellings
+    is permanently cheaper than rewriting a record.
+    """
+    entry = IterationRecord.model_validate(
+        {
+            "schema_version": "1.0.0",
+            "iteration_id": "agent2-extract-subsystem-b-001",
+            "recorded_at": "2026-12-10T17:00:00+00:00",
+            "agent": "Agent 2",
+            "subsystem": "extract",
+            "bottleneck": "b",
+            "baseline": "a",
+            "delta": "d",
+            "counterevidence": "Control mining was only exercised against recorded fixtures.",
+        }
+    )
+    assert entry.subsystems == [Subsystem.EXTRACT]
+    assert entry.schema_version == "1.0.0"
+    # It re-serializes in the current spelling; the alias is read-only.
+    assert 'subsystem"' not in entry.model_dump_json()
+    assert json.loads(entry.model_dump_json())["subsystems"] == ["extract"]
+
+
+def test_both_subsystem_spellings_with_different_values_is_an_error() -> None:
+    with pytest.raises(ValidationError, match="only"):
+        IterationRecord.model_validate(
+            {
+                "iteration_id": "i",
+                "recorded_at": "2026-12-10T17:00:00+00:00",
+                "agent": "a",
+                "subsystem": "extract",
+                "subsystems": ["compiler"],
+                "bottleneck": "b",
+                "baseline": "a",
+                "delta": "d",
+                "counterevidence": "Something concrete that failed.",
+            }
+        )

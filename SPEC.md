@@ -947,7 +947,7 @@ implies a code change is listed here for its owning agent.
 | From | Change needed | Where | Owner |
 | :-- | :-- | :-- | :-- |
 | §9.2 | `ARTIFACT_ROOT` hardcodes `/workspace/artifacts`; `TaskSpec.artifact_paths` validates against it. Derive from `vf.ARTIFACTS_DIR` (`/logs/artifacts`) and update the validator message. | `nl2vf/contracts.py` | Agent 0 (contract) + Agent 3 (emitters) |
-| §9.21 | Decide **which** of the two sets `SpanKind` models, and say so in its docstring. `ForensicTrace` is a **read-path** model, so the 15-name `SEMANTIC_SPAN_KINDS` (which includes `LLM`) is the likely fit — **do not simply drop `LLM`**; a model that validates *emitted* spans wants the decorator's 12-name set instead. Either way keep `GUARDRAIL`, add the missing kinds, and give the normalizer a **bidirectional lookup table** for the server's five read-path renames, round-tripped under test — a case fold mis-buckets `tool_call` vs `TOOL`. | `nl2vf/contracts.py`, `nl2vf/extract/` | Agent 0 (contract) + Agent 2 |
+| §9.21 | **Landed.** `SpanKind` models the **receivable** 15-name set (the read-path answer, `LLM` kept), plus `UNKNOWN` for a future spelling. The measured bidirectional table and `resolve_span_kind` are promoted into `nl2vf/contracts.py` so the extractor and reward Layer 1 share one copy. | `nl2vf/contracts.py` | Agent 0 ✓ |
 | §9.1 | `OptimizerId.B2_VF_GEPA` names a binary that does not exist — rename to `B2_GEPA`. CLI `--mode` help text likewise. | `nl2vf/contracts.py`, `nl2vf/cli.py` | Agent 0 (contract) + Agent 5 |
 | §9.4 | Every emitted `vf-validate` / `vf-run` invocation must pass `--runtime.type subprocess\|docker`, and Tier 4 network isolation must be set explicitly and asserted. | `nl2vf/validation/`, `nl2vf/optimize/`, `nl2vf/compiler/` | Agents 3, 4, 5 |
 | §9.4 | Emit `--select.include.files.ids` from `holdout_lock.json` as a second firewall layer at the subprocess boundary, in addition to the mandatory in-process `assert_no_leakage`. | `nl2vf/validation/`, `nl2vf/optimize/` | Agents 4, 5 |
@@ -1015,6 +1015,17 @@ included — and is **not** what the decorator accepts: `@neatlogs.span(kind="LL
 `valid_kinds` is what you may **emit**, `SEMANTIC_SPAN_KINDS` is what you may **read**. An
 agent that validates emitted spans against the 15-name set will ship code that raises at
 runtime.
+
+> **Landed in the contract.** `nl2vf.contracts.SpanKind` is now the **receivable** 15-name
+> set (plus an explicit `UNKNOWN`), not the 12 authoring kinds — it previously held only six,
+> which left nine of the fifteen unrepresentable, and `chain` plus `log` alone were 594 of
+> 1170 spans in the measured live corpus. The measured table and its resolver are promoted
+> into `nl2vf/contracts.py` (`SPAN_KIND_ROWS`, `READ_PATH_SPELLING`, `SEARCH_PATH_SPELLING`,
+> `DECORATOR_ACCEPTED_KINDS`, `RECEIVABLE_KINDS`, `resolve_span_kind`) because **both the
+> extractor and reward Layer 1 need it** and two copies of a table that can only be measured
+> would drift. An unrecognized spelling resolves to `UNKNOWN` with the raw string preserved
+> under `ATTR_SPAN_TYPE_RAW` — never dropped, never guessed into a bucket a Detection
+> targets.
 
 #### The read path renames five kinds — normalization is a lookup table, never a case fold
 

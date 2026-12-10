@@ -25,8 +25,10 @@ import enum
 import posixpath
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
+from types import MappingProxyType
 
 from pydantic import (
     BaseModel,
@@ -38,7 +40,7 @@ from pydantic import (
     model_validator,
 )
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"
 """Version of the contract surface in this module.
 
 Bump the minor component for backwards-compatible additions (new optional field, new enum
@@ -104,6 +106,13 @@ reward Layer 2 had nothing to grade against.
 __all__ = [
     "ARTIFACT_ROOT",
     "ARTIFACT_ROOT_DEFAULT",
+    "ATTR_SPAN_KIND_SOURCE",
+    "ATTR_SPAN_TYPE_RAW",
+    "DECORATOR_ACCEPTED_KINDS",
+    "READ_PATH_SPELLING",
+    "RECEIVABLE_KINDS",
+    "SEARCH_PATH_SPELLING",
+    "SPAN_KIND_ROWS",
     "EXPERIMENTAL_VARIANTS",
     "SCHEMA_VERSION",
     "TRACE_ID_ALLOWED_CHARS",
@@ -134,6 +143,8 @@ __all__ = [
     "ScoringMode",
     "SpanError",
     "SpanKind",
+    "SpanKindResolution",
+    "SpanKindRow",
     "SpanNode",
     "SplitName",
     "Subsystem",
@@ -145,6 +156,7 @@ __all__ = [
     "VariantResult",
     "WorkloadId",
     "canonical_id_list_violations",
+    "resolve_span_kind",
     "trace_id_violation",
 ]
 
@@ -276,14 +288,55 @@ class NL2VFModel(BaseModel):
 
 
 class SpanKind(enum.StrEnum):
-    """Node kinds in a normalized Neatlogs span tree (SPEC.md §5 Subsystem B)."""
+    """Node kinds in a normalized Neatlogs span tree (SPEC.md §5 Subsystem B, §9.7, §9.21).
 
+    **This is the RECEIVABLE set, which is deliberately larger than the AUTHORING set.** The
+    distinction is the whole reason this enum has fifteen members and not twelve:
+
+    * ``@neatlogs.span(kind=...)`` accepts exactly **twelve** kinds and raises ``ValueError``
+      on anything else -- the decorator's ``valid_kinds`` at
+      ``neatlogs/decorators/orchestration.py:310-336``, neatlogs 1.4.32.
+    * Traces nonetheless **carry three more**: ``LLM`` from ``neatlogs.wrap`` auto-instrumentation,
+      ``LOG`` from ``neatlogs.log()``, and ``TASK`` from the SDK's wider
+      ``SEMANTIC_SPAN_KINDS`` set. You cannot author them, but you will receive them.
+
+    This enum models *what can arrive*, because that is what a normalized
+    :class:`ForensicTrace` has to be able to hold. So do not "correct" it down to the twelve
+    authoring kinds: dropping ``LLM``/``LOG``/``TASK`` would make roughly half of all live
+    spans unrepresentable -- ``chain`` and ``log`` alone were 594 of 1170 spans in the measured
+    ``nl2vf_ops_sql_agent`` corpus -- and an unrepresentable span is a silently corrupted
+    forensic graph.
+
+    Member values are the canonical UPPER_SNAKE spelling, which is what the SDK and
+    ``search_traces`` use. The ``get_trace_context`` read path spells five of them
+    differently; never case-fold a received string, always resolve it through
+    :func:`resolve_span_kind`.
+
+    :attr:`UNKNOWN` exists so a kind this vocabulary has not seen is **preserved rather than
+    coerced**. The server has already renamed span kinds once without announcing it, so a
+    future spelling is a question of when, not if.
+    """
+
+    # The twelve kinds `@neatlogs.span(kind=...)` accepts (neatlogs 1.4.32 `valid_kinds`).
     WORKFLOW = "WORKFLOW"
     AGENT = "AGENT"
-    LLM = "LLM"
+    CHAIN = "CHAIN"
     TOOL = "TOOL"
     RETRIEVER = "RETRIEVER"
+    RERANKER = "RERANKER"
+    VECTOR_STORE = "VECTOR_STORE"
+    EMBEDDING = "EMBEDDING"
     GUARDRAIL = "GUARDRAIL"
+    EVALUATOR = "EVALUATOR"
+    MEMORY = "MEMORY"
+    MCP_TOOL = "MCP_TOOL"
+    # Receivable but NOT authorable: the decorator rejects these, Neatlogs emits them anyway.
+    LLM = "LLM"
+    LOG = "LOG"
+    TASK = "TASK"
+    # Not a Neatlogs kind: the explicit home for a spelling this table does not know, so an
+    # unrecognized span is kept and flagged instead of being guessed into a real bucket.
+    UNKNOWN = "UNKNOWN"
 
 
 class TraceOutcome(enum.StrEnum):
@@ -445,6 +498,190 @@ class OptimizerId(enum.StrEnum):
     B2_VF_GEPA = "b2_vf_gepa"
     B3_HARNESS_COEVO = "b3_harness_coevo"
     B4_BEST_OF_N = "b4_best_of_n"
+
+
+# --------------------------------------------------------------------------------------
+# The span-kind table: every spelling Neatlogs can return (SPEC.md §9.21)
+# --------------------------------------------------------------------------------------
+#
+# Promoted here from Agent 2's `nl2vf/extract/span_kinds.py`, which measured it. It lives in
+# contracts because BOTH the extractor (Subsystem B) and reward Layer 1 Detection parity
+# (Subsystem D) need it, and two copies of a table that can only be measured would drift --
+# at which point Gate 2A would disagree with production for a reason that looks like a broken
+# Detection rule rather than a broken normalizer.
+#
+# Why this is a table and never a case fold: Neatlogs spells the same kind three ways.
+# `@neatlogs.span(kind=...)` and `search_traces` -> `matched_spans[].span_type` use canonical
+# UPPER_SNAKE; `get_trace_context` -> `spans[].type` is lowercase AND renames five kinds
+# (AGENT->agent_action, TOOL->tool_call, RERANKER->re_ranker, VECTOR_STORE->vector,
+# MCP_TOOL->mcp). The rename is server-side -- those five strings appear nowhere in the SDK as
+# span-kind values -- so the mapping can only be measured, never derived. `"tool_call".upper()`
+# is `TOOL_CALL`, not `TOOL`; `"agent_action".upper()` is `AGENT_ACTION`, not `AGENT`. A
+# case-folding normalizer therefore mis-buckets exactly the spans Layer 1 asserts over.
+
+
+@dataclass(frozen=True, slots=True)
+class SpanKindRow:
+    """One row of the span-kind table: a canonical kind and every spelling it arrives as."""
+
+    kind: SpanKind
+    read_path: str
+    """``get_trace_context`` -> ``spans[].type`` spelling."""
+    search_path: str
+    """``search_traces`` -> ``matched_spans[].span_type`` spelling."""
+    decorator_accepted: bool
+    """Whether ``@neatlogs.span(kind=...)`` accepts :attr:`kind` (neatlogs 1.4.32)."""
+    evidence: str
+    """Provenance of the spellings: ``cross_path`` | ``workload`` | ``preflight`` |
+    ``unverified``."""
+
+    @property
+    def renamed_on_read_path(self) -> bool:
+        """True when the read-path spelling is not merely the lowercased canonical name."""
+        return self.read_path != self.kind.value.lower()
+
+
+SPAN_KIND_ROWS: tuple[SpanKindRow, ...] = (
+    SpanKindRow(SpanKind.WORKFLOW, "workflow", "WORKFLOW", True, "cross_path"),
+    SpanKindRow(SpanKind.AGENT, "agent_action", "AGENT", True, "cross_path"),
+    SpanKindRow(SpanKind.CHAIN, "chain", "CHAIN", True, "cross_path"),
+    SpanKindRow(SpanKind.TOOL, "tool_call", "TOOL", True, "cross_path"),
+    SpanKindRow(SpanKind.RETRIEVER, "retriever", "RETRIEVER", True, "cross_path"),
+    SpanKindRow(SpanKind.RERANKER, "re_ranker", "RERANKER", True, "cross_path"),
+    SpanKindRow(SpanKind.VECTOR_STORE, "vector", "VECTOR_STORE", True, "cross_path"),
+    SpanKindRow(SpanKind.EMBEDDING, "embedding", "EMBEDDING", True, "cross_path"),
+    SpanKindRow(SpanKind.GUARDRAIL, "guardrail", "GUARDRAIL", True, "cross_path"),
+    SpanKindRow(SpanKind.EVALUATOR, "evaluator", "EVALUATOR", True, "cross_path"),
+    SpanKindRow(SpanKind.MEMORY, "memory", "MEMORY", True, "cross_path"),
+    SpanKindRow(SpanKind.MCP_TOOL, "mcp", "MCP_TOOL", True, "cross_path"),
+    SpanKindRow(SpanKind.LLM, "llm", "LLM", False, "workload"),
+    SpanKindRow(SpanKind.LOG, "log", "LOG", False, "preflight"),
+    SpanKindRow(SpanKind.TASK, "task", "TASK", False, "unverified"),
+)
+"""Every known spelling of every span kind Neatlogs can return. The only source of truth.
+
+Evidence tags, carried per row because a measured table is only as good as its provenance:
+
+``cross_path``
+    Measured 2026-12-10, trace ``1dadce094f8fd901829757aff3cdd5bb``: one span per
+    decorator-accepted kind, read back through **both** MCP paths and matched ``span_id`` to
+    ``span_id``.
+``workload``
+    Observed in the live ``nl2vf_ops_sql_agent`` corpus (55 traces, 1170 spans).
+``preflight``
+    ``docs/PREFLIGHT.md`` §7.2, which captured ``LOG`` from ``search_traces`` and ``log`` from
+    ``get_trace_context``.
+``unverified``
+    ``TASK``: named in the SDK's wider ``SEMANTIC_SPAN_KINDS`` set, but no trace in this
+    project has produced one, so its read-path spelling is the lowercase default rather than a
+    measurement. If the server renames it, :func:`resolve_span_kind` reports it as unknown
+    rather than guessing, and this row gets corrected with the capture.
+
+:attr:`SpanKind.UNKNOWN` has no row on purpose: it is not a Neatlogs kind, it is where an
+unrecognized spelling is parked.
+"""
+
+DECORATOR_ACCEPTED_KINDS: tuple[SpanKind, ...] = tuple(
+    row.kind for row in SPAN_KIND_ROWS if row.decorator_accepted
+)
+"""The twelve kinds ``@neatlogs.span(kind=...)`` accepts -- what a workload may EMIT."""
+
+RECEIVABLE_KINDS: tuple[SpanKind, ...] = tuple(row.kind for row in SPAN_KIND_ROWS)
+"""The fifteen kinds that can ARRIVE. Strictly larger than :data:`DECORATOR_ACCEPTED_KINDS`."""
+
+READ_PATH_SPELLING: Mapping[SpanKind, str] = MappingProxyType(
+    {row.kind: row.read_path for row in SPAN_KIND_ROWS}
+)
+"""Canonical kind -> ``get_trace_context`` spelling. The other direction of the table."""
+
+SEARCH_PATH_SPELLING: Mapping[SpanKind, str] = MappingProxyType(
+    {row.kind: row.search_path for row in SPAN_KIND_ROWS}
+)
+"""Canonical kind -> ``search_traces`` spelling. The other direction of the table."""
+
+ATTR_SPAN_TYPE_RAW = "nl2vf.span_type_raw"
+"""Span attribute holding the ``type``/``span_type`` string exactly as received.
+
+Always set it. For a known kind it is redundant but harmless; for an unknown one it is the
+only record of what actually arrived, and therefore the thing that lets the table be
+corrected rather than re-measured from scratch.
+"""
+
+ATTR_SPAN_KIND_SOURCE = "nl2vf.span_kind_source"
+"""Span attribute naming which column matched: ``read_path`` | ``search_path`` | ``canonical``
+| ``unknown`` | ``missing``."""
+
+
+def _build_span_kind_index() -> dict[str, tuple[SpanKind, str]]:
+    """Index every known spelling case-insensitively to (kind, which column matched).
+
+    Case-insensitivity is safe here precisely *because* the index holds the real spellings:
+    ``"tool_call"`` is a key that maps to ``TOOL``. It is never used to *derive* a canonical
+    name by transforming an unknown string, which is the mis-bucketing this table prevents.
+    """
+    index: dict[str, tuple[SpanKind, str]] = {}
+    for row in SPAN_KIND_ROWS:
+        for spelling, column in (
+            (row.kind.value, "canonical"),
+            (row.search_path, "search_path"),
+            (row.read_path, "read_path"),
+        ):
+            key = spelling.casefold()
+            existing = index.get(key)
+            if existing is not None and existing[0] is not row.kind:
+                raise AssertionError(  # pragma: no cover - guards a bad table edit
+                    f"span-kind table is ambiguous: {spelling!r} maps to both "
+                    f"{existing[0].value} and {row.kind.value}"
+                )
+            if existing is None:
+                index[key] = (row.kind, column)
+    return index
+
+
+_SPAN_KIND_INDEX: Mapping[str, tuple[SpanKind, str]] = MappingProxyType(_build_span_kind_index())
+
+
+@dataclass(frozen=True, slots=True)
+class SpanKindResolution:
+    """What :func:`resolve_span_kind` concluded about one raw span-type string."""
+
+    raw: str | None
+    """The input, verbatim. ``None`` only when the span carried no type at all."""
+    kind: SpanKind
+    """The resolved kind, or :attr:`SpanKind.UNKNOWN` when the spelling is not in the table."""
+    source: str
+    """``read_path`` | ``search_path`` | ``canonical`` | ``unknown`` | ``missing``."""
+
+    @property
+    def is_known(self) -> bool:
+        """False when the spelling was absent or unrecognized -- never silently true."""
+        return self.kind is not SpanKind.UNKNOWN
+
+
+def resolve_span_kind(raw: object) -> SpanKindResolution:
+    """Resolve a raw Neatlogs span-type string to a canonical :class:`SpanKind`, by lookup only.
+
+    Accepts the spelling from either MCP path and the canonical SDK spelling, so **the same
+    span resolves identically however it was fetched** -- which is the property Gate 2A
+    depends on.
+
+    An unrecognized spelling resolves to :attr:`SpanKind.UNKNOWN` with :attr:`raw` preserved.
+    It is never dropped and never guessed into a real bucket: a dropped span is a silently
+    corrupted forensic graph, and a guessed one can silently move a Layer 1 Detection label.
+    Record :data:`ATTR_SPAN_TYPE_RAW` and :data:`ATTR_SPAN_KIND_SOURCE` on the node and report
+    the count, so the table can be corrected from the evidence.
+
+    Args:
+        raw: the ``type`` (read path) or ``span_type`` (search path) value, or ``None``.
+    """
+    if raw is None:
+        return SpanKindResolution(None, SpanKind.UNKNOWN, "missing")
+    text = raw if isinstance(raw, str) else str(raw)
+    hit = _SPAN_KIND_INDEX.get(text.strip().casefold())
+    if hit is None:
+        return SpanKindResolution(text, SpanKind.UNKNOWN, "unknown")
+    kind, column = hit
+    return SpanKindResolution(text, kind, column)
 
 
 # --------------------------------------------------------------------------------------
@@ -1238,13 +1475,39 @@ class IterationRecord(NL2VFModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _accept_a_bare_subsystem(cls, data: object) -> object:
-        """Wrap a single subsystem value in a list, so ``subsystems="compiler"`` works."""
-        if isinstance(data, dict):
-            value = data.get("subsystems")
-            if isinstance(value, str | Subsystem):
-                return {**data, "subsystems": [value]}
-        return data
+    def _accept_a_bare_or_legacy_subsystem(cls, data: object) -> object:
+        """Normalize the subsystem input: accept a bare value, and the legacy singular key.
+
+        Two conveniences, both deliberate on an append-only log:
+
+        * ``subsystems="compiler"`` is wrapped into a list, because writing a list for the
+          common single-subsystem case is friction with no benefit.
+        * ``subsystem=...`` (the singular key this field was first released with) is accepted
+          as an alias. Entries were already written against it, and this log is append-only:
+          rejecting a well-formed historical entry would eventually force exactly the history
+          edit the file's whole guarantee forbids. Cheaper to keep reading both spellings
+          forever than to rewrite a record.
+
+        Giving both keys conflicting values is an error rather than a silent precedence rule.
+        """
+        if not isinstance(data, dict):
+            return data
+
+        payload = dict(data)
+        if "subsystem" in payload:
+            legacy = payload.pop("subsystem")
+            if "subsystems" in payload and payload["subsystems"] != legacy:
+                raise ValueError(
+                    f"both `subsystem` ({legacy!r}) and `subsystems` "
+                    f"({payload['subsystems']!r}) were given with different values; pass only "
+                    f"`subsystems` (the singular key is a read-compatibility alias)"
+                )
+            payload["subsystems"] = legacy
+
+        value = payload.get("subsystems")
+        if isinstance(value, str | Subsystem):
+            payload["subsystems"] = [value]
+        return payload
 
     @field_validator("recorded_at")
     @classmethod
