@@ -1976,6 +1976,12 @@ tools/check_wheel_install.sh
 A maintainer adding these as workflow steps closes both gaps. Until then, treat a green
 CI run as *not* having checked the prompt-fidelity guarantee.
 
+**3. The rootless isolation tests.** Not a permission problem and not fixable by a
+workflow edit: GitHub runners have no user namespaces, so the egress, filesystem and PID
+measurements cannot run there at all and skip on their probed capability (§12.9). A green
+CI run does not check that the sandbox isolates anything. Verify on a host where
+`unshare --user --map-root-user true` succeeds.
+
 ### 12.7b `FORCE_COLOR`: a green local suite did not mean a green CI suite
 
 The first live CI run on this branch went red on a test that passes locally, in a file
@@ -2176,6 +2182,37 @@ How each works, and what it cost to get right:
 - None of this changes `SUPPORTS_TASK_IMAGES`, which stays `False`: a restricted view is
   not an OCI image, so `ScoringConfig(mode="isolated")` remains unavailable on this
   backend (§12.2.1).
+
+#### CI does not verify any of this
+
+GitHub runners have **no user namespaces**, so every measurement above is unreproducible
+there. Observed in the failing run that caught it:
+
+```
+IsolationUnavailable: rootless network isolation is unavailable on this host
+(unshare=True, user_ns=False, net_ns=False)
+```
+
+Consequence: all the real isolation tests are skip-marked on the probed capability and
+therefore skip in CI — 51 skipped there against 29 locally. **A green CI run says nothing
+about whether the sandbox isolates anything.** What CI does check is the policy that
+holds everywhere: argument validation, the refuse-rather-than-degrade rules, and
+`child_env`.
+
+That failing run also exposed a real bug of my own, worth recording because the shape
+recurs: two tests documented as "unit-level, so the policy is checked even where
+namespaces are unavailable" still called the real `Sandbox(...)` constructor, which
+raised on the runner. The fix was not to special-case the tests but to reorder
+`__post_init__` so **argument validation runs before host-capability checks** — a
+relative `task_view` path is a caller bug and must raise the same `ValueError` on every
+machine, rather than having the API's contract depend on what the host supports. The
+genuinely host-independent tests now pass a synthetic `IsolationSupport`, and the whole
+module was re-run against a simulated runner with user namespaces disabled (15 passed,
+22 skipped, 0 failed) to prove it.
+
+To verify the isolation claims, run `tests/test_sandbox.py` on a host with user
+namespaces (`unshare --user --map-root-user true` succeeding is the check) — or read
+`docs/preflight_outputs/rootless_isolation.txt`, which is the captured before/after.
 
 #### The Gate 2B consequence, for the compiler agent
 

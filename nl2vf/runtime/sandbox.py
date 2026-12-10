@@ -277,6 +277,24 @@ class Sandbox:
     _closed: bool = field(default=False, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        """Validate the request, then the host.
+
+        Argument checks come first on purpose. A relative ``task_view`` path or an
+        incoherent ``tmpfs_paths`` is a caller bug and should raise the same ``ValueError``
+        on every machine; raising ``IsolationUnavailable`` first made the API's contract
+        depend on whether the host happened to support namespaces, which is how two of
+        this module's own tests passed locally and failed on a GitHub runner (no user
+        namespaces there).
+        """
+        for path in (*self.task_view, *self.tmpfs_paths):
+            if not path.startswith("/"):
+                raise ValueError(f"paths must be absolute, got {path!r}")
+        if self.tmpfs_paths and not self.isolate_filesystem:
+            raise ValueError("tmpfs_paths requires isolate_filesystem=True (a mount namespace)")
+        for name in self.env_allowlist or ():
+            if not name.replace("_", "").isalnum():
+                raise ValueError(f"env_allowlist names must be identifiers, got {name!r}")
+
         if not self.support.can_deny_egress:
             raise IsolationUnavailable(
                 "rootless network isolation is unavailable on this host "
@@ -289,8 +307,6 @@ class Sandbox:
                 "rootless mount isolation is unavailable on this host "
                 f"(mount_ns={self.support.mount_namespace}); refusing to claim it."
             )
-        if self.tmpfs_paths and not self.isolate_filesystem:
-            raise ValueError("tmpfs_paths requires isolate_filesystem=True (a mount namespace)")
         if self.task_view and not self.support.can_restrict_filesystem:
             raise IsolationUnavailable(
                 "a restricted task view needs a mount namespace and pivot_root "
@@ -299,9 +315,6 @@ class Sandbox:
                 "isolation this host cannot provide. Drop task_view and keep withheld "
                 "assertions off any solver-reachable path, or use a container runtime."
             )
-        for path in (*self.task_view, *self.tmpfs_paths):
-            if not path.startswith("/"):
-                raise ValueError(f"paths must be absolute, got {path!r}")
         if self.isolate_pids and not self.support.can_isolate_pids:
             raise IsolationUnavailable(
                 "PID isolation needs a PID namespace and a mount namespace for a fresh "
