@@ -455,10 +455,6 @@ _KNOWN_GAPS: dict[tuple[str, str], str] = {
     ("get_order", "remaining_refundable_cents"): (
         "INEXPRESSIBLE | argument-conditional on include_refunds"
     ),
-    # --- issue_refund: always present in every probed variant, including when no
-    # `idempotency_key` was supplied, so it is trivially declarable. Reported upstream; this
-    # entry must be deleted the moment it is declared, which the staleness test enforces.
-    ("issue_refund", "idempotent_replay"): "UNDECLARED | OPEN, one-line fix",
 }
 
 #: What PR #12 closed, kept only as a record of what this check is worth. Measured against the
