@@ -55,6 +55,34 @@ MUTATING_TOOLS: frozenset[str] = frozenset(
 )
 
 
+def render_tool_definitions(spec: HarnessSpec) -> list[ToolDefinition]:
+    """The model-facing tool list, rendered from the harness artifact. Pure; no I/O.
+
+    The **single** rendering path for the tool half of the model-facing surface:
+    :meth:`ToolBox.definitions` delegates here, so production and any test comparing against
+    production are structurally incapable of diverging. No ``base_url``, no HTTP client and no
+    server, so a caller that only wants the surface — the compiled harness's invariant-1
+    byte-identity test, for instance — does not have to stand up a world to get it.
+
+    Exactly three fields reach the model: ``name``, ``description`` and ``input_schema``.
+    ``ToolSpec.returns`` is deliberately **not** among them. SPEC.md §3 invariant 1 enumerates
+    the shared surfaces as the system prompt, tool JSON schemas and descriptions, pre-tool
+    validators, retry policy and exemplars; ``returns`` is not one of them. It is documentation
+    for humans and for the Tier 3 schema guard, not a prompt surface.
+
+    Schemas are deep-copied, so a caller mutating what it is handed cannot corrupt the loaded
+    spec for everyone else in the process.
+    """
+    return [
+        ToolDefinition(
+            name=tool.name,
+            description=tool.description,
+            input_schema=json.loads(json.dumps(tool.json_schema)),
+        )
+        for tool in spec.tools
+    ]
+
+
 class ToolArgumentError(ValueError):
     """Arguments failed the tool's JSON Schema. Never retried: retrying cannot fix a shape."""
 
@@ -137,15 +165,14 @@ class ToolBox:
     # -- harness-driven tool surface ----------------------------------------------------
 
     def definitions(self) -> list[ToolDefinition]:
-        """The tool list handed to the model — names, descriptions and schemas from the YAML."""
-        return [
-            ToolDefinition(
-                name=tool.name,
-                description=tool.description,
-                input_schema=json.loads(json.dumps(tool.json_schema)),
-            )
-            for tool in self.spec.tools
-        ]
+        """The tool list handed to the model — names, descriptions and schemas from the YAML.
+
+        Delegates to :func:`render_tool_definitions` rather than rendering independently. Two
+        code paths that each render the same surface will drift, and a byte-identity test
+        comparing them would then pass while the thing it guards diverges — which is the exact
+        class of bug the test exists to catch.
+        """
+        return render_tool_definitions(self.spec)
 
     def known(self, tool: str) -> bool:
         return tool in self._validators
@@ -358,4 +385,5 @@ __all__ = [
     "ToolBox",
     "ToolInvocation",
     "ToolSurfaceMismatchError",
+    "render_tool_definitions",
 ]
