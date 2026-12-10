@@ -527,23 +527,92 @@ Package name is `neatlogs`; installed version **1.4.32**. Full signature dump:
 Default endpoint `https://ingest.neatlogs.com`; env vars `NEATLOGS_API_KEY`,
 `NEATLOGS_ENDPOINT`. EU region is `https://eu.app.neatlogs.com`.
 
-### 6.1 `span(kind=...)` accepts exactly seven values
+### 6.1 `span(kind=...)` accepts twelve values, and five are renamed on read
 
-From the decorator's own docstring:
+> **CORRECTED 2026-12-10.** An earlier revision of this section claimed seven kinds and
+> that `GUARDRAIL` was invalid. That was wrong: it read the decorator's **docstring**,
+> which documents seven, instead of the decorator's **validation set**, which accepts
+> twelve. The Workload 1 agent's live measurement was right. Re-measured against the
+> same `neatlogs` **1.4.32**, so this is a reading error on my part, not a version
+> difference. Full captured evidence:
+> [`neatlogs_span_kinds.txt`](preflight_outputs/neatlogs_span_kinds.txt).
+
+The authoritative set is `valid_kinds` in `neatlogs/decorators/orchestration.py:311-323`,
+which raises `ValueError: Invalid span kind: ...` for anything else:
+
+```python
+valid_kinds = {
+    "WORKFLOW", "AGENT", "CHAIN", "TOOL", "RETRIEVER", "RERANKER",
+    "VECTOR_STORE", "EMBEDDING", "GUARDRAIL", "EVALUATOR", "MEMORY", "MCP_TOOL",
+}
+```
+
+Measured by constructing a span of each candidate kind:
 
 ```
-"WORKFLOW"  - Top-level orchestration entry point
-"AGENT"     - Agent execution with optional role/goal
-"CHAIN"     - Generic sequential steps/processing
-"TOOL"      - Tool or function call
-"RETRIEVER" - RAG retrieval operation
-"EMBEDDING" - Embedding generation
-"MCP_TOOL"  - MCP protocol tool call
+DECORATOR_ACCEPTED = ["WORKFLOW","AGENT","CHAIN","TOOL","RETRIEVER","RERANKER",
+                      "VECTOR_STORE","EMBEDDING","GUARDRAIL","EVALUATOR","MEMORY","MCP_TOOL"]
+ACCEPTED_COUNT = 12
+DECORATOR_REJECTED = {
+  "LLM":   "ValueError: Invalid span kind: LLM. Must be one of {...}",
+  "TASK":  "ValueError: Invalid span kind: TASK. ...",
+  "LOG":   "ValueError: Invalid span kind: LOG. ...",
+  "NOT_A_REAL_KIND": "ValueError: Invalid span kind: NOT_A_REAL_KIND. ..."
+}
 ```
 
-`WORKFLOW`, `TOOL`, `RETRIEVER` (invariant 4, Subsystem A) are all valid.
-`LLM` and `GUARDRAIL`, which Subsystem B's `ForensicTrace` nesting names, are
-**not** valid `kind` values — see §9.9.
+**`LLM` really is rejected** — the one part of the old claim that held. `kind="LLM"`
+raises; LLM spans come from auto-instrumentation, never from `@neatlogs.span`.
+
+Note a third, wider set exists: `SEMANTIC_SPAN_KINDS` in `neatlogs/core/span_kind.py`
+holds **15** names (the 12 plus `LLM`, `TASK`, `LOG`) and is used for normalization and
+filtering of spans from *any* source. It is not what `@neatlogs.span` accepts. Three
+sets, three purposes — the decorator's 12 is the one a workload author needs.
+
+#### All twelve survive the ingest → MCP round trip; five are renamed
+
+Accepting a kind locally is not the same as it surviving. Measured by sending one span
+of each accepted kind and reading the trace back with `get_trace_context`:
+
+```
+span_count: 12   returned_span_count: 12   span_tree_complete: True   payload_complete: True
+```
+
+Nothing is dropped and nothing is silently discarded — but the **server renames five of
+the twelve** on this read path:
+
+| sent `kind=` | `get_trace_context` `type` | `search_traces` `span_type` |
+| :-- | :-- | :-- |
+| `WORKFLOW` | `workflow` | `WORKFLOW` |
+| `AGENT` | **`agent_action`** | `AGENT` |
+| `CHAIN` | `chain` | `CHAIN` |
+| `TOOL` | **`tool_call`** | `TOOL` |
+| `RETRIEVER` | `retriever` | `RETRIEVER` |
+| `RERANKER` | **`re_ranker`** | `RERANKER` |
+| `VECTOR_STORE` | **`vector`** | `VECTOR_STORE` |
+| `EMBEDDING` | `embedding` | `EMBEDDING` |
+| `GUARDRAIL` | `guardrail` | `GUARDRAIL` |
+| `EVALUATOR` | `evaluator` | `EVALUATOR` |
+| `MEMORY` | `memory` | `MEMORY` |
+| `MCP_TOOL` | **`mcp`** | `MCP_TOOL` |
+| *(from `neatlogs.log()`, not a valid `kind=`)* | `log` | `LOG` |
+
+**`GUARDRAIL` is valid and round-trips unchanged** (`type="guardrail"`), so Subsystem B's
+`ForensicTrace` may use it.
+
+The rename is **server-side and cannot be derived from the SDK**: `decorators/_base.py:168`
+sends `span.set_attribute("neatlogs.span.kind", openinference_kind.lower())` — i.e.
+`agent`, `vector_store`, `mcp_tool` — and the strings `agent_action`, `re_ranker`,
+`vector`, `mcp` appear nowhere in the SDK as span-kind values. The table above is
+measured, and is the only way to obtain it.
+
+> **For the extractor's normalizer (Agent 2).** The two MCP read paths disagree on
+> **both casing and naming for the same span**, confirmed against one trace:
+> `get_trace_context` returns lowercase, renamed types; `search_traces` returns the
+> uppercase, un-renamed kind. So normalization is a **lookup table in both directions**,
+> not `.upper()` / `.lower()`. A normalizer that only case-folds will mis-bucket
+> `agent_action`, `tool_call`, `re_ranker`, `vector` and `mcp` — and `tool_call` vs
+> `TOOL` is exactly the bucket Layer 1 Detection parity and Gate 2A depend on.
 
 ### 6.2 Invariant 4's "logs outside a span are silently dropped" — CONFIRMED
 
@@ -696,7 +765,9 @@ Two notes for Agent 2's normalizer:
 
 - `get_trace_context` returns span `type` in **lower snake case**
   (`workflow`, `tool_call`, `retriever`, `log`), while `search_traces` returns
-  `span_type` in **upper case** (`TOOL`, `LOG`). Normalize both.
+  `span_type` in **upper case** (`TOOL`, `LOG`). Normalizing is **not** a case fold:
+  five kinds are also *renamed* on the `get_trace_context` path. §6.1 has the full
+  measured table in both directions — use it rather than inferring the mapping.
 - `get_trace_context` is paginated (`limit`, `offset`, `next_offset`) and exposes
   `span_payload_complete` / `span_tree_complete` / `verification_ready` flags —
   check them before compiling, or you will compile a truncated span tree.
@@ -1091,17 +1162,35 @@ The actionable equivalent is: confirm the taskset loads under
 `env.taskset.id` in a `prime-rl` `rl.toml` and that `uv run eval <taskset-id>`
 runs it. A verified `rl.toml` template is in §5.
 
-### 9.9 `LLM` and `GUARDRAIL` are not valid span kinds (§5.B)
+### 9.9 `LLM` is not a valid span kind; `GUARDRAIL` is (§5.B)
+
+> **This correction was itself corrected on 2026-12-10.** The previous text said
+> *"`LLM` and `GUARDRAIL` are not valid span kinds"* and listed seven accepted kinds.
+> `GUARDRAIL` **is** valid, and there are **twelve**. See §6.1 for the measurement and
+> the full table; this entry is the SPEC-facing summary. Anyone propagating §9.9 into
+> `SPEC.md` §9 must carry the corrected form.
 
 Subsystem B specifies a normalized `ForensicTrace` nesting of
-`WORKFLOW -> AGENT -> LLM / TOOL / RETRIEVER / GUARDRAIL`. `@neatlogs.span(kind=...)`
-accepts only `WORKFLOW, AGENT, CHAIN, TOOL, RETRIEVER, EMBEDDING, MCP_TOOL`.
-LLM spans are produced by auto-instrumentation (and surface in
-`get_trace_context` as `llm_calls` plus LLM-typed spans), not by a `kind` you
-can pass. There is no `GUARDRAIL` kind. Agent 2 should model the observed
-`type` values returned by `get_trace_context`
-(`workflow`, `tool_call`, `retriever`, `log`, and LLM span types) rather than
-the `kind` enum, and should expect both casings (§7.2).
+`WORKFLOW -> AGENT -> LLM / TOOL / RETRIEVER / GUARDRAIL`. Of those four leaf kinds:
+
+- `TOOL`, `RETRIEVER` and **`GUARDRAIL` are all valid** `@neatlogs.span(kind=...)`
+  values, and all three round-trip through ingest and back out over MCP (§6.1).
+- **`LLM` is the only invalid one** — `kind="LLM"` raises
+  `ValueError: Invalid span kind: LLM`. LLM spans are produced by auto-instrumentation
+  (surfacing in `get_trace_context` as `llm_calls` plus LLM-typed spans), not by a
+  `kind` a workload can pass.
+
+So the spec's nesting is *almost* right: only the `LLM` leaf cannot be authored
+explicitly. The full accepted set is
+`WORKFLOW, AGENT, CHAIN, TOOL, RETRIEVER, RERANKER, VECTOR_STORE, EMBEDDING, GUARDRAIL,
+EVALUATOR, MEMORY, MCP_TOOL`.
+
+Agent 2 should still normalize against the **observed server-side `type` values** rather
+than the `kind` enum, because the two differ: five kinds are renamed on the
+`get_trace_context` path (`AGENT`→`agent_action`, `TOOL`→`tool_call`,
+`RERANKER`→`re_ranker`, `VECTOR_STORE`→`vector`, `MCP_TOOL`→`mcp`) while `search_traces`
+returns the un-renamed uppercase kind. That is a lookup table in both directions, not a
+case fold — see the table and the warning in §6.1.
 
 ### 9.10 `npx @neatlogs/wizard@latest mcp` installs config; it is not the server (§2)
 
@@ -1596,6 +1685,19 @@ info.network_restricted  = True
 info.egress_probe        = 'DNS=BLOCKED RAWIP=BLOCKED'
 last_reply               = 'ACK'          # the model channel still worked
 ```
+
+**Which policies it will accept.** The seal is all-or-nothing: a sealed namespace has no
+DNS and no route off the host, so there is nothing to express "reach `api.example.com:443`
+and nothing else" with. Exactly two shapes are honourable — unrestricted (no seal), and
+deny-all (`allow=[]`, which `NetworkPolicyConfig.permits` treats as permitting nothing
+regardless of `block`). A concrete allowlist, or `allow=["*"]` with a `block` list, now
+**raises** `IsolationUnavailable`. An earlier revision silently over-enforced those down
+to framework-routes-only while `active_network` reported the requested policy as applied:
+it failed closed and leaked nothing, but it reported an enforcement it was not
+performing, which is the same dishonest-signal class as `flush()` returning `True` on a
+total export failure (§6.3). `unenforceable_reason()` is the decision function and
+`tests/test_backend.py` pins the table. (A concrete `allow` alongside a non-empty `block`
+cannot occur — `verifiers` rejects that config as mutually exclusive.)
 
 Honest limits, declared in the backend's flags rather than papered over:
 `SUPPORTS_TASK_IMAGES = False` (it cannot materialize an arbitrary OCI image), so

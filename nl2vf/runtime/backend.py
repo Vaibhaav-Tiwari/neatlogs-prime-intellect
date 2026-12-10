@@ -58,7 +58,45 @@ from nl2vf.runtime.sandbox import IsolationUnavailable, Sandbox, isolation_suppo
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from verifiers.v1.configs.runtime import NetworkPolicyConfig
 
-__all__ = ["RootlessBackend", "RootlessRuntimeConfig"]
+__all__ = ["RootlessBackend", "RootlessRuntimeConfig", "unenforceable_reason"]
+
+
+def unenforceable_reason(policy: NetworkPolicyConfig) -> str | None:
+    """Why this backend cannot honour ``policy``, or ``None`` if it can.
+
+    The namespace seals egress all-or-nothing. There is no DNS and no router inside it,
+    so there is nothing to express "reach ``api.example.com:443`` but nothing else" with:
+    only destinations explicitly bridged in as framework routes are reachable, and those
+    are host ``host:port`` pairs the framework supplies, not policy rules.
+
+    Exactly two shapes are honourable:
+
+    * **Unrestricted** (``network_restricted`` is False) -- no seal is applied.
+    * **Deny-all** (``allow`` is empty) -- ``NetworkPolicyConfig.permits`` requires some
+      ``allow`` rule to match, so an empty ``allow`` permits nothing regardless of
+      ``block``. The seal implements precisely that.
+
+    Anything else -- a concrete allowlist, or ``allow=["*"]`` with a ``block`` list --
+    needs per-destination filtering this backend does not have. Previously such a policy
+    was silently over-enforced down to framework routes only while ``active_network``
+    reported it as applied: it failed closed, so it leaked nothing, but it reported an
+    enforcement it was not performing, which is the dishonest-signal class this project
+    treats as a defect. Now it raises.
+    """
+    if not policy.network_restricted:
+        return None
+    if not policy.allow:
+        return None
+    if "*" in policy.allow:
+        return (
+            "a blocklist over otherwise-open egress needs per-destination filtering; "
+            "this runtime can only deny all egress or none"
+        )
+    return (
+        "a concrete allowlist needs per-destination egress, which a sealed network "
+        "namespace cannot provide (it has no DNS and no route off the host)"
+    )
+
 
 _MISSING_VERIFIERS = (
     "nl2vf.runtime.backend needs the `verifiers` extra: uv sync --extra verifiers "
@@ -138,12 +176,26 @@ class RootlessBackend(SubprocessBackend):
         has its own loopback and the agent would otherwise be unable to reach the model
         at all. ``routes=None`` means "unrestricted for another trusted setup phase", so
         the seal is dropped.
+
+        Raises:
+            IsolationUnavailable: if the policy is one this backend cannot honour (see
+                :func:`unenforceable_reason`). It is better to refuse the run than to
+                set ``active_network`` to a policy we are not actually applying.
         """
         policy: NetworkPolicyConfig | None = network if network is not None else self.config
         if routes is None or policy is None or not policy.network_restricted:
             self._drop_seal()
             self.active_network = NetworkPolicyConfig()
             return
+
+        if (reason := unenforceable_reason(policy)) is not None:
+            raise IsolationUnavailable(
+                f"the custom rootless runtime cannot honour this network policy: {reason} "
+                f"(allow={policy.allow!r}, block={policy.block!r}). Refusing rather than "
+                "reporting an enforcement it is not performing. Use "
+                "--runtime.type docker|prime for selective egress, or express the policy "
+                "as deny-all (allow=[]) which this runtime does enforce."
+            )
 
         support = isolation_support()
         if not support.can_deny_egress:

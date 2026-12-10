@@ -41,9 +41,38 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["nl2vf", "workloads"]
-# Top-level plugin shim: `verifiers` resolves a harness id to a top-level module,
-# so `nl2vf-harness` -> `nl2vf_harness` cannot live inside the package.
-include = ["nl2vf_harness.py"]
+
+# Top-level plugin shim: `verifiers` resolves a harness id to a top-level module, so
+# `nl2vf-harness` -> `nl2vf_harness` cannot live inside the package.
+#
+# This must be `force-include`, not `include`. Alongside `packages`, `include` only
+# *filters within* the package roots, so it silently contributed the shim zero times and
+# a non-editable install could not resolve the harness id at all. An editable install
+# hides the bug completely, because the repo root is on sys.path either way --
+# `tests/test_wheel_packaging.py` builds the wheel and resolves the id in a fresh venv
+# so that can never mask it again.
+[tool.hatch.build.targets.wheel.force-include]
+"nl2vf_harness.py" = "nl2vf_harness.py"
+
+[tool.uv]
+# `neatlogs` and `verifiers` cannot otherwise share one environment:
+#
+#   verifiers>=0.5.0 -> prime-sandboxes>=0.5.20 -> protobuf>=6.31.1
+#   neatlogs>=1.4.32 -> openinference-instrumentation-autogen-agentchat
+#                    -> autogen-core -> protobuf>=5.29.3,<5.30
+#
+# so `uv lock` fails outright with the `verifiers` extra declared ("neatlogs>=1.4.32 and
+# nl2vf[verifiers] are incompatible"). The cap comes from autogen-core, pulled in only as
+# a transitive of a neatlogs *instrumentation* module for AutoGen -- a framework this
+# project never imports. Overriding it is therefore a no-op for every code path we
+# exercise, while the alternative (dropping the extra) would leave the verifiers glue
+# unresolvable and untestable in CI.
+#
+# Verified, not assumed: under the resulting protobuf, `neatlogs` still delivers over
+# OTLP with zero export failures (a real trace was sent and read back) and both libraries
+# import in the same interpreter. If an AutoGen workload is ever added, this override has
+# to be revisited -- see docs/PREFLIGHT.md section 12.8.
+override-dependencies = ["protobuf>=6.31.1"]
 
 [dependency-groups]
 dev = [

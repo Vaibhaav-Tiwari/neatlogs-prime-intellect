@@ -172,3 +172,79 @@ def test_expose_refuses_while_sealed() -> None:
             asyncio.run(backend.expose(8080))
     finally:
         backend.cleanup()
+
+
+# ------------------------------------------- policy honesty (audit item 2)
+
+
+@pytest.mark.parametrize(
+    ("allow", "block", "honourable"),
+    [
+        (["*"], [], True),  # unrestricted: no seal needed
+        ([], ["*"], True),  # deny-all: exactly what the seal implements
+        ([], [], True),  # also deny-all (permits() needs a matching allow rule)
+        (["api.example.com"], [], False),  # concrete allowlist: needs per-destination egress
+        (["api.example.com:443"], [], False),
+        (["*"], ["evil.com"], False),  # blocklist over open egress: needs filtering
+        # NB: a concrete `allow` together with a non-empty `block` is not a shape that can
+        # occur -- verifiers rejects it as "mutually exclusive" at config validation.
+    ],
+)
+def test_only_honourable_policies_are_accepted(
+    allow: list[str], block: list[str], honourable: bool
+) -> None:
+    """A policy this backend cannot apply must raise, not be reported as enforced."""
+    from nl2vf.runtime.backend import unenforceable_reason
+
+    reason = unenforceable_reason(NetworkPolicyConfig(allow=allow, block=block))
+    assert (reason is None) is honourable, f"allow={allow} block={block} -> {reason}"
+
+
+def test_a_concrete_allowlist_raises_instead_of_over_enforcing() -> None:
+    """The audit finding: previously this sealed down to framework-only egress while
+    ``active_network`` reported the allowlist as applied. It failed closed, so it leaked
+    nothing -- but it reported an enforcement it was not performing."""
+    from nl2vf.runtime.sandbox import IsolationUnavailable
+
+    backend = RootlessBackend(_config(allow=["api.example.com"]))
+    with pytest.raises(IsolationUnavailable, match="cannot honour this network policy"):
+        asyncio.run(backend.prepare_execution([], NetworkPolicyConfig(allow=["api.example.com"])))
+    # Nothing was sealed and nothing was claimed.
+    assert backend.sealed is False
+    assert backend.active_network is None
+
+
+def test_a_blocklist_over_open_egress_raises() -> None:
+    from nl2vf.runtime.sandbox import IsolationUnavailable
+
+    backend = RootlessBackend(_config())
+    with pytest.raises(IsolationUnavailable, match="blocklist over otherwise-open egress"):
+        asyncio.run(
+            backend.prepare_execution([], NetworkPolicyConfig(allow=["*"], block=["evil.com"]))
+        )
+    assert backend.sealed is False
+
+
+def test_active_network_reports_only_what_is_applied() -> None:
+    """``active_network`` must describe the policy actually in force, never more."""
+    support = isolation_support()
+    if not support.can_allowlist_routes:
+        pytest.skip(f"host cannot allowlist routes: {support}")
+
+    # Unrestricted: reported as unrestricted.
+    unsealed = RootlessBackend(_config())
+    asyncio.run(unsealed.prepare_execution([], NetworkPolicyConfig(allow=["*"])))
+    assert unsealed.active_network is not None
+    assert unsealed.active_network.network_restricted is False
+
+    # Deny-all: sealed, and reported as the deny-all policy we really apply.
+    sealed = RootlessBackend(_config(block=["*"]))
+    try:
+        deny_all = NetworkPolicyConfig(allow=[], block=["*"])
+        asyncio.run(sealed.prepare_execution([], deny_all))
+        assert sealed.sealed is True
+        assert sealed.active_network is not None
+        assert sealed.active_network.network_restricted is True
+        assert sealed.active_network.allow == []
+    finally:
+        sealed.cleanup()
