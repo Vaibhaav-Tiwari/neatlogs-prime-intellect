@@ -54,6 +54,44 @@ MUTATING_TOOLS: frozenset[str] = frozenset(
     {"issue_refund", "write_audit_log", "escalate_to_human"}
 )
 
+#: Return fields that are **not** always present, and what their presence depends on.
+#:
+#: Load-bearing outside this module: Tier 3's schema guard compiles from the declared return
+#: shape, and a guard that enforces a *flat* field list on a conditional payload will reject a
+#: perfectly valid response — a false rejection that looks like an agent error and is very hard
+#: to trace back to a documentation shape. Consumers should compile a conditional guard using
+#: this map rather than a union or an intersection of observed keys.
+#:
+#: Two distinct kinds of conditionality, which need different handling:
+#:
+#: * **argument-conditional** — presence is decided by an input. ``get_order``'s refund fields
+#:   appear only when ``include_refunds`` is true (its schema default), so a guard can predict
+#:   presence from the call's own arguments.
+#: * **data-conditional** — presence depends on the result. ``search_tickets``' per-ticket
+#:   fields exist only for tickets that are actually returned, so an empty or fully truncated
+#:   array legitimately has none and a guard cannot predict it from the arguments alone.
+#:
+#: ``tests/ops_sql_agent/test_returns_contract.py`` probes every argument and chaos variant and
+#: asserts this map equals measured reality in both directions, so it cannot drift or go stale.
+CONDITIONAL_RETURN_FIELDS: dict[str, dict[str, str]] = {
+    "get_order": {
+        "refunds": "argument-conditional: present iff include_refunds is true (default true)",
+        "refunded_cents": (
+            "argument-conditional: present iff include_refunds is true (default true)"
+        ),
+        "remaining_refundable_cents": (
+            "argument-conditional: present iff include_refunds is true (default true)"
+        ),
+    },
+    "search_tickets": {
+        "tickets[].ticket_id": "data-conditional: present only for tickets actually returned",
+        "tickets[].order_id": "data-conditional: present only for tickets actually returned",
+        "tickets[].status": "data-conditional: present only for tickets actually returned",
+        "tickets[].subject": "data-conditional: present only for tickets actually returned",
+        "tickets[].updated_at": "data-conditional: present only for tickets actually returned",
+    },
+}
+
 
 def render_tool_definitions(spec: HarnessSpec) -> list[ToolDefinition]:
     """The model-facing tool list, rendered from the harness artifact. Pure; no I/O.
@@ -379,6 +417,7 @@ class ToolBox:
 
 
 __all__ = [
+    "CONDITIONAL_RETURN_FIELDS",
     "DECLARED_TOOLS",
     "MUTATING_TOOLS",
     "ToolArgumentError",
