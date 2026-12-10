@@ -1,0 +1,439 @@
+usage: uv run vf-validate [<taskset-id>] [--only-setup | --only-gold | --only-noop] [-o <output-dir>] [--runtime.type subprocess] [options] [@ file.toml]
+       uv run vf-validate @ <run-dir>/configs/resolved/validate.json --resume   (re-run missing/errored/timed-out tasks)
+       runs persisted gold and noop (untouched scoring) checks per task (no agent)
+usage: vf-validate [-h] [@ FILE] [OPTIONS]
+
+╭─ options ────────────────────────────────────────────────────────────────────╮
+│ -h, --help                     show this help message and exit               │
+│ --only-setup {True,False}      Run only the setup check: `Task.setup`.       │
+│                                (default: False)                              │
+│ --only-gold {True,False}       Run only the gold check: `Task.setup`, then   │
+│                                `Task.validate`. (default: False)             │
+│ --only-noop {True,False}       Run only the noop check: `Task.setup`, then   │
+│                                `Task.finalize` and scoring on the untouched  │
+│                                task (no reference answer, no agent). Scoring │
+│                                is the task's full rewards, configured judges │
+│                                included. Invalid when it already passes.     │
+│                                (default: False)                              │
+│ -c, --max-concurrent INT|None  Max tasks validated in flight at once (and,   │
+│                                for a container runtime, live sandboxes).     │
+│                                (default: 128)                                │
+│ -v, --verbose {True,False}     Log at debug level instead of the default     │
+│                                info. (default: False)                        │
+│ -o, --output-dir PATH          Directory that groups related runs. The run   │
+│                                (`configs/resolved/validate.json`,            │
+│                                `results.jsonl`, `summary.json`,              │
+│                                `logs/validate.log`) writes to `output_dir /  │
+│                                run.dir`. (default: outputs)                  │
+│ --resume {True,False}          Re-run the run's missing, errored, and        │
+│                                timed-out tasks in place. The run dir comes   │
+│                                from the resolved config (`output_dir /       │
+│                                run.dir`), so resume with the run's own       │
+│                                config — e.g. `uv run vf-validate @           │
+│                                <run-dir>/configs/resolved/validate.json      │
+│                                --resume`. Excluded from the saved config.    │
+│                                (default: False)                              │
+│ --clean {True,False}           Delete the run directory (`output_dir /       │
+│                                run.dir`) before running, overwriting a       │
+│                                previous run's results. Excluded from the     │
+│                                saved config. (default: False)                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ run: Run identity: `run.name` auto-generates as ────────────────────────────╮
+│ `<taskset>--validate--<short-id>` and names the run directory under          │
+│ `output_dir`.                                                                │
+│ --run.name STR|None  Run name. Auto-generated as                             │
+│                      `<env>--<model>--<harness>--<short-id>` when unset.     │
+│                      (default: None)                                         │
+│ --run.dir STR|None   Run directory name — the run writes to `output_dir /    │
+│                      dir`. Defaults to `run.name`; set it only when the      │
+│                      directory should differ from the display name.          │
+│                      (default: None)                                         │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ taskset options ────────────────────────────────────────────────────────────╮
+│ --taskset.system-prompt PATH|None  File whose text overrides each task's     │
+│                                    `TaskData.system_prompt` on iteration.    │
+│                                    (default: None)                           │
+│ --taskset.id STR                   Installed taskset package, set with       │
+│                                    `--env.taskset.id` (or the positional     │
+│                                    `vf-run <taskset-id>`). (default: )       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ taskset.task: Config passed to each task, under `--env.taskset.task.*`. ────╮
+│ --taskset.task.judges [ [...]]                                Judge plugins  │
+│                                                               run after task │
+│                                                               rewards, set   │
+│                                                               through        │
+│                                                               `--env.taskset │
+│                                                               .task.judges`. │
+│                                                               (default: [])  │
+│ --taskset.task.stops dict[STR, {fn, priority, skip_scoring}]  Typed          │
+│                                                               `Request`,     │
+│                                                               `Response`, or │
+│                                                               `Trace` stop   │
+│                                                               predicates     │
+│                                                               plugged by     │
+│                                                               name and       │
+│                                                               merged with    │
+│                                                               the task's     │
+│                                                               `@vf.stop`     │
+│                                                               methods (a     │
+│                                                               plugged        │
+│                                                               function       │
+│                                                               replaces a     │
+│                                                               decorated one  │
+│                                                               with the same  │
+│                                                               name).         │
+│                                                               (default: {})  │
+│ --taskset.task.metrics dict[STR, {fn, priority}]              Metrics        │
+│                                                               `(task, trace, │
+│                                                               runtime) ->    │
+│                                                               float` plugged │
+│                                                               by name,       │
+│                                                               merged with    │
+│                                                               the task's     │
+│                                                               `@vf.metric`   │
+│                                                               methods.       │
+│                                                               (default: {})  │
+│ --taskset.task.rewards dict[STR, {fn, priority, weight}]      Weighted       │
+│                                                               rewards        │
+│                                                               `(task, trace, │
+│                                                               runtime) ->    │
+│                                                               float` plugged │
+│                                                               by name,       │
+│                                                               merged with    │
+│                                                               the task's     │
+│                                                               `@vf.reward`   │
+│                                                               methods.       │
+│                                                               (default: {})  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ taskset.task.stops[*]: Typed `Request`, `Response`, or `Trace` stop ────────╮
+│ predicates plugged by name and merged with the task's `@vf.stop` methods     │
+│ (a plugged function replaces a decorated one with the same name). (dict      │
+│ value, via @ file or JSON)                                                   │
+│ --taskset.task.stops[*].fn STR|None                      Import path to the  │
+│                                                          function:           │
+│                                                          `pkg.module:functio │
+│                                                          n` or               │
+│                                                          `path/to/file.py:fu │
+│                                                          nction`. Unset      │
+│                                                          keeps the task's    │
+│                                                          decorated method    │
+│                                                          with the entry's    │
+│                                                          name and only       │
+│                                                          overrides its       │
+│                                                          metadata (priority, │
+│                                                          weight,             │
+│                                                          skip_scoring).      │
+│                                                          (default: None)     │
+│ --taskset.task.stops[*].priority INT|None                Execution order,    │
+│                                                          like the            │
+│                                                          decorator's —       │
+│                                                          higher runs first,  │
+│                                                          ties break by name. │
+│                                                          Unset keeps the     │
+│                                                          replaced method's   │
+│                                                          priority (0 for a   │
+│                                                          fresh function).    │
+│                                                          (default: None)     │
+│ --taskset.task.stops[*].skip-scoring FLOAT|{True,False}  Skip task scoring   │
+│                                                          for a trace this    │
+│                                                          stop ends: it keeps │
+│                                                          no task rewards. A  │
+│                                                          number instead of   │
+│                                                          `true` also records │
+│                                                          it as a fixed       │
+│                                                          reward named after  │
+│                                                          the stop. Unset     │
+│                                                          keeps the replaced  │
+│                                                          method's setting    │
+│                                                          (false for a fresh  │
+│                                                          function).          │
+│                                                          (default: None)     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ taskset.task.metrics[*]: Metrics `(task, trace, runtime) -> float` plugged ─╮
+│ by name, merged with the task's `@vf.metric` methods. (dict value, via @     │
+│ file or JSON)                                                                │
+│ --taskset.task.metrics[*].fn STR|None        Import path to the function:    │
+│                                              `pkg.module:function` or        │
+│                                              `path/to/file.py:function`.     │
+│                                              Unset keeps the task's          │
+│                                              decorated method with the       │
+│                                              entry's name and only overrides │
+│                                              its metadata (priority, weight, │
+│                                              skip_scoring). (default: None)  │
+│ --taskset.task.metrics[*].priority INT|None  Execution order, like the       │
+│                                              decorator's — higher runs       │
+│                                              first, ties break by name.      │
+│                                              Unset keeps the replaced        │
+│                                              method's priority (0 for a      │
+│                                              fresh function). (default:      │
+│                                              None)                           │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ taskset.task.rewards[*]: Weighted rewards `(task, trace, runtime) -> ───────╮
+│ float` plugged by name, merged with the task's `@vf.reward` methods. (dict   │
+│ value, via @ file or JSON)                                                   │
+│ --taskset.task.rewards[*].fn STR|None        Import path to the function:    │
+│                                              `pkg.module:function` or        │
+│                                              `path/to/file.py:function`.     │
+│                                              Unset keeps the task's          │
+│                                              decorated method with the       │
+│                                              entry's name and only overrides │
+│                                              its metadata (priority, weight, │
+│                                              skip_scoring). (default: None)  │
+│ --taskset.task.rewards[*].priority INT|None  Execution order, like the       │
+│                                              decorator's — higher runs       │
+│                                              first, ties break by name.      │
+│                                              Unset keeps the replaced        │
+│                                              method's priority (0 for a      │
+│                                              fresh function). (default:      │
+│                                              None)                           │
+│ --taskset.task.rewards[*].weight FLOAT|None  Unset keeps the replaced        │
+│                                              method's weight (1.0 for a      │
+│                                              fresh function). (default:      │
+│                                              None)                           │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ select: Which of the taskset's tasks to validate, under `--select.*` (`-n` ─╮
+│ sets `select.limit`, `-s` sets `select.shuffle`).                            │
+│ -s, --select.shuffle {True,False}  Shuffle the kept tasks under `seed`       │
+│                                    (`-s`). Needs a finite stream: an         │
+│                                    infinite taskset must be bounded by       │
+│                                    closed `include.idx` ranges first.        │
+│                                    (default: False)                          │
+│ --select.seed INT                  Seed for `shuffle`, fixed so runs select  │
+│                                    the same tasks. (default: 0)              │
+│ --select.skip INT                  Drop this many tasks after the shuffle.   │
+│                                    (default: 0)                              │
+│ -n, --select.limit INT|None        Take at most this many tasks after `skip` │
+│                                    (`-n`; None = all). (default: None)       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ select.include: Keep only the tasks this names. Empty keeps all. ───────────╮
+│ --select.include.idx [INT|STR [...]]  Positions in the taskset's `load()`    │
+│                                       stream (`TaskData.idx`): ints and      │
+│                                       Python slices `start:stop:step`, each  │
+│                                       part optional (`"100:"`, `":50"`,      │
+│                                       `"::2"`). Negative positions are not   │
+│                                       supported. A comma-separated string    │
+│                                       also works (`"0:10,17"`). (default:    │
+│                                       [])                                    │
+│ --select.include.ids [STR [...]]      `TaskData.id` values. (default: [])    │
+│ --select.include.keys [STR [...]]     `Task.key` values, as recorded on each │
+│                                       trace (`task.key`). (default: [])      │
+│ --select.include.names [STR [...]]    `TaskData.name` values. (default: [])  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ select.include.files: Files whose lines extend the lists above, for ────────╮
+│ selections too long to write inline (`files.ids = "ids.txt"`). Validation    │
+│ reads them into the lists and resets `files`.                                │
+│ --select.include.files.idx PATH|None    default: None                        │
+│ --select.include.files.ids PATH|None    default: None                        │
+│ --select.include.files.keys PATH|None   default: None                        │
+│ --select.include.files.names PATH|None  default: None                        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ select.exclude: Drop the tasks this names. ─────────────────────────────────╮
+│ --select.exclude.idx [INT|STR [...]]  Positions in the taskset's `load()`    │
+│                                       stream (`TaskData.idx`): ints and      │
+│                                       Python slices `start:stop:step`, each  │
+│                                       part optional (`"100:"`, `":50"`,      │
+│                                       `"::2"`). Negative positions are not   │
+│                                       supported. A comma-separated string    │
+│                                       also works (`"0:10,17"`). (default:    │
+│                                       [])                                    │
+│ --select.exclude.ids [STR [...]]      `TaskData.id` values. (default: [])    │
+│ --select.exclude.keys [STR [...]]     `Task.key` values, as recorded on each │
+│                                       trace (`task.key`). (default: [])      │
+│ --select.exclude.names [STR [...]]    `TaskData.name` values. (default: [])  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ select.exclude.files: Files whose lines extend the lists above, for ────────╮
+│ selections too long to write inline (`files.ids = "ids.txt"`). Validation    │
+│ reads them into the lists and resets `files`.                                │
+│ --select.exclude.files.idx PATH|None    default: None                        │
+│ --select.exclude.files.ids PATH|None    default: None                        │
+│ --select.exclude.files.keys PATH|None   default: None                        │
+│ --select.exclude.files.names PATH|None  default: None                        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ runtime variant: SubprocessConfig ──────────────────────────────────────────╮
+│ --runtime.type {subprocess}  default: subprocess                             │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ runtime variant: DockerConfig ──────────────────────────────────────────────╮
+│ --runtime.allow [STR [...]]                      Destinations allowed during │
+│                                                  execution; `*` is           │
+│                                                  unrestricted and `[]` is    │
+│                                                  framework-only. (default:   │
+│                                                  ['*'])                      │
+│ --runtime.block [STR [...]]                      Denied destinations; bare   │
+│                                                  domains include subdomains, │
+│                                                  `*.` excludes the base      │
+│                                                  domain, and any `*` makes   │
+│                                                  the policy framework-only.  │
+│                                                  (default: [])               │
+│ --runtime.type {docker}                          default: docker             │
+│ --runtime.image STR                              default: python:3.11-slim   │
+│ --runtime.workdir STR|None                       Working directory override; │
+│                                                  None uses the task's        │
+│                                                  workdir, the image's        │
+│                                                  WORKDIR, or /app. (default: │
+│                                                  None)                       │
+│ --runtime.cpu FLOAT|None                         Pin the container to this   │
+│                                                  many CPU cores. None =      │
+│                                                  unlimited. (default: None)  │
+│ --runtime.memory FLOAT|None                      Hard memory limit in GB.    │
+│                                                  None = unlimited. (default: │
+│                                                  None)                       │
+│ --runtime.gpu STR|None                           GPU spec, e.g. "A100" or    │
+│                                                  "2". Docker exposes that    │
+│                                                  many GPUs (needs the nvidia │
+│                                                  container toolkit) and      │
+│                                                  checks requested types with │
+│                                                  nvidia-smi. None = none.    │
+│                                                  (default: None)             │
+│ --runtime.disk FLOAT|None                        Advisory disk request in    │
+│                                                  GB. Docker has no portable  │
+│                                                  per-container size limit,   │
+│                                                  so this is accepted (so a   │
+│                                                  task can declare it without │
+│                                                  a warning) but not          │
+│                                                  enforced. (default: None)   │
+│ --runtime.mounts dict[STR, {source, read_only}]  Guest paths mapped to host  │
+│                                                  paths, attached before task │
+│                                                  setup. Read-only mounts     │
+│                                                  include submounts and       │
+│                                                  require Docker Engine/CLI   │
+│                                                  >=25.0 and Linux >=5.12 on  │
+│                                                  the daemon. Artifact roots  │
+│                                                  must stay outside mounts.   │
+│                                                  Mount paths cannot traverse │
+│                                                  symlinks or be moved.       │
+│                                                  Compose is unsupported.     │
+│                                                  (default: {})               │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ runtime variant: PrimeConfig ───────────────────────────────────────────────╮
+│ --runtime.allow [STR [...]]                    Destinations allowed during   │
+│                                                execution; `*` is             │
+│                                                unrestricted and `[]` is      │
+│                                                framework-only. (default:     │
+│                                                ['*'])                        │
+│ --runtime.block [STR [...]]                    Denied destinations; bare     │
+│                                                domains include subdomains,   │
+│                                                `*.` excludes the base        │
+│                                                domain, and any `*` makes the │
+│                                                policy framework-only.        │
+│                                                (default: [])                 │
+│ --runtime.type {prime}                         default: prime                │
+│ --runtime.image STR                            Docker image to run. Any      │
+│                                                pullable ref works: on the    │
+│                                                first use of an image, the    │
+│                                                platform auto-builds the VM   │
+│                                                image that the sandbox needs  │
+│                                                from it (~10 minutes) and     │
+│                                                caches the result, so later   │
+│                                                sandboxes on the same ref     │
+│                                                start in seconds. (default:   │
+│                                                python:3.11-slim)             │
+│ --runtime.workdir STR|None                     Working directory override;   │
+│                                                None uses the task's workdir, │
+│                                                or /app. (default: None)      │
+│ --runtime.region STR|None                      Region to provision in (None  │
+│                                                = provider-chosen). (default: │
+│                                                None)                         │
+│ --runtime.labels [STR [...]]                   Labels attached to the        │
+│                                                sandbox, extending any        │
+│                                                process-wide base labels (see │
+│                                                ``set_base_sandbox_labels``). │
+│                                                (default: [])                 │
+│ --runtime.cpu FLOAT                            CPU cores. (default: 1.0)     │
+│ --runtime.memory FLOAT                         Memory in GB. (default: 2.0)  │
+│ --runtime.gpu STR|None                         GPU spec, e.g. "A100" or      │
+│                                                "A100:2" (a bare count =      │
+│                                                provider-chosen type).        │
+│                                                (default: None)               │
+│ --runtime.disk FLOAT                           Disk in GB. Unused with       │
+│                                                ``checkpoint``: a sandbox     │
+│                                                keeps its checkpoint's disk.  │
+│                                                (default: 5.0)                │
+│ --runtime.checkpoint STR|None                  A DURABLE filesystem          │
+│                                                checkpoint to start from      │
+│                                                instead of ``image`` (see the │
+│                                                SDK's ``checkpoint`` and      │
+│                                                ``wait_for_checkpoint``).     │
+│                                                (default: None)               │
+│ --runtime.restore-memory {True,False}          With ``checkpoint``: continue │
+│                                                the processes of the paused   │
+│                                                sandbox that the checkpoint   │
+│                                                holds the memory of, instead  │
+│                                                of booting from its disk.     │
+│                                                (default: False)              │
+│ --runtime.idle-timeout FLOAT|None              Seconds of inactivity before  │
+│                                                the sandbox self-deletes      │
+│                                                (None disables). (default:    │
+│                                                3600)                         │
+│ --runtime.creates-per-min INT|None             Pace sandbox creation to this │
+│                                                many per minute, enforced     │
+│                                                run-wide across every process │
+│                                                of the run (None/<= 0         │
+│                                                disables it). (Tunnel         │
+│                                                creation is limited           │
+│                                                separately — see              │
+│                                                interception.tunnel.prime.tun │
+│                                                nel_limiter.) (default: None) │
+│ --runtime.snapshots-per-min INT|None           Pace memory snapshots (a      │
+│                                                pause and a resume each) to   │
+│                                                this many per minute,         │
+│                                                run-wide like                 │
+│                                                ``creates_per_min`` (None/<=  │
+│                                                0 disables it). An owner that │
+│                                                saves every running rollout   │
+│                                                at once (`save_all`) then     │
+│                                                spreads its pauses out.       │
+│                                                (default: None)               │
+│ --runtime.mounts dict[STR, {name, read_only}]  Guest paths mapped to Prime   │
+│                                                volumes, created if missing   │
+│                                                before the VM. Each VM sees   │
+│                                                the volume head at creation;  │
+│                                                writes stay private until the │
+│                                                SDK's                         │
+│                                                `client.volumes.publish(sandb │
+│                                                ox_id, name)` finishes,       │
+│                                                before the VM stops.          │
+│                                                Verifiers never publishes or  │
+│                                                deletes volumes. Artifact     │
+│                                                roots must stay outside       │
+│                                                mounts; mount paths cannot    │
+│                                                traverse symlinks or be       │
+│                                                moved. Compose is             │
+│                                                unsupported. (default: {})    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ runtime variant: CustomRuntimeConfig ───────────────────────────────────────╮
+│ --runtime.type {custom}    default: custom                                   │
+│ --runtime.import-path STR  Dotted path to a `RuntimeBackend` subclass, e.g.  │
+│                            `my_package.runtime.MyBackend`. (required)        │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ deployment: Task service deployment, including local Compose trust. ────────╮
+│ --deployment.mode {colocated}            Harness and tools share the         │
+│                                          workspace. (default: colocated)     │
+│ --deployment.trust-compose {True,False}  Permit task-authored Compose        │
+│                                          privileges and bind mounts on local │
+│                                          Docker. (default: False)            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+╭─ timeout options ────────────────────────────────────────────────────────────╮
+│ --timeout.setup FLOAT|None  Max wall-clock for the task's `setup` hook.      │
+│                             (default: None)                                  │
+│ --timeout.total FLOAT|None  Max wall-clock for the check itself per task,    │
+│                             after setup — the gold check's `validate` hook,  │
+│                             or the noop check's `finalize` and scoring.      │
+│                             (default: None)                                  │
+╰──────────────────────────────────────────────────────────────────────────────╯

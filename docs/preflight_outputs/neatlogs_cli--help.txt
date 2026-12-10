@@ -1,0 +1,80 @@
+Usage: neatlogs [options] [command]
+
+NeatLogs public API CLI
+
+Options:
+  -V, --version                 output the version number
+  --host <origin>               NeatLogs HTTPS origin
+  --profile <name>              named local profile
+  --credential-source <source>  auto: environment then profile; profile: ignore
+                                environment credentials; token: only
+                                NEATLOGS_TOKEN (choices: "auto", "profile",
+                                "token")
+  --project <uuid>              target NeatLogs project UUID
+  --json                        emit stable JSON
+  --jsonl                       emit one collection item per JSON line
+  --allow-file-custody          explicitly store execution custody in protected
+                                private files
+  --debug                       emit redacted request diagnostics on stderr
+  --no-color                    disable terminal colors
+  -h, --help                    display help for command
+
+Commands:
+  version                       show CLI, runtime, host, and supported API
+                                version
+  whoami                        show the authenticated actor and resolved
+                                authorization context
+  auth                          OAuth authentication
+  profile                       non-secret named CLI profiles
+  orgs                          organization discovery commands
+  analytics                     bounded trace analytics
+  account                       current-user account commands
+  notifications                 current-user notification commands
+  alerts                        alert rule commands
+  billing                       organization billing and usage reads
+  usage                         organization usage reads
+  credentials                   cross-kind managed credential controls
+  credential-migrations         privilege-nonexpanding managed credential
+                                migration
+  api-keys                      redacted Public API key metadata
+  ingest-credentials            redacted ingest credential metadata
+  projects                      project discovery and context commands
+  prompts                       managed prompt commands
+  skills                        evaluator skill catalog commands
+  local                         connect a local coding session
+  experiments                   track local coding-agent experiments and rounds
+  runs                          register local runs and deliver pinned case
+                                outputs
+  datasets                      immutable recorded datasets and capture progress
+  detections                    detection catalog commands
+  classifiers                   custom classifier datasets, training and
+                                publication
+  groups                        detection group catalog commands
+  imports                       cached import metadata commands
+  integrations                  redacted local integration status and capability
+                                commands
+  evals|evaluations             evaluation catalog commands
+  evaluators                    reusable AI evaluator definition commands
+  comments                      sanitized trace comment-thread commands
+  feedback                      sanitized trace and span feedback commands
+  filters                       personal saved trace-filter commands
+  incidents                     native incident snapshot commands
+  traces                        trace and span metadata commands
+  sessions                      session metadata commands
+  guest-links                   redacted guest-link metadata
+  sharing                       public-sharing metadata
+  guest                         token-safe guest review workflow
+  service-accounts              service-account lifecycle administration
+  mcp                           MCP configuration status
+  coding-tools                  coding-agent provider configuration status
+  webhooks                      redacted webhook configuration and delivery
+                                commands
+  completion <shell>            generate network-free shell completion
+  api [options] <operationId>   execute a bundled public operation or a
+                                discovered read
+  schema                        inspect the release-embedded public schema
+  help [command]                display help for command
+
+Global output option:
+  --fields <paths>  project up to 32 comma-separated field paths
+

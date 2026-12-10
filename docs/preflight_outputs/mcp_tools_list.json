@@ -1,0 +1,1261 @@
+{
+  "result": {
+    "tools": [
+      {
+        "name": "ping",
+        "description": "Health check",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "whoami",
+        "description": "Identify the Neatlogs project this MCP session is bound to. Returns project_id, project_name, org_id, project_repo, is_archived, and tier. Useful as a sanity check before invoking other tools.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "log_trace",
+        "description": "Log an agent execution trace into Neatlogs. Creates a root workflow span (workflow_name) with a child agent span (agent_name, input, output). All child spans (LLM calls, tool calls, chain steps, retrievals) go in spans[] \u2014 each with a parent_span_id pointing to whichever span invoked it. Omitting parent_span_id attaches the span to the agent span. Tool calls are TOOL spans whose parent_span_id is the LLM span that called them, and the LLM span's output contains the tool call request. The trace appears in the Neatlogs dashboard exactly like one sent via the SDK.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "workflow_name": {
+              "type": "string",
+              "description": "Workflow name shown in the Neatlogs dashboard (e.g. 'rag-pipeline', 'code-review-agent')"
+            },
+            "agent_name": {
+              "description": "Agent identifier stored on the child agent span",
+              "type": "string"
+            },
+            "framework": {
+              "description": "Agent framework, e.g. \"langchain\", \"crewai\"",
+              "type": "string"
+            },
+            "input": {
+              "description": "Top-level agent input / prompt",
+              "type": "string"
+            },
+            "output": {
+              "description": "Top-level agent output / response",
+              "type": "string"
+            },
+            "latency_ms": {
+              "description": "Total execution time in milliseconds",
+              "type": "number"
+            },
+            "token_usage": {
+              "description": "Token usage \u2014 triggers a child LLM span so counts appear in the dashboard",
+              "type": "object",
+              "properties": {
+                "prompt_tokens": {
+                  "type": "number"
+                },
+                "completion_tokens": {
+                  "type": "number"
+                },
+                "total_tokens": {
+                  "type": "number"
+                }
+              }
+            },
+            "cost_usd": {
+              "description": "Caller-reported cost in USD, retained as user metadata. Dashboard cost is computed from tokens + model pricing.",
+              "type": "number"
+            },
+            "metadata": {
+              "description": "User-defined observability context (e.g. session_type, git_sha, environment). Surfaced in span_metadata in the dashboard.",
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "spans": {
+              "description": "All child spans in the trace \u2014 LLM calls, tool calls, chain steps, retrievals, etc. Hierarchy is expressed via parent_span_id. Spans should be ordered parent-before-children and child timestamps must fall within the parent's time window.",
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "span_id": {
+                    "type": "string"
+                  },
+                  "parent_span_id": {
+                    "description": "ID of the parent span. If omitted the span is attached to the agent span.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "Span kind \u2014 \"LLM\", \"TOOL\", \"AGENT\", \"CHAIN\", \"RETRIEVER\", \"WORKFLOW\". \"INTERNAL\"/\"SERVER\"/\"CLIENT\" map to \"chain\".",
+                    "type": "string"
+                  },
+                  "status_code": {
+                    "default": "UNSET",
+                    "type": "string",
+                    "enum": [
+                      "UNSET",
+                      "OK",
+                      "ERROR"
+                    ]
+                  },
+                  "status_message": {
+                    "type": "string"
+                  },
+                  "start_time": {
+                    "type": "string",
+                    "description": "ISO 8601"
+                  },
+                  "end_time": {
+                    "description": "ISO 8601",
+                    "type": "string"
+                  },
+                  "attributes": {
+                    "description": "Free-form attributes. Use neatlogs.* keys to populate dedicated dashboard columns (e.g. neatlogs.llm.model_name, neatlogs.tool.input, neatlogs.tool.output).",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
+                  "events": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "timestamp": {
+                          "type": "string"
+                        },
+                        "attributes": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {}
+                        }
+                      },
+                      "required": [
+                        "name"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "name",
+                  "start_time"
+                ]
+              }
+            },
+            "timestamp": {
+              "description": "Trace start time (ISO 8601). Defaults to now.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "workflow_name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "get_trace_context",
+        "description": "Get persisted trace context and processing status. Fetch by trace ID, one distinct candidate for a process-scoped verification marker, or the latest project trace after a timestamp. Paginate spans with limit and offset until next_offset is null.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "trace_id": {
+              "description": "The trace ID to fetch",
+              "type": "string"
+            },
+            "include_evaluations": {
+              "description": "Include a bounded evaluation/run first page (default true); use get_trace_evaluations to continue",
+              "type": "boolean"
+            },
+            "created_after": {
+              "description": "Fetch the latest trace in this project after this ISO-8601 timestamp",
+              "type": "string"
+            },
+            "verification_marker": {
+              "description": "Fetch a project trace candidate carrying this process-scoped runtime marker",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "candidate_offset": {
+              "description": "Zero-based distinct trace candidate for a process-scoped verification marker",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "limit": {
+              "description": "Maximum spans to return per page (1-200)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "offset": {
+              "description": "Zero-based span pagination offset (pass returned next_offset until null)",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            }
+          },
+          "additionalProperties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "search_traces",
+        "description": "Search traces by free-text query with incident-loop summaries. Defaults to BM25 keyword search; mode=semantic for vector search; mode=hybrid runs both and fuses them by reciprocal rank. Follow up with get_trace_context(trace_id) to inspect full spans.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Free-text search query"
+            },
+            "mode": {
+              "description": "Search mode. keyword (default): BM25 over span text. semantic: vector cosine search. hybrid: both, fused by reciprocal rank; `arms` reports each side's status.",
+              "type": "string",
+              "enum": [
+                "semantic",
+                "keyword",
+                "hybrid"
+              ]
+            },
+            "limit": {
+              "description": "Max results to return (default 20, max 100)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "offset": {
+              "description": "Pagination offset (default 0)",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "ranking_id": {
+              "description": "Keyword mode paging: the ranking_id from the previous page. Send it with the next offset so every page reads the same ranking. If search says the paging session expired, restart at offset 0 without it.",
+              "type": "string"
+            },
+            "preview_chars": {
+              "default": 500,
+              "description": "Maximum Unicode characters returned in each input/output preview (default 500, max 2000).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2000
+            },
+            "workflow_name": {
+              "description": "Filter by workflow name",
+              "type": "string"
+            },
+            "date_from": {
+              "description": "Filter by start date (ISO format)",
+              "type": "string"
+            },
+            "date_to": {
+              "description": "Filter by end date (ISO format)",
+              "type": "string"
+            },
+            "model": {
+              "description": "Filter by LLM model",
+              "type": "string"
+            },
+            "framework": {
+              "description": "Filter by framework",
+              "type": "string"
+            },
+            "detection_name": {
+              "description": "Filter by detection signal name (e.g. hallucination, task_failure)",
+              "type": "string"
+            },
+            "min_tokens": {
+              "description": "Minimum total tokens",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "min_duration": {
+              "description": "Minimum total trace duration in ms",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "min_errored_spans": {
+              "description": "Minimum number of errored spans",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "min_cost_usd": {
+              "description": "Minimum cost in USD",
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "additionalProperties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_detections",
+        "description": "List all active detections enabled on this project. A detection is a rule (regex / classifier / conditional) that flags spans matching a pattern \u2014 e.g. Hallucination, Jailbreak Attempt, Task Failure, User Frustration. Use this to discover which `detection_name` values are valid for `get_detection_trend`, or to answer 'what is this project monitoring for?'",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "group_id": {
+              "description": "Optional group UUID to scope the listing (e.g. only Safety detections). Omit to list every active detection.",
+              "type": "string"
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "get_detection_trend",
+        "description": "Get hourly / daily / weekly occurrence counts for a single detection (e.g. Hallucination, Jailbreak Attempt, Task Failure). Use this to spot regressions and spikes after a deploy. Pair with `list_detections` to discover which detection names are enabled on the project.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "detection_name": {
+              "type": "string",
+              "description": "Detection name. Matched flexibly against the project's detection list \u2014 both the friendly snake_case form (`jailbreak_attempt`, `hallucination`, `nsfw_content`) and the UI display name (`Jailbreak Attempt Detector`, `NSFW Content`) work, case-insensitive, with common suffixes like `Detector` / `Monitor` ignored. Call `list_detections` first if you want the canonical list of names enabled on this project."
+            },
+            "period": {
+              "description": "Lookback window for the trend. Default `7d`.",
+              "type": "string",
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ]
+            },
+            "granularity": {
+              "description": "Bucket size. Defaults to `hour` for `24h` and `day` for `7d`/`30d`.",
+              "type": "string",
+              "enum": [
+                "hour",
+                "day",
+                "week"
+              ]
+            }
+          },
+          "required": [
+            "detection_name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "list_detection_groups",
+        "description": "List the detection groups in this project. Every detection must belong to a group, so call this first to get a valid `group_id` for `create_detection`. If no suitable group exists, use `create_detection_group` to make one.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "create_detection_group",
+        "description": "Create a new detection group in this project (e.g. 'Quality', 'Safety'). Use only when `list_detection_groups` shows no group that fits \u2014 otherwise reuse an existing group's id. Returns the new group's id to pass into `create_detection`.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Group name shown in the dashboard (e.g. 'Quality')"
+            }
+          },
+          "required": [
+            "name"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "preview_detection",
+        "description": "Dry-run a regex or conditional detection against recent traces without saving it. Returns total_count (how many spans it would flag) plus sample matches. ALWAYS call this before create_detection for regex / conditional types, and only create if total_count > 0.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "regex",
+                "conditional"
+              ],
+              "description": "Detection type to preview. Only regex and conditional are previewable; classifier and pii cannot be previewed \u2014 create those directly."
+            },
+            "config": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "description": "Type-specific config. regex: {input_pattern?, output_pattern?, operator?='OR', case_sensitive?=false} (at least one pattern). conditional: {root: {type:'group', logic:'AND'|'OR', children:[{type:'rule', field, operator, value}]}}."
+            },
+            "run_on": {
+              "type": "object",
+              "properties": {
+                "frequency": {
+                  "default": "trace",
+                  "description": "Execution scope. Defaults to per-trace.",
+                  "type": "string",
+                  "enum": [
+                    "trace",
+                    "span_type",
+                    "span_name"
+                  ]
+                },
+                "span_types": {
+                  "description": "Required when frequency='span_type'.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "span_names": {
+                  "description": "Required when frequency='span_name'.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "Where the detection runs. Omit for per-trace."
+            },
+            "timeframe_days": {
+              "description": "How many days back to scan (default backend-side).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365
+            },
+            "limit": {
+              "description": "Max sample spans to return (default 50).",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          "required": [
+            "type",
+            "config"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "create_detection",
+        "description": "Create a detection in this project and start a 14-day backfill so it immediately scores recent traces. For regex / conditional types, run preview_detection FIRST and only create if it flags > 0 spans; classifier / pii are created directly. Needs a group_id from list_detection_groups (or create_detection_group).",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "display_name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Human-readable name shown in the dashboard."
+            },
+            "group_id": {
+              "type": "string",
+              "description": "UUID of the group this detection belongs to. Get one from list_detection_groups (or create_detection_group). Required."
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "classifier",
+                "regex",
+                "conditional",
+                "pii"
+              ],
+              "description": "Detection type. classifier: preset ML model (jailbreaking|nsfw|hate|refusals). regex: pattern match on input/output. conditional: field/operator rule tree. pii: entity detection."
+            },
+            "config": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {},
+              "description": "Type-specific config. classifier: {classifier_slug:'jailbreaking'|'nsfw'|'hate'|'refusals'}. regex: {input_pattern?, output_pattern?, operator?='OR', case_sensitive?=false} (at least one pattern). conditional: {root:{type:'group', logic:'AND'|'OR', children:[...]}}. pii: {entities?:['EMAIL_ADDRESS','PHONE_NUMBER',...]} (omit = all)."
+            },
+            "description": {
+              "description": "Short description of what the detection flags.",
+              "type": "string"
+            },
+            "threshold": {
+              "description": "Flag threshold in [0,1] (default 0.5).",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "run_on": {
+              "type": "object",
+              "properties": {
+                "frequency": {
+                  "default": "trace",
+                  "type": "string",
+                  "enum": [
+                    "trace",
+                    "span_type",
+                    "span_name"
+                  ]
+                },
+                "span_types": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "span_names": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "description": "Where the detection runs. Omit for per-trace. span_types required for frequency='span_type'; span_names required for frequency='span_name'."
+            }
+          },
+          "required": [
+            "display_name",
+            "group_id",
+            "type",
+            "config"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "get_trace_evaluations",
+        "description": "Read trace/span-linked evaluation questions, human/AI answers and all related judge runs, including pending/failed and repeated runs. Counts and continuations are separate for evaluations, responses and runs. Select evaluation_id when continuing its nested response_page or run_offset. Missing data is not a passing evaluation.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "trace_id": {
+              "type": "string"
+            },
+            "evaluation_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "span_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "offset": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "limit": {
+              "default": 3,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            },
+            "response_page": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            "response_limit": {
+              "default": 10,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "run_offset": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "run_limit": {
+              "default": 10,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          "required": [
+            "trace_id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "get_project_analytics",
+        "description": "Read scoped analytics dashboard aggregates over explicit [from,to) windows (max 30 days). kpis returns exact persisted trace/error counts and denominator, latency percentiles, cost/tokens and the preceding equal-duration baseline. Other views reuse native dashboard breakdowns. Completeness is about persisted records; ingestion freshness is unknown. Detection/eval rates require their own judged-record denominators.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "Inclusive ISO-8601 start timestamp with offset (e.g. 2026-11-20T00:00:00Z)"
+            },
+            "to": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "Exclusive ISO-8601 end timestamp with offset (max 30 days after from)"
+            },
+            "workflow_name": {
+              "description": "Optional workflow name filter",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "view": {
+              "default": "kpis",
+              "description": "Analytics breakdown view (default: kpis)",
+              "type": "string",
+              "enum": [
+                "kpis",
+                "cost",
+                "errors",
+                "time",
+                "tools",
+                "detections",
+                "waste",
+                "workflows"
+              ]
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "get_detection_capabilities",
+        "description": "Discover native detection config/code input schemas and authoring guidance, plus existing project monitoring. Automated product mutations use a scoped service-account Public API authoring route; this tool grants no write permission. Prepare and inspect real-data preview before creating. Custom classifier training retains its own reviewed lifecycle.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "engine": {
+              "description": "Optional detection engine filter (e.g. regex, conditional, code, semantic)",
+              "type": "string",
+              "enum": [
+                "classifier",
+                "regex",
+                "conditional",
+                "pii",
+                "custom_trained",
+                "code",
+                "trace_rules",
+                "decision"
+              ]
+            },
+            "target": {
+              "default": "trace",
+              "description": "Target entity level for detection capabilities (default: trace)",
+              "type": "string",
+              "enum": [
+                "span",
+                "trace",
+                "session"
+              ]
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "get_detection_status",
+        "description": "Read a project's saved detection configuration/activation and native backfill status/progress/token. Null or pending status is not completion; completed processing does not prove detector quality. Bounded backfill job IDs use a separate lifecycle.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "detection_id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            }
+          },
+          "required": [
+            "detection_id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_list",
+        "description": "List fixes (issues the platform has detected and queued for the team to act on) for the project. Each fix has a title, severity, root-cause category, failure pattern, status, and the trace IDs that triggered it. This is the canonical entry point when the user asks 'what should I work on next?' or 'what's broken in my agent?'. Pair with `triage_get` to pull the full root cause + recommended action for a specific fix.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "status": {
+              "description": "Kanban status. `draft` = AI-generated, awaiting review; `open` = on the board (default); `in_progress` = work started; `resolved` = fix shipped; `archived` = dismissed.",
+              "type": "string",
+              "enum": [
+                "open",
+                "in_progress",
+                "resolved",
+                "archived",
+                "draft"
+              ]
+            },
+            "severity": {
+              "description": "Severity level (critical = page now, low = nice-to-have)",
+              "type": "string",
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low"
+              ]
+            },
+            "category": {
+              "description": "Fix-area category on the fix: which layer needs changing (prompt, tool, model, config, cost). Matches the `category` field returned on each fix.",
+              "type": "string",
+              "enum": [
+                "prompt",
+                "tool",
+                "model",
+                "config",
+                "cost"
+              ]
+            },
+            "triage_label": {
+              "description": "Detailed failure taxonomy label (AgentRx). Matches the `triage_label` field on each fix \u2014 e.g. guardrail_bypass, prompt_regression.",
+              "type": "string",
+              "enum": [
+                "prompt_regression",
+                "hallucination",
+                "tool_contract_misuse",
+                "retrieval_miss",
+                "latency_anomaly",
+                "cost_anomaly",
+                "orchestration_inefficiency",
+                "guardrail_bypass",
+                "user_frustration_signal",
+                "silent_degradation"
+              ]
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_get",
+        "description": "Get the full fix: root cause, evidence, recommended action (steps, verification, risk assessment, rollback plan), confidence factors, linked trace IDs, and any cloud-agent runs that were dispatched against this fix. Use this after `triage_list` to pull the body of a specific fix before deciding what to do.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID to fetch details for"
+            }
+          },
+          "required": [
+            "triage_id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_get_investigation",
+        "description": "Fetch the full investigation that produced a fix: orchestrator steps, the final fix (if any), and basic info on every linked trace. Use this when the agent is resuming a fix from a fresh session and needs to re-hydrate the same context the Neatlogs UI shows in the investigation panel.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "thread_id": {
+              "type": "string",
+              "description": "Investigation thread_id (printed on the fix)"
+            }
+          },
+          "required": [
+            "thread_id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_list_steps",
+        "description": "List the investigation steps (root-cause reasoning trail) attached to a fix. Each step is one tool call / LLM hop made by the orchestrator while building the fix \u2014 useful when the agent wants to verify the chain of reasoning before acting.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID whose investigation steps to return"
+            }
+          },
+          "required": [
+            "triage_id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_list_versions",
+        "description": "List the saved content versions of a fix's editable sections (root cause, evidence, recommended action). Every edit \u2014 from the UI, an agent, or this MCP \u2014 appends a version. Use this to review history or compare past revisions of a fix before editing it again.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID whose version history to return"
+            }
+          },
+          "required": [
+            "triage_id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_get_version",
+        "description": "Fetch a single saved version snapshot of a fix's editable content (root cause, evidence, recommended action) by its version number. Use after triage_list_versions to read the exact text of an earlier revision.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID"
+            },
+            "version_no": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "description": "The 1-based version number to fetch"
+            }
+          },
+          "required": [
+            "triage_id",
+            "version_no"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_accept",
+        "description": "Accept a draft fix so it moves onto the team's Kanban board (status `draft` \u2192 `open`). Use this when the agent has reviewed an AI-generated fix and wants to commit to working on it. Requires the user's team email so we can record `accepted_by`.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID to accept"
+            },
+            "user_email": {
+              "type": "string",
+              "description": "The user's team email address. Ask the user before calling \u2014 must match an active team member of this project."
+            }
+          },
+          "required": [
+            "triage_id",
+            "user_email"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_dismiss",
+        "description": "Dismiss a fix so it moves to the archive view (status \u2192 `archived`). Use when a fix is no longer relevant \u2014 fixed elsewhere, false positive, or out of scope. Pass `resolution_note` to explain why; future board readers will see it.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID to dismiss"
+            },
+            "user_email": {
+              "type": "string",
+              "description": "The user's team email address. Ask the user before calling."
+            },
+            "resolution_note": {
+              "description": "Why the card was dismissed (false positive, fixed elsewhere, etc.)",
+              "type": "string"
+            }
+          },
+          "required": [
+            "triage_id",
+            "user_email"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_update_status",
+        "description": "Move a fix across the Kanban board: `in_progress` (work started), `resolved` (fix shipped \u2014 opens the verification watch window), or `archived` (no longer relevant). Replaces the legacy `mark_suggestion_deployed` tool, which only supported `resolved`.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID whose status should change"
+            },
+            "user_email": {
+              "type": "string",
+              "description": "The user's team email address. Ask the user before calling."
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "in_progress",
+                "resolved",
+                "archived"
+              ],
+              "description": "Target status. `in_progress` = work started; `resolved` = fix shipped (opens verification watch); `archived` = no longer relevant."
+            },
+            "resolution_note": {
+              "description": "Required for `resolved` / `archived`: short note explaining the fix or why the card is being closed.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "triage_id",
+            "user_email",
+            "status"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_update",
+        "description": "Update editable fields on a fix without changing its status: title, severity, triage_label, resolution_note, or the three versioned content sections (root_cause, evidence_reasoning, recommended_action_md). Editing any content section appends a new version to the fix's history. Use this for re-labelling / re-prioritising / rewriting content; use `triage_update_status` for Kanban transitions.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID to update"
+            },
+            "user_email": {
+              "type": "string",
+              "description": "The user's team email address. Ask the user before calling."
+            },
+            "title": {
+              "description": "New card title",
+              "type": "string"
+            },
+            "severity": {
+              "description": "New severity",
+              "type": "string",
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low"
+              ]
+            },
+            "triage_label": {
+              "description": "New failure pattern label (e.g. `prompt_regression`, `hallucination`, `tool_contract_misuse`, `cost_anomaly`).",
+              "type": "string"
+            },
+            "resolution_note": {
+              "description": "Free-form note (audit trail)",
+              "type": "string"
+            },
+            "root_cause": {
+              "description": "Root cause analysis (markdown). Rendered as its own section on the card; editing it appends a version.",
+              "type": "string"
+            },
+            "evidence_reasoning": {
+              "description": "Evidence & reasoning (markdown). Rendered as its own section on the card; editing it appends a version.",
+              "type": "string"
+            },
+            "recommended_action_md": {
+              "description": "Recommended-action body (markdown). This is the action section only \u2014 NOT root cause or evidence (those have their own fields). Editing it appends a version.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "triage_id",
+            "user_email"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      },
+      {
+        "name": "triage_restore_version",
+        "description": "Revert a fix's editable content (root cause, evidence, recommended action) to an older saved version. This only changes those three markdown sections \u2014 title, severity, status, and notes are untouched. Restore copies the chosen version onto the live card and marks it current; other versions stay in history. New versions are only created by edits. Use after triage_list_versions / triage_get_version to pick the version to roll back to.",
+        "inputSchema": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "type": "object",
+          "properties": {
+            "triage_id": {
+              "type": "string",
+              "description": "The fix ID to restore a version on"
+            },
+            "user_email": {
+              "type": "string",
+              "description": "The user's team email address. Ask the user before calling."
+            },
+            "version_no": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991,
+              "description": "The 1-based version number to revert to"
+            }
+          },
+          "required": [
+            "triage_id",
+            "user_email",
+            "version_no"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": false,
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false
+        },
+        "execution": {
+          "taskSupport": "forbidden"
+        }
+      }
+    ]
+  },
+  "jsonrpc": "2.0",
+  "id": 2
+}

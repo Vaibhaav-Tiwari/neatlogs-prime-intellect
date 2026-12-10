@@ -1,0 +1,22 @@
+14:00:54    INFO validating 3/3 task(s) from nl2vf-preflight-demo on the subprocess runtime (setup)
+14:00:54    INFO results: /tmp/pf/vfruns/nl2vf-preflight-demo--validate--5337b8c5
+14:00:54    INFO idx=0 valid=True reason=valid (10ms)
+14:00:54    INFO idx=1 valid=True reason=valid (0ms)
+14:00:54    INFO idx=2 valid=True reason=valid (10ms)
+results: /tmp/pf/vfruns/nl2vf-preflight-demo--validate--5337b8c5
+{
+  "mode": "setup",
+  "outcomes": {
+    "error": 0,
+    "invalid": 0,
+    "missing": 0,
+    "timeout": 0,
+    "unchecked": 0,
+    "valid": 3
+  },
+  "owed": 0,
+  "recorded": 3,
+  "terminal": 3,
+  "total": 3,
+  "valid_rate": 1.0
+}
