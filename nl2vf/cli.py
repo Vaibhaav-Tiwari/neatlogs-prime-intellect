@@ -1,0 +1,299 @@
+"""Unified ``nl2vf`` CLI (SPEC.md §4).
+
+This module owns only the *command surface*: argument parsing, defaults and help text for
+``extract | compile | validate | optimize | export-rl | report``. Each command body raises
+:class:`NotImplementedError` naming the agent that owns the subsystem, so the contract that
+other agents implement against is visible and stable from day 0 while the implementations
+land in parallel.
+
+``nl2vf --help`` and ``nl2vf <command> --help`` are fully functional and are covered by
+tests; nothing in this module touches the network or the filesystem at import time.
+
+Owner: Agent 0 (command surface) / Agents 2-6 (command bodies).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from nl2vf.contracts import SCHEMA_VERSION, GateId, OptimizerId, SplitName, VariantId, WorkloadId
+from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
+from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH
+
+app = typer.Typer(
+    name="nl2vf",
+    help=(
+        "Compile Neatlogs production incidents into hermetic `verifiers` v1 tasksets, then "
+        "optimize agents against them with zero GPU training. See SPEC.md."
+    ),
+    no_args_is_help=True,
+    add_completion=False,
+)
+
+
+def _not_implemented(agent: str, section: str) -> NotImplementedError:
+    return NotImplementedError(f"owned by {agent} — see SPEC.md {section}")
+
+
+@app.callback()
+def main() -> None:
+    """nl2vf: Neatlogs-to-verifiers compiler and zero-GPU agent optimization loop."""
+
+
+@app.command()
+def version() -> None:
+    """Print the contract schema version this build speaks."""
+    typer.echo(f"nl2vf contracts {SCHEMA_VERSION}")
+
+
+@app.command()
+def extract(
+    workload: Annotated[
+        WorkloadId,
+        typer.Option("--workload", "-w", help="Which instrumented workload to pull traces for."),
+    ],
+    incident_id: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--incident",
+            "-i",
+            help="Incident id to extract; repeatable. Omit for all open incidents.",
+        ),
+    ] = None,
+    out_dir: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Directory to write IncidentBundle JSON artifacts into."),
+    ] = Path("artifacts/incidents"),
+    controls_per_incident: Annotated[
+        int,
+        typer.Option(
+            "--controls", min=0, help="Matched healthy control traces to mine per incident."
+        ),
+    ] = 10,
+    holdout_fraction: Annotated[
+        float,
+        typer.Option("--holdout-fraction", min=0.0, max=1.0, help="Stratified holdout share."),
+    ] = 0.4,
+    holdout_lock: Annotated[
+        Path, typer.Option("--holdout-lock", help="Path of the holdout lock file to seal.")
+    ] = DEFAULT_HOLDOUT_LOCK_PATH,
+    freeze_dataset: Annotated[
+        bool,
+        typer.Option(
+            "--freeze-dataset/--no-freeze-dataset",
+            help="Freeze the holdout into a Neatlogs Dataset via `datasets from-traces`.",
+        ),
+    ] = True,
+    limit: Annotated[
+        int | None,
+        typer.Option(
+            "--limit", min=1, help="Max traces to pull per incident (API cap: 500/capture)."
+        ),
+    ] = None,
+) -> None:
+    """Pull Neatlogs incidents, normalize span trees, mine controls, seal the 60/40 holdout."""
+    raise _not_implemented(
+        "Agent 2", "§5 Subsystem B (Neatlogs Ingestion, Forensic Graph & Splitter)"
+    )
+
+
+@app.command(name="compile")
+def compile_(
+    bundle: Annotated[
+        list[Path],
+        typer.Argument(help="IncidentBundle JSON artifact(s) produced by `nl2vf extract`."),
+    ],
+    out_dir: Annotated[
+        Path,
+        typer.Option(
+            "--out", "-o", help="Directory to emit installable verifiers v1 packages into."
+        ),
+    ] = Path("compiled_tasksets"),
+    harness_spec: Annotated[
+        Path,
+        typer.Option("--harness-spec", help="Shared harness artifact to compile tasks against."),
+    ] = DEFAULT_HARNESS_SPEC_PATH,
+    holdout_lock: Annotated[
+        Path, typer.Option("--holdout-lock", help="Holdout lock enforced before any input is read.")
+    ] = DEFAULT_HOLDOUT_LOCK_PATH,
+    split: Annotated[
+        SplitName,
+        typer.Option(
+            "--split", help="Split to compile. Compiling the holdout is a firewall violation."
+        ),
+    ] = SplitName.COMPILE,
+    max_attempts: Annotated[
+        int, typer.Option("--max-attempts", min=1, max=3, help="Compiler repair attempts per task.")
+    ] = 3,
+    isolated_scoring: Annotated[
+        bool,
+        typer.Option(
+            "--isolated-scoring/--colocated-scoring", help="Use ScoringConfig(mode='isolated')."
+        ),
+    ] = True,
+) -> None:
+    """Synthesize the 4-tier hermetic world and 3-layer anti-cheat rewards for each incident."""
+    raise _not_implemented(
+        "Agent 3", "§5 Subsystems C (hermetic vf.Toolset compiler) and D (anti-cheat rewards)"
+    )
+
+
+@app.command()
+def validate(
+    taskset: Annotated[
+        list[Path],
+        typer.Argument(help="Compiled taskset package director(ies) to run the gauntlet on."),
+    ],
+    gate: Annotated[
+        list[GateId] | None,
+        typer.Option("--gate", "-g", help="Run only these gates; repeatable. Omit to run all six."),
+    ] = None,
+    max_attempts: Annotated[
+        int,
+        typer.Option(
+            "--max-attempts", min=1, max=3, help="Compiler repair attempts before giving up."
+        ),
+    ] = 3,
+    rollouts: Annotated[
+        int,
+        typer.Option(
+            "--rollouts", "-k", min=1, help="Rollouts per task for the Gate 6 signal band."
+        ),
+    ] = 5,
+    research_log: Annotated[
+        Path,
+        typer.Option("--research-log", help="Append-only JSONL log of every gate failure reason."),
+    ] = Path("research_log/iterations.jsonl"),
+    taxonomy: Annotated[
+        Path,
+        typer.Option(
+            "--taxonomy", help="Markdown file to categorize genuinely uncompilable incidents into."
+        ),
+    ] = Path("research_log/uncompilable_taxonomy.md"),
+    report_out: Annotated[
+        Path | None, typer.Option("--report-out", help="Write the GateReport JSONL bundle here.")
+    ] = None,
+) -> None:
+    """Run the 6-gate validation and fuzzing gauntlet. Gate thresholds are never relaxed."""
+    raise _not_implemented(
+        "Agent 4", "§5 Subsystem E (6-Gate Compiler Validation & Fuzzing Engine)"
+    )
+
+
+@app.command()
+def optimize(
+    mode: Annotated[
+        OptimizerId, typer.Option("--mode", "-m", help="Which zero-GPU optimizer variant to run.")
+    ],
+    taskset: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--taskset", "-t", help="Compiled taskset(s) to optimize against. Unused by B1."
+        ),
+    ] = None,
+    harness_spec: Annotated[
+        Path,
+        typer.Option(
+            "--harness-spec", help="Harness artifact to read and write the mutation back into."
+        ),
+    ] = DEFAULT_HARNESS_SPEC_PATH,
+    holdout_lock: Annotated[
+        Path, typer.Option("--holdout-lock", help="Holdout lock enforced before any input is read.")
+    ] = DEFAULT_HOLDOUT_LOCK_PATH,
+    model: Annotated[
+        str, typer.Option("--model", help="Cheap inference model driving the optimizer's rollouts.")
+    ] = "gpt-4o-mini",
+    generations: Annotated[
+        int, typer.Option("--generations", min=1, help="Evolutionary generations (B2/B3).")
+    ] = 8,
+    population: Annotated[
+        int, typer.Option("--population", min=1, help="Candidates per generation (B3).")
+    ] = 6,
+    best_of_n: Annotated[
+        int,
+        typer.Option("--best-of-n", min=1, help="Candidate trajectories per task (B4 reranking)."),
+    ] = 8,
+    out_spec: Annotated[
+        Path | None,
+        typer.Option("--out-spec", help="Write the evolved harness here instead of in place."),
+    ] = None,
+) -> None:
+    """Run B1 brief patch, B2 vf-gepa, B3 harness co-evolution, or B4 best-of-n reranking."""
+    raise _not_implemented("Agent 5", "§5 Subsystem F (Zero-GPU Optimization Engine)")
+
+
+@app.command(name="export-rl")
+def export_rl(
+    taskset: Annotated[list[Path], typer.Argument(help="Validated taskset package(s) to export.")],
+    out_dir: Annotated[
+        Path, typer.Option("--out", "-o", help="Directory for rl.toml and exported trajectories.")
+    ] = Path("compiled_tasksets/rl"),
+    rollouts: Annotated[
+        Path | None,
+        typer.Option(
+            "--rollouts", help="Passing vf-run rollouts to rejection-sample SFT/DPO data from."
+        ),
+    ] = None,
+    sft: Annotated[
+        bool, typer.Option("--sft/--no-sft", help="Export rejection-sampled SFT trajectories.")
+    ] = True,
+    dpo: Annotated[
+        bool, typer.Option("--dpo/--no-dpo", help="Export DPO preference pairs.")
+    ] = False,
+    package_hub: Annotated[
+        bool,
+        typer.Option(
+            "--package-hub/--no-package-hub",
+            help="Package for the Prime Intellect Environment Hub.",
+        ),
+    ] = False,
+) -> None:
+    """Emit a drop-in rl.toml plus rejection-sampled trajectories for prime-rl."""
+    raise _not_implemented("Agent 5", "§5 Subsystem F.5 (Zero-Cost RL-Readiness Export)")
+
+
+@app.command()
+def report(
+    results: Annotated[
+        list[Path],
+        typer.Argument(
+            help="RolloutResult / VariantResult JSONL artifact(s) from the bench matrix."
+        ),
+    ],
+    variant: Annotated[
+        list[VariantId] | None,
+        typer.Option("--variant", "-v", help="Restrict the report to these variants; repeatable."),
+    ] = None,
+    gate_reports: Annotated[
+        Path | None,
+        typer.Option(
+            "--gate-reports", help="GateReport JSONL used to draw the gate survival funnel."
+        ),
+    ] = None,
+    out_dir: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Directory to render charts and the summary table into."),
+    ] = Path("artifacts/report"),
+    charts: Annotated[
+        bool,
+        typer.Option("--charts/--no-charts", help="Render the three publication-grade charts."),
+    ] = True,
+    oracle_ceiling: Annotated[
+        bool,
+        typer.Option(
+            "--oracle-ceiling/--no-oracle-ceiling",
+            help="Overlay the dashed oracle pass@N reference ceiling (analysis only).",
+        ),
+    ] = True,
+) -> None:
+    """Render the holdout comparison matrix, gate funnel and cost/latency Pareto curve."""
+    raise _not_implemented(
+        "Agent 6", "§6 (Experimental Validation Matrix & Required Metrics & Charts)"
+    )
+
+
+if __name__ == "__main__":  # pragma: no cover - module entrypoint
+    app()

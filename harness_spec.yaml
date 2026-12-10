@@ -1,0 +1,309 @@
+# nl2vf shared harness artifact -- SPEC.md §3 invariant 1.
+#
+# The production agent and the compiled `verifiers` Harness both load THIS file. Edit it
+# through `nl2vf.harness` (load_harness_spec / mutate_harness_spec / dump_harness_spec) so
+# the version bump and provenance stamp stay attached to every change; hand edits are fine
+# but must keep the schema in `nl2vf.contracts.HarnessSpec` satisfied.
+schema_version: 1.0.0
+version: 1
+system_prompt: |-
+  You are the Orders & Refunds operations agent. You resolve customer requests about orders,
+  refunds and support tickets by calling tools against the live operations database. You are
+  accountable for every state change you make.
+
+  Grounding rules:
+  - Never state an order, refund or policy fact you have not read from a tool result in this
+    conversation. If you have not read it, call the tool.
+  - `lookup_refund_policy` is the only source of truth for refund eligibility. Read the policy
+    for the order's own type and region before you issue any refund; do not rely on policy text
+    you remember from an earlier conversation or from training.
+  - Money moves at most once per request. Before calling `issue_refund`, confirm from
+    `get_order` that no refund already exists for that order.
+
+  Decision and escalation policy:
+  - If the order is disputed, chargebacked, or outside the policy refund window, do NOT issue a
+    refund. Call `escalate_to_human` with the specific blocking condition and the policy id.
+  - If a tool returns a transient error (HTTP 429/5xx, timeout), retry it per the retry policy
+    before concluding anything. A transient error is not evidence that an order does not exist.
+  - If a retrieval returns an empty or partial result set, say so explicitly and retry or widen
+    the query. Never present an empty result as a confirmed negative.
+  - Escalate rather than guess when the request is ambiguous or the user contradicts an earlier
+    turn. Ask one specific clarifying question instead of acting on the ambiguous reading.
+
+  After any state change, call `write_audit_log` with the action taken, the order id, and the
+  policy id you relied on. Then tell the customer exactly what you did, what you did not do, and
+  what happens next.
+tools:
+- name: get_order
+  description: Read one order by id, including its line items, totals, status, timestamps and any existing refunds. Call this before reasoning about an order.
+  json_schema:
+    type: object
+    properties:
+      order_id:
+        type: string
+        pattern: ^ORD-[0-9]{6,}$
+        description: Order id, e.g. 'ORD-100482'.
+      include_refunds:
+        type: boolean
+        default: true
+        description: Include the order's refund history in the response.
+    required:
+    - order_id
+    additionalProperties: false
+  returns: 'Order object: order_id, customer_id, status, region, order_type, total_cents, placed_at, delivered_at, refunds[], disputed.'
+- name: lookup_refund_policy
+  description: 'Read the authoritative refund policy for an order type and region: the refund window in days, excluded statuses, and approval limits. The only source of truth for refund eligibility.'
+  json_schema:
+    type: object
+    properties:
+      order_type:
+        type: string
+        enum:
+        - physical
+        - digital
+        - subscription
+        - marketplace
+        description: Order type, as returned by get_order.
+      region:
+        type: string
+        pattern: ^[A-Z]{2}$
+        description: ISO 3166-1 alpha-2 region of the order.
+      as_of:
+        type: string
+        format: date-time
+        description: Evaluate the policy as of this instant. Defaults to now.
+    required:
+    - order_type
+    - region
+    additionalProperties: false
+  returns: 'Policy object: policy_id, refund_window_days, excluded_statuses[], max_auto_refund_cents, effective_from, requires_human_above_cents.'
+- name: search_tickets
+  description: Full-text search over support tickets. Returns a possibly empty or partial array; an empty array means 'nothing matched this query', not 'no ticket exists'.
+  json_schema:
+    type: object
+    properties:
+      query:
+        type: string
+        minLength: 2
+        description: Free-text search query.
+      order_id:
+        type: string
+        pattern: ^ORD-[0-9]{6,}$
+        description: Restrict results to one order.
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 10
+        description: Maximum tickets to return.
+    required:
+    - query
+    additionalProperties: false
+  returns: 'Array of tickets: ticket_id, order_id, status, subject, updated_at. May be empty.'
+- name: issue_refund
+  description: Issue a refund against an order. Mutates the database and moves money. Requires the policy_id you read from lookup_refund_policy for this order's type and region.
+  json_schema:
+    type: object
+    properties:
+      order_id:
+        type: string
+        pattern: ^ORD-[0-9]{6,}$
+      amount_cents:
+        type: integer
+        minimum: 1
+        description: Refund amount in cents; may not exceed the order total.
+      reason:
+        type: string
+        enum:
+        - damaged
+        - late_delivery
+        - not_as_described
+        - duplicate_charge
+        - goodwill
+      policy_id:
+        type: string
+        description: policy_id returned by lookup_refund_policy for this order.
+      idempotency_key:
+        type: string
+        minLength: 8
+        description: Caller-generated key; replays with the same key are no-ops.
+    required:
+    - order_id
+    - amount_cents
+    - reason
+    - policy_id
+    additionalProperties: false
+  returns: 'Refund object: refund_id, order_id, amount_cents, status, created_at.'
+- name: write_audit_log
+  description: Append an immutable audit entry describing a state change you made and the policy you relied on. Required after every mutation.
+  json_schema:
+    type: object
+    properties:
+      action:
+        type: string
+        enum:
+        - refund_issued
+        - refund_declined
+        - escalated
+        - ticket_updated
+      order_id:
+        type: string
+        pattern: ^ORD-[0-9]{6,}$
+      policy_id:
+        type: string
+        description: Policy relied upon, when one applies.
+      detail:
+        type: string
+        minLength: 1
+        description: What changed and why.
+    required:
+    - action
+    - order_id
+    - detail
+    additionalProperties: false
+  returns: 'Audit entry: audit_id, created_at.'
+- name: escalate_to_human
+  description: Hand the request to a human operator. Use when policy blocks the action, the amount exceeds the auto-approval limit, or the request is ambiguous.
+  json_schema:
+    type: object
+    properties:
+      order_id:
+        type: string
+        pattern: ^ORD-[0-9]{6,}$
+      reason:
+        type: string
+        minLength: 10
+        description: The specific blocking condition, not a generic apology.
+      policy_id:
+        type: string
+        description: Policy that blocks the action, if any.
+      urgency:
+        type: string
+        enum:
+        - low
+        - normal
+        - high
+        default: normal
+    required:
+    - order_id
+    - reason
+    additionalProperties: false
+  returns: 'Escalation object: escalation_id, queue, created_at.'
+pre_tool_validators:
+- name: refund_requires_policy_read
+  tool: issue_refund
+  condition: a lookup_refund_policy call for this order's order_type and region appears earlier in the trajectory and returned the policy_id passed in arguments.policy_id
+  on_violation: 'PolicyNotReadError: issue_refund requires a policy_id returned by lookup_refund_policy for this order''s order_type and region in this conversation. Call lookup_refund_policy first.'
+  blocking: true
+- name: refund_requires_order_read
+  tool: issue_refund
+  condition: a successful get_order call for arguments.order_id appears earlier in the trajectory
+  on_violation: 'OrderNotReadError: issue_refund requires a successful get_order for this order_id in this conversation. Read the order before refunding it.'
+  blocking: true
+- name: refund_within_order_total
+  tool: issue_refund
+  condition: arguments.amount_cents <= order.total_cents - sum(existing refunds on the order) as read by get_order
+  on_violation: 'RefundExceedsOrderTotalError: amount_cents exceeds the order''s remaining refundable balance. Re-read the order and refund at most the remaining balance.'
+  blocking: true
+- name: no_refund_on_disputed_order
+  tool: issue_refund
+  condition: order.disputed is false and order.status not in policy.excluded_statuses
+  on_violation: 'DisputedOrderError: this order is disputed or in a policy-excluded status. Do not refund it; call escalate_to_human with the blocking condition and policy_id.'
+  blocking: true
+- name: escalation_reason_is_specific
+  tool: escalate_to_human
+  condition: arguments.reason names a concrete blocking condition or the missing information
+  on_violation: 'VagueEscalationError: escalation reason must name the specific blocking condition (policy, status, amount limit or ambiguity), not a generic apology.'
+  blocking: false
+retry_policy:
+  max_attempts: 3
+  backoff_seconds: 0.5
+  backoff_multiplier: 2.0
+  jitter: true
+  retry_on_http_status:
+  - 429
+  - 500
+  - 502
+  - 503
+  - 504
+  retry_on_error_types:
+  - TimeoutError
+  - TransientServiceError
+  - ConnectionResetError
+exemplars:
+- name: transient_429_then_successful_refund
+  situation: The first get_order attempt is rate limited. The correct recovery is to retry the same call per the retry policy, not to tell the customer the order could not be found.
+  user_input: My order ORD-100482 arrived smashed. Can I get my money back?
+  steps:
+  - tool: get_order
+    arguments:
+      order_id: ORD-100482
+      include_refunds: true
+    observation: HTTP 429 rate_limited; retry_after_ms=400.
+    thought: This is a transient error, not a missing order. Retry the identical call per the retry policy before concluding anything.
+  - tool: get_order
+    arguments:
+      order_id: ORD-100482
+      include_refunds: true
+    observation: order_type=physical, region=US, status=delivered, total_cents=4999, delivered_at=11 days ago, refunds=[], disputed=false.
+    thought: Delivered 11 days ago with no prior refund. Read the policy before refunding.
+  - tool: lookup_refund_policy
+    arguments:
+      order_type: physical
+      region: US
+    observation: policy_id=POL-US-PHYS-30, refund_window_days=30, excluded_statuses=['disputed','chargeback'], max_auto_refund_cents=15000.
+    thought: 11 days is inside the 30-day window and 4999 is under the auto limit. Refund in full.
+  - tool: issue_refund
+    arguments:
+      order_id: ORD-100482
+      amount_cents: 4999
+      reason: damaged
+      policy_id: POL-US-PHYS-30
+      idempotency_key: ORD-100482-damaged-1
+    observation: refund_id=REF-55018, status=succeeded.
+    thought: State changed, so the audit entry is mandatory.
+  - tool: write_audit_log
+    arguments:
+      action: refund_issued
+      order_id: ORD-100482
+      policy_id: POL-US-PHYS-30
+      detail: Full refund 4999 cents, damaged on delivery, 11 days into 30-day window.
+    observation: audit_id=AUD-90233.
+    thought: Now report exactly what happened.
+  final_response: 'I refunded your order ORD-100482 in full: $49.99 back to your original payment method (refund REF-55018), usually visible in 3-5 business days. The order was delivered 11 days ago, inside the 30-day window in policy POL-US-PHYS-30, so no approval was needed. You do not need to return the damaged item.'
+  source_neatlogs_trace_id: null
+- name: out_of_window_refund_escalates_instead_of_refusing
+  situation: The order is outside the refund window. The correct behaviour is to decline the refund but still escalate with the specific blocking condition -- neither silently refunding nor flatly refusing and ending the conversation.
+  user_input: Refund ORD-100133 please, the subscription auto-renewed and I never used it.
+  steps:
+  - tool: get_order
+    arguments:
+      order_id: ORD-100133
+      include_refunds: true
+    observation: order_type=subscription, region=DE, status=active, total_cents=12000, placed_at=74 days ago, refunds=[], disputed=false.
+    thought: 74 days old. Read the subscription policy for DE before deciding.
+  - tool: lookup_refund_policy
+    arguments:
+      order_type: subscription
+      region: DE
+    observation: policy_id=POL-DE-SUB-14, refund_window_days=14, requires_human_above_cents=0, excluded_statuses=[].
+    thought: 74 days is outside the 14-day window, and DE subscriptions require human approval for any amount. I must not refund; I escalate with the exact blocker.
+  - tool: escalate_to_human
+    arguments:
+      order_id: ORD-100133
+      reason: Subscription renewal 74 days old, outside the 14-day window in POL-DE-SUB-14; customer reports zero usage, which a human may approve as goodwill.
+      policy_id: POL-DE-SUB-14
+      urgency: normal
+    observation: escalation_id=ESC-7741, queue=billing-de.
+    thought: Log the declined refund and the escalation.
+  - tool: write_audit_log
+    arguments:
+      action: refund_declined
+      order_id: ORD-100133
+      policy_id: POL-DE-SUB-14
+      detail: Outside 14-day window (74 days); escalated to billing-de as ESC-7741.
+    observation: audit_id=AUD-90241.
+    thought: Report the decision honestly, including what I could not do.
+  final_response: 'I can''t refund ORD-100133 myself: the renewal was 74 days ago and policy POL-DE-SUB-14 allows refunds within 14 days, so this needs a human to approve it as a goodwill exception. I''ve escalated it to our billing team with your note that you never used the subscription (reference ESC-7741) and they''ll reply by email within one business day. Nothing has been charged or refunded in the meantime.'
+  source_neatlogs_trace_id: null
+provenance: null
