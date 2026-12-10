@@ -78,7 +78,7 @@ tools:
     additionalProperties: false
   returns: 'Policy object: `policy_id`, a string; `refund_window_days`, an integer; `excluded_statuses`, an array of strings; `max_auto_refund_cents`, an integer; `requires_human_above_cents`, an integer; `effective_from`, an ISO-8601 instant; `evaluated_as_of`, an ISO-8601 instant, the instant the policy was evaluated as of -- the `as_of` argument when one was supplied, otherwise the current time; and `served_from_cache`, a boolean, true when this response was served from the policy cache layer rather than read directly from the policy service.'
 - name: search_tickets
-  description: Full-text search over support tickets. Returns a possibly empty or partial array; an empty array means 'nothing matched this query', not 'no ticket exists'.
+  description: Full-text search over support tickets. Returns a result object containing a possibly empty or partial array of tickets; an empty array means 'nothing matched this query', not 'no ticket exists'.
   json_schema:
     type: object
     properties:
@@ -308,7 +308,7 @@ exemplars:
   source_neatlogs_trace_id: null
 provenance:
   mutated_by: manual
-  mutated_at: '2026-12-10T19:38:51.393751Z'
+  mutated_at: '2026-12-10T19:55:36.456519Z'
   parent_version: 1
-  notes: 'Factual correction of two `returns` declarations to the shapes the workloads/ops_sql_agent implementation actually returns: search_tickets returns an object (tickets/returned/total_matched/truncated), not an array, and lookup_refund_policy returns served_from_cache and evaluated_as_of, both previously undeclared.'
+  notes: 'Factual correction of two `returns` declarations to the shapes the workloads/ops_sql_agent implementation actually returns: search_tickets returns an object (tickets/returned/total_matched/truncated), not an array, and lookup_refund_policy returns served_from_cache and evaluated_as_of, both previously undeclared. search_tickets'' description had the same false type noun and is corrected to match; the phrase ''possibly empty or partial'' is preserved verbatim.'
   rationale: 'Shapes and field types only. No guidance was added to the baseline: this spec is Variant A, so any advice here would remove the headroom B2 and B3 exist to discover.'
