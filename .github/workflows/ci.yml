@@ -45,3 +45,24 @@ jobs:
           for cmd in extract compile validate optimize export-rl report; do
             uv run nl2vf "$cmd" --help > /dev/null
           done
+
+      # The `verifiers` glue (nl2vf/runtime/harness.py, nl2vf/runtime/backend.py) sits
+      # behind an optional extra so the steps above stay fast and dependency-light. Its
+      # tests skip when the extra is absent, so run them explicitly here -- otherwise the
+      # byte-identical-prompt guarantee (SPEC.md §3 invariant 1) would never be checked
+      # in CI, which is exactly the silent drift it exists to prevent.
+      - name: Test the verifiers glue (optional extra)
+        run: |
+          uv sync --locked --extra verifiers
+          uv run pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py
+          uv run python -c "
+          from verifiers.v1.utils.loaders import harness_class, harness_config_type
+          from verifiers.v1.runtimes import backend_cls
+          from nl2vf.runtime.backend import RootlessBackend, RootlessRuntimeConfig
+          assert harness_class('nl2vf-harness').__name__ == 'Nl2vfHarness'
+          assert harness_config_type('nl2vf-harness').__name__ == 'Nl2vfHarnessConfig'
+          config = RootlessRuntimeConfig(import_path='nl2vf.runtime.backend.RootlessBackend')
+          assert backend_cls(config) is RootlessBackend
+          assert RootlessBackend.SUPPORTS_TASK_IMAGES is False
+          print('verifiers glue resolves')
+          "
