@@ -51,6 +51,13 @@ projection in `SpanNode.kind`, flagged per span with
 `attributes["nl2vf.span_kind"]`. No span is ever dropped. `test_extract_span_kinds.py` pins
 the gap so it fails loudly when `SpanKind` is widened.
 
+> **The Detection gap.** No Neatlogs Detection discriminates agent failure on either of our
+> workflows, which is why labels fall back to the scenario arm. The full investigation — what
+> can author a Detection, what the human must confirm, that Detections **do** evaluate
+> retroactively over existing traces (so the workloads need not re-emit), whether a firing
+> Detection clusters an Incident, and seven drafted rules validated against the live corpus —
+> is in **[DETECTIONS.md](DETECTIONS.md)**.
+
 ## Labelling: failing vs passing
 
 The spec's criterion — "did the incident's Detections fire" — **inverts this corpus**, so it is
@@ -122,6 +129,11 @@ Rounding: `n == 1` → compile; `n >= 2` → `max(1, round(n·f))` clamped to `n
 what make "neither split loses a stratum" true for the 2–4-trace strata this corpus actually
 has — and they force the achieved fraction above the target (0.4545 vs 0.4 live). Both numbers
 are written into the lock's `note`; the lock's `holdout_fraction` field is the *parameter*.
+
+The sealed lock's `note` carries `LABEL_PROVENANCE_CAVEAT` verbatim, so a later reader of
+`holdout_lock.json` sees that its labels are arm labels rather than production verdicts without
+having to find this file. `note` is not covered by the digest, so carrying it does not change
+the seal.
 
 `seal_split()` refuses to overwrite an existing `holdout_lock.json` without an explicit
 `--reseal`. Re-partitioning after a holdout result is indistinguishable from leaking. The

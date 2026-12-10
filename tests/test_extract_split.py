@@ -17,6 +17,7 @@ import pytest
 from nl2vf.contracts import SplitName, TraceOutcome
 from nl2vf.extract.split import (
     DEFAULT_SPLIT_SEED,
+    LABEL_PROVENANCE_CAVEAT,
     SPLIT_ALGORITHM_ID,
     HoldoutLockExistsError,
     Stratum,
@@ -285,6 +286,35 @@ def test_sealing_an_empty_holdout_is_refused(tmp_path: Path):
     assert plan.holdout_trace_ids == []
     with pytest.raises(ValueError, match="nothing to protect"):
         seal_split(plan, path=tmp_path / "lock.json")
+
+
+def test_sealed_lock_carries_the_label_provenance_caveat(tmp_path: Path):
+    """The caveat must live IN the lock file, not only in a report.
+
+    ``holdout_lock.json`` is the artifact a later reader trusts absolutely, and the labels
+    under it are arm labels rather than production verdicts. Measured on the live corpus, they
+    are wrong in both directions, so the limitation has to travel with the file. ``note`` is
+    not covered by the digest, so carrying it is free.
+    """
+    plan = plan_split(strata({"i/failing": 4, "i/passing": 4}), seed=1)
+    lock = seal_split(plan, path=tmp_path / "lock.json")
+    assert LABEL_PROVENANCE_CAVEAT in lock.note
+    assert "not production verdicts" in lock.note
+    assert "wrong in BOTH directions" in lock.note
+    on_disk = json.loads((tmp_path / "lock.json").read_text())
+    assert LABEL_PROVENANCE_CAVEAT in on_disk["note"]
+
+
+def test_label_caveat_does_not_affect_the_digest(tmp_path: Path):
+    """Changing the note must never move the seal (CANONICALIZATION: note is not covered)."""
+    plan_with = plan_split(strata({"i/failing": 4, "i/passing": 4}), seed=1)
+    plan_without = plan_split(strata({"i/failing": 4, "i/passing": 4}), seed=1)
+    plan_without.label_caveat = ""
+    a = seal_split(plan_with, path=tmp_path / "a.json")
+    b = seal_split(plan_without, path=tmp_path / "b.json")
+    assert a.digest == b.digest
+    assert LABEL_PROVENANCE_CAVEAT in a.note
+    assert LABEL_PROVENANCE_CAVEAT not in b.note
 
 
 def test_note_records_seed_and_algorithm(tmp_path: Path):
