@@ -237,3 +237,48 @@ def test_extract_help_still_works_without_credentials(monkeypatch: pytest.Monkey
     assert "--holdout-fraction" in result.output
     assert "--reseal" in result.output
     assert "--seed" in result.output
+
+
+def test_cli_refuses_to_seal_an_incomplete_corpus(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A rate-limited run must exit non-zero and write NO lock.
+
+    This is the CLI half of the measured hazard: the library knows the corpus is incomplete,
+    and the command must not turn that into a sealed lock.
+    """
+    from conftest_extract import rpc_error
+    from test_extract_pipeline import build_server, recorded_population
+
+    results, traces = recorded_population()
+    server = build_server(results=results, traces=traces)
+    victim = sorted(traces)[0]
+    real = server.handlers["get_trace_context"]
+    server.handlers["get_trace_context"] = lambda a: (
+        rpc_error("Too many requests, please try again later")
+        if a.get("trace_id") == victim
+        else real(a)
+    )
+    real_client = mcp_module.NeatlogsMcpClient
+    monkeypatch.setattr(
+        mcp_module,
+        "NeatlogsMcpClient",
+        lambda *_a, **_k: real_client(
+            "k",
+            url="https://x.test/mcp",
+            client=httpx.Client(transport=server.transport()),
+            min_interval_s=0.0,
+            sleeper=lambda _s: None,
+        ),
+    )
+    lock = tmp_path / "holdout_lock.json"
+    result = runner.invoke(
+        app,
+        ["extract", "-w", "ops_sql_agent", "--out", str(tmp_path / "i"),
+         "--holdout-lock", str(lock)],
+    )
+    assert result.exit_code == 3, result.output
+    assert "REFUSING TO SEAL" in result.output
+    assert not lock.exists(), "no lock may be written from an incomplete corpus"
+    # The bundles and report are still written, so the run is inspectable.
+    assert (tmp_path / "i" / "extraction_report.json").is_file()

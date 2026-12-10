@@ -13,16 +13,13 @@ from pathlib import Path
 
 import pytest
 
-from nl2vf.contracts import SpanKind
 from nl2vf.extract.span_kinds import (
     DECORATOR_ACCEPTED_KINDS,
-    PROJECTION_RATIONALE,
     READ_PATH_SPELLING,
+    RECEIVABLE_KINDS,
     SEARCH_PATH_SPELLING,
     SPAN_KIND_ROWS,
-    UNKNOWN_FALLBACK_KIND,
-    CanonicalSpanKind,
-    contract_kind_for,
+    SpanKind,
     resolve_span_kind,
 )
 
@@ -32,11 +29,11 @@ FIXTURE = Path(__file__).parent / "fixtures" / "mcp" / "span_kind_cross_path.jso
 # the whole reason this module exists; written out literally so a table edit that breaks one
 # fails here rather than in a compiled taskset.
 MEASURED_RENAMES = {
-    CanonicalSpanKind.AGENT: "agent_action",
-    CanonicalSpanKind.TOOL: "tool_call",
-    CanonicalSpanKind.RERANKER: "re_ranker",
-    CanonicalSpanKind.VECTOR_STORE: "vector",
-    CanonicalSpanKind.MCP_TOOL: "mcp",
+    SpanKind.AGENT: "agent_action",
+    SpanKind.TOOL: "tool_call",
+    SpanKind.RERANKER: "re_ranker",
+    SpanKind.VECTOR_STORE: "vector",
+    SpanKind.MCP_TOOL: "mcp",
 }
 
 TWELVE_DECORATOR_KINDS = (
@@ -59,7 +56,7 @@ def test_decorator_accepted_set_is_exactly_the_measured_twelve():
     """``@neatlogs.span(kind=...)`` accepts 12 values; LLM, TASK and LOG are not among them."""
     assert tuple(k.value for k in DECORATOR_ACCEPTED_KINDS) == TWELVE_DECORATOR_KINDS
     for rejected in ("LLM", "TASK", "LOG"):
-        kind = CanonicalSpanKind(rejected)
+        kind = SpanKind(rejected)
         assert kind not in DECORATOR_ACCEPTED_KINDS
 
 
@@ -72,36 +69,36 @@ def test_normalized_set_is_wider_than_the_authoring_set():
     restricted to the authoring set would be unable to represent 622 of the live corpus's
     1170 spans.
     """
-    normalized = {row.canonical for row in SPAN_KIND_ROWS}
+    normalized = {row.kind for row in SPAN_KIND_ROWS}
     authoring = set(DECORATOR_ACCEPTED_KINDS)
     assert authoring < normalized
     assert normalized - authoring == {
-        CanonicalSpanKind.LLM,
-        CanonicalSpanKind.LOG,
-        CanonicalSpanKind.TASK,
+        SpanKind.LLM,
+        SpanKind.LOG,
+        SpanKind.TASK,
     }
 
 
 def test_five_kinds_are_renamed_on_the_read_path():
     for kind, expected in MEASURED_RENAMES.items():
         assert READ_PATH_SPELLING[kind] == expected
-        row = next(r for r in SPAN_KIND_ROWS if r.canonical is kind)
+        row = next(r for r in SPAN_KIND_ROWS if r.kind is kind)
         assert row.renamed_on_read_path
 
 
 def test_exactly_those_five_are_renamed():
     """Nothing else may be marked renamed, or a case fold would look adequate for the rest."""
-    renamed = {r.canonical for r in SPAN_KIND_ROWS if r.renamed_on_read_path}
+    renamed = {r.kind for r in SPAN_KIND_ROWS if r.renamed_on_read_path}
     assert renamed == set(MEASURED_RENAMES)
 
 
 def test_search_path_spelling_is_the_canonical_uppercase_name():
     for row in SPAN_KIND_ROWS:
-        assert row.search_path == row.canonical.value
+        assert row.search_path == row.kind.value
 
 
-@pytest.mark.parametrize("kind", list(CanonicalSpanKind))
-def test_round_trip_both_read_paths_to_the_same_canonical_kind(kind: CanonicalSpanKind):
+@pytest.mark.parametrize("kind", list(RECEIVABLE_KINDS))
+def test_round_trip_both_read_paths_to_the_same_kind(kind: SpanKind):
     """The property that actually matters: both MCP paths must agree.
 
     ``search_traces`` returns ``TOOL`` and ``get_trace_context`` returns ``tool_call`` for the
@@ -110,11 +107,9 @@ def test_round_trip_both_read_paths_to_the_same_canonical_kind(kind: CanonicalSp
     """
     read = resolve_span_kind(READ_PATH_SPELLING[kind])
     search = resolve_span_kind(SEARCH_PATH_SPELLING[kind])
-    assert read.canonical is kind
-    assert search.canonical is kind
-    assert read.canonical is search.canonical
-    assert read.contract_kind is search.contract_kind
-    assert read.contract_kind_exact is search.contract_kind_exact
+    assert read.kind is kind
+    assert search.kind is kind
+    assert read.kind is search.kind
     # A renamed kind's read spelling exists in no other column, so it must resolve *through*
     # the read-path column. For the rest the spelling is shared with the canonical column
     # (``workflow`` vs ``WORKFLOW`` casefold identically), which is why the index is keyed
@@ -144,13 +139,13 @@ def test_cross_path_fixture_matches_the_table():
     for span in spans:
         read = resolve_span_kind(span["read_type"])
         search = resolve_span_kind(span["search_type"])
-        assert read.canonical is not None, f"unknown read spelling {span['read_type']!r}"
-        assert read.canonical is search.canonical, (
-            f"span {span['span_id']} ({span['name']}) resolves to {read.canonical} via "
-            f"get_trace_context but {search.canonical} via search_traces"
+        assert read.is_known, f"unknown read spelling {span['read_type']!r}"
+        assert read.kind is search.kind, (
+            f"span {span['span_id']} ({span['name']}) resolves to {read.kind} via "
+            f"get_trace_context but {search.kind} via search_traces"
         )
     # And every decorator-accepted kind really is covered by the capture.
-    assert {resolve_span_kind(s["search_type"]).canonical for s in spans} == set(
+    assert {resolve_span_kind(s["search_type"]).kind for s in spans} == set(
         DECORATOR_ACCEPTED_KINDS
     )
 
@@ -158,20 +153,21 @@ def test_cross_path_fixture_matches_the_table():
 def test_unknown_spelling_is_reported_not_guessed():
     """An unrecognized type must not be transformed into a plausible canonical kind."""
     resolution = resolve_span_kind("some_future_kind")
-    assert resolution.canonical is None
+    assert resolution.is_known is False
     assert resolution.source == "unknown"
     assert resolution.raw == "some_future_kind"
-    assert resolution.contract_kind is UNKNOWN_FALLBACK_KIND
-    assert resolution.contract_kind_exact is False
+    assert resolution.kind is SpanKind.UNKNOWN
 
 
-def test_unknown_fallback_is_not_a_detection_targeted_bucket():
-    """The fallback must not be TOOL or LLM, which real Detections target.
+def test_unknown_is_not_a_detection_targeted_bucket():
+    """An unrecognized kind must not land in a bucket real Detections target.
 
     This project's Detections target ``span_types: ["LLM"]`` and tool span types. Routing an
     unknown kind into either would let an unrecognized span silently change a Layer 1 label.
+    ``SpanKind.UNKNOWN`` is its own member, so it cannot.
     """
-    assert UNKNOWN_FALLBACK_KIND not in (SpanKind.TOOL, SpanKind.LLM, SpanKind.RETRIEVER)
+    assert SpanKind.UNKNOWN not in (SpanKind.TOOL, SpanKind.LLM, SpanKind.RETRIEVER)
+    assert SpanKind.UNKNOWN not in RECEIVABLE_KINDS
 
 
 def test_missing_type_is_distinguished_from_unknown_type():
@@ -182,79 +178,38 @@ def test_missing_type_is_distinguished_from_unknown_type():
 
 def test_whitespace_and_case_variants_resolve():
     for spelling in (" tool_call ", "TOOL_CALL", "Tool_Call", "tool", "TOOL"):
-        assert resolve_span_kind(spelling).canonical in (
-            CanonicalSpanKind.TOOL,
-        ), spelling
+        assert resolve_span_kind(spelling).kind is SpanKind.TOOL, spelling
 
 
-def test_every_row_has_a_projection_rationale():
-    """A projection without a stated reason is a guess somebody will later 'fix'."""
-    for row in SPAN_KIND_ROWS:
-        assert row.canonical in PROJECTION_RATIONALE
-        assert PROJECTION_RATIONALE[row.canonical].strip()
+def test_every_receivable_kind_is_now_an_exact_contract_member():
+    """Replaces the three projection tests removed when ``SpanKind`` was widened.
 
-
-def test_exact_projections_are_exactly_the_contract_members():
-    """``contract_kind_exact`` must be true iff the canonical name *is* a ``SpanKind`` member."""
-    for row in SPAN_KIND_ROWS:
-        is_member = row.canonical.value in {k.value for k in SpanKind}
-        assert row.contract_kind_exact is is_member, row.canonical
-        if is_member:
-            assert row.contract_kind.value == row.canonical.value
-
-
-def test_contract_spankind_cannot_represent_nine_receivable_kinds():
-    """**Reported contract gap** (SPEC.md §9.20, Agent 0 + Agent 2).
-
-    ``contracts.SpanKind`` has six members. Nine of the fifteen kinds this extractor can
-    receive from Neatlogs have no exact member, and two of them -- ``CHAIN`` and ``LOG`` --
-    account for 594 of the 1170 spans in the live ``nl2vf_ops_sql_agent`` corpus (50.8%).
-    ``SpanNode.kind`` therefore holds a declared projection for those spans, flagged per span
-    with ``attributes['nl2vf.span_kind_exact'] = False``.
-
-    This test is a forcing function, not an endorsement. When ``SpanKind`` gains the full
-    normalized vocabulary it will fail, and whoever sees it fail should collapse the
-    projection column rather than re-pin the number.
+    Those tests pinned a lossy projection: nine canonical kinds had no exact ``SpanKind``
+    member, and ``CHAIN`` plus ``LOG`` alone were 594 of the live corpus's 1170 spans. PR #10
+    widened the enum to the full receivable set, so the projection is gone. This test is the
+    positive statement of that -- it would fail if the enum ever narrowed again, which is the
+    property the removed tests were really protecting.
     """
-    unrepresentable = {
-        row.canonical for row in SPAN_KIND_ROWS if not row.contract_kind_exact
-    }
-    assert unrepresentable == {
-        CanonicalSpanKind.CHAIN,
-        CanonicalSpanKind.RERANKER,
-        CanonicalSpanKind.VECTOR_STORE,
-        CanonicalSpanKind.EMBEDDING,
-        CanonicalSpanKind.EVALUATOR,
-        CanonicalSpanKind.MEMORY,
-        CanonicalSpanKind.MCP_TOOL,
-        CanonicalSpanKind.LOG,
-        CanonicalSpanKind.TASK,
-    }, (
-        "contracts.SpanKind's membership changed. If it gained these kinds, delete the "
-        "projection column and make every row exact; do not simply update this set."
-    )
+    assert set(RECEIVABLE_KINDS) <= set(SpanKind), "every receivable kind must be a SpanKind"
+    assert {row.kind for row in SPAN_KIND_ROWS} == set(RECEIVABLE_KINDS)
+    # UNKNOWN is a SpanKind but deliberately NOT receivable: it is what an unrecognized
+    # spelling resolves to, never something the server sends.
+    assert SpanKind.UNKNOWN not in RECEIVABLE_KINDS
 
 
-def test_llm_must_stay_in_contract_spankind():
-    """Guards against an auditor 'fixing' the LLM apparent-inconsistency into a bug.
-
-    SPEC §9.7's "LLM is not a valid span kind" is a statement about the **authoring**
-    decorator. ``SpanKind`` is the **normalized** enum, and ``llm`` spans are 241 of the 1170
-    spans in the live corpus. Removing ``LLM`` from ``SpanKind`` would make the single most
-    common non-log span kind unrepresentable.
-    """
-    assert "LLM" in {k.value for k in SpanKind}
-    kind, exact = contract_kind_for(CanonicalSpanKind.LLM)
-    assert kind is SpanKind.LLM
-    assert exact is True
+def test_unknown_is_reserved_for_unrecognized_spellings_only():
+    assert resolve_span_kind("quantum_span").kind is SpanKind.UNKNOWN
+    assert resolve_span_kind(None).kind is SpanKind.UNKNOWN
+    for kind in RECEIVABLE_KINDS:
+        assert resolve_span_kind(READ_PATH_SPELLING[kind]).kind is not SpanKind.UNKNOWN
 
 
 def test_table_has_no_ambiguous_spelling():
-    """No spelling may map to two canonical kinds, in any column."""
-    seen: dict[str, CanonicalSpanKind] = {}
+    """No spelling may map to two kinds, in any column."""
+    seen: dict[str, SpanKind] = {}
     for row in SPAN_KIND_ROWS:
-        for spelling in (row.canonical.value, row.read_path, row.search_path):
+        for spelling in (row.kind.value, row.read_path, row.search_path):
             key = spelling.casefold()
             if key in seen:
-                assert seen[key] is row.canonical, f"{spelling!r} is ambiguous"
-            seen[key] = row.canonical
+                assert seen[key] is row.kind, f"{spelling!r} is ambiguous"
+            seen[key] = row.kind

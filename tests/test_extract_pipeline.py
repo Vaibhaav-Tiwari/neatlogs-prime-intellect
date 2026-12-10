@@ -624,3 +624,58 @@ def test_pushed_incident_still_gets_controls_mined():
     mining = next(m for m in result.control_mining if m.incident_id == bundle.incident_id)
     accepted = {m["scenario"] for m in mining.as_record()["matches"] if m["accepted"]}
     assert accepted == {ORACLE_PAIRS["refund_window_boundary_day_31"]}
+
+
+# ---------------------------------------------------------------------------------------
+# Incomplete corpus: a rate-limited run must not be sealable
+# ---------------------------------------------------------------------------------------
+
+
+def test_rate_limited_trace_marks_the_corpus_incomplete():
+    """Measured hazard: at min_interval_s=0.5 a real 55-trace run lost 3 traces and still
+    produced a 52-trace split with a different digest. A split is a function of the trace-id
+    set, so that lock would have been valid-looking over the wrong corpus.
+    """
+    results, traces = recorded_population()
+    server = build_server(results=results, traces=traces)
+    victim = sorted(traces)[0]
+    real = server.handlers["get_trace_context"]
+
+    def flaky(args):
+        if args.get("trace_id") == victim:
+            return rpc_error("Too many requests, please try again later")
+        return real(args)
+
+    server.handlers["get_trace_context"] = flaky
+    result = run(server)
+
+    assert result.corpus_complete is False
+    assert len(result.transport_losses) == 1
+    assert result.transport_losses[0]["trace_id"] == victim
+    assert "McpRateLimitError" in result.transport_losses[0]["reason"]
+    assert any("must not be sealed" in w for w in result.warnings)
+    assert result.report()["corpus_complete"] is False
+
+
+def test_a_content_failure_does_not_mark_the_corpus_incomplete():
+    """A truncated span tree is a fact about the corpus, not about the run.
+
+    The two must not be conflated: refusing to seal because one trace is genuinely
+    uncompilable would make the corpus unsealable forever.
+    """
+    results, traces = recorded_population()
+    victim = sorted(traces)[0]
+    traces = dict(traces)
+    traces[victim] = {**traces[victim], "span_tree_complete": False}
+    result = run(build_server(results=results, traces=traces))
+
+    assert any("IncompleteTraceError" in u["reason"] for u in result.unextractable)
+    assert result.transport_losses == []
+    assert result.corpus_complete is True
+
+
+def test_a_clean_run_reports_a_complete_corpus():
+    results, traces = recorded_population()
+    result = run(build_server(results=results, traces=traces))
+    assert result.corpus_complete is True
+    assert result.report()["corpus_complete"] is True

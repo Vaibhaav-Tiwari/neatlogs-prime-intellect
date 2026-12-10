@@ -28,9 +28,7 @@ from nl2vf.extract.normalize import (  # noqa: E402
 from nl2vf.extract.span_kinds import (  # noqa: E402
     ATTR_CAPTURED_LOGS,
     ATTR_SPAN_KIND,
-    ATTR_SPAN_KIND_EXACT,
     ATTR_SPAN_TYPE_RAW,
-    CanonicalSpanKind,
 )
 
 
@@ -119,20 +117,26 @@ def test_real_trace_preserves_canonical_kind_on_every_span():
         assert node.attributes[ATTR_SPAN_TYPE_RAW] is not None
 
 
-def test_chain_and_log_spans_are_kept_with_inexact_projections():
-    """CHAIN and LOG have no exact ``SpanKind`` member; they must still be nodes."""
+def test_chain_and_log_spans_are_represented_exactly():
+    """CHAIN and LOG are half the live corpus; both are now exact ``SpanKind`` members.
+
+    Before ``SpanKind`` was widened these two had no exact member and carried a declared
+    projection -- 594 of the live corpus's 1170 spans. They are now represented as themselves,
+    which is what the contract change was for.
+    """
     fixture = trace_fixture("chaos_transient_429")
     result = normalize(fixture["spans"], **{k: v for k, v in fixture.items() if k != "spans"})
     by_kind: dict[str, int] = {}
     for node in result.trace.root_span.walk():
         kind = node.attributes.get(ATTR_SPAN_KIND)
         by_kind[kind] = by_kind.get(kind, 0) + 1
-    assert by_kind[CanonicalSpanKind.CHAIN.value] == 5
-    assert by_kind[CanonicalSpanKind.LOG.value] == 8
-    assert result.inexact_kind_counts == {"LOG": 8, "CHAIN": 5}
+    assert by_kind[SpanKind.CHAIN.value] == 5
+    assert by_kind[SpanKind.LOG.value] == 8
     for node in result.trace.root_span.walk():
-        if node.attributes.get(ATTR_SPAN_KIND) in ("CHAIN", "LOG"):
-            assert node.attributes[ATTR_SPAN_KIND_EXACT] is False
+        if node.span_id == SYNTHETIC_ROOT_SPAN_ID:
+            continue
+        # The node's enum value and the recorded measured kind must agree exactly.
+        assert node.kind.value == node.attributes[ATTR_SPAN_KIND]
 
 
 def test_log_spans_are_also_mirrored_into_their_parent_attributes():
@@ -333,7 +337,8 @@ def test_unknown_span_type_is_kept_and_reported():
     assert result.unknown_span_types == ["quantum_span"]
     node = next(n for n in result.trace.root_span.walk() if n.span_id == "weird")
     assert node.attributes[ATTR_SPAN_TYPE_RAW] == "quantum_span"
-    assert node.attributes[ATTR_SPAN_KIND] is None
+    assert node.attributes[ATTR_SPAN_KIND] == SpanKind.UNKNOWN.value
+    assert node.kind is SpanKind.UNKNOWN
 
 
 # ---------------------------------------------------------------------------------------
