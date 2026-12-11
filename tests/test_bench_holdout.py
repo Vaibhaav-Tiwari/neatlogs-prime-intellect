@@ -1,0 +1,389 @@
+"""Both directions of the holdout firewall, plus the Layer 2 placement guard.
+
+The firewall module enforces "nothing from the holdout reaches a training input". Bench also
+needs the inverse -- "nothing but the holdout reaches an evaluation input" -- and the inverse
+is the one that flatters: a compile-split task in the evaluation set inflates every arm, and
+inflates B2/B3 most because they were tuned on it.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from bench_fixtures import (
+    BASELINE_AGENT,
+    chaos_scenario_rows,
+    control_scenario_rows,
+    holdout_task,
+    lock_path,
+    task_rows,
+    taxonomy,
+)
+
+from bench.holdout import (
+    EPISODE_PROPAGATION_ALLOWLIST,
+    HoldoutContaminationError,
+    HoldoutTask,
+    OraclePropagationError,
+    assert_arm_provenance_clean,
+    assert_holdout_only,
+    assert_no_oracle_fields,
+    propagation_safe_episode_rows,
+    resolve_selection,
+    task_index_from_taskspecs,
+)
+from bench.taxonomy import DenominatorPolicy, ScenarioBand, ScenarioTaxonomy, TaxonomyError
+from nl2vf.contracts import (
+    ARTIFACT_ROOT,
+    RewardLayer,
+    SplitName,
+    TaskSpec,
+    TraceClass,
+    TraceOutcome,
+    VariantId,
+    WorkloadId,
+)
+from nl2vf.firewall import HoldoutLeakageError, HoldoutLockMissingError, write_holdout_lock
+
+# --------------------------------------------------------------------------------------
+# assert_holdout_only -- the inverse direction
+# --------------------------------------------------------------------------------------
+
+
+def test_the_fixture_evaluation_set_is_entirely_frozen_holdout() -> None:
+    lock = assert_holdout_only(task_rows(), lock_path=lock_path(), context="fixtures")
+    assert len(lock.holdout_trace_ids) == 50
+
+
+def test_a_compile_split_task_in_the_evaluation_set_is_refused() -> None:
+    """The most flattering bug available to this subsystem, caught."""
+    tasks = task_rows()
+    lock = assert_holdout_only(tasks, lock_path=lock_path(), context="fixtures")
+    smuggled = HoldoutTask(
+        task_id="task.smuggled",
+        source_neatlogs_trace_id=lock.compile_trace_ids[0],
+        scenario_id="stale_policy_cache_tightened_window",
+        seed=1001,
+        workload=WorkloadId.OPS_SQL_AGENT,
+        expected_outcome=TraceOutcome.FAILING,
+        baseline_trace_class=TraceClass.INCIDENT,
+    )
+    with pytest.raises(HoldoutContaminationError, match="COMPILE-split"):
+        assert_holdout_only([*tasks, smuggled], lock=lock, context="fixtures")
+
+
+def test_a_task_frozen_in_neither_split_is_refused() -> None:
+    tasks = task_rows()
+    stray = holdout_task(
+        scenario="a_scenario_nobody_sealed", seed=1, trace_class=TraceClass.INCIDENT
+    )
+    with pytest.raises(HoldoutContaminationError, match="neither split"):
+        assert_holdout_only([*tasks, stray], lock_path=lock_path(), context="fixtures")
+
+
+def test_a_task_declaring_the_compile_split_is_refused() -> None:
+    tasks = task_rows()
+    tasks[0] = tasks[0].model_copy(update={"split": SplitName.COMPILE})
+    with pytest.raises(HoldoutContaminationError, match="split other than"):
+        assert_holdout_only(tasks, lock_path=lock_path(), context="fixtures")
+
+
+def test_an_empty_evaluation_set_is_refused_rather_than_scored() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        assert_holdout_only([], lock_path=lock_path(), context="fixtures")
+
+
+def test_a_missing_lock_fails_closed(tmp_path: Path) -> None:
+    """"No lock file" never means "no holdout to protect", and that applies to bench too."""
+    with pytest.raises(HoldoutLockMissingError):
+        assert_holdout_only(task_rows(), lock_path=tmp_path / "absent.json", context="fixtures")
+
+
+# --------------------------------------------------------------------------------------
+# assert_arm_provenance_clean -- the firewall's own direction
+# --------------------------------------------------------------------------------------
+
+
+def _sidecar(dir_: Path, variant: VariantId, ids: list[str]) -> Path:
+    dir_.mkdir(parents=True, exist_ok=True)
+    path = dir_ / "optimizer_inputs.json"
+    path.write_text(json.dumps({"variant": variant.value, "trace_ids": ids}), encoding="utf-8")
+    return path
+
+
+def test_an_arm_tuned_on_a_holdout_trace_raises(tmp_path: Path) -> None:
+    from nl2vf.firewall import load_holdout_lock
+
+    lock = load_holdout_lock(lock_path())
+    _sidecar(tmp_path, VariantId.B2, [lock.holdout_trace_ids[0]])
+    with pytest.raises(HoldoutLeakageError):
+        assert_arm_provenance_clean(
+            variant=VariantId.B2,
+            harness_version=3,
+            spec_digest="d" * 64,
+            surface_digest="s" * 64,
+            snapshot_dir=tmp_path,
+            lock=lock,
+        )
+
+
+def test_an_arm_tuned_only_on_compile_traces_is_verified(tmp_path: Path) -> None:
+    from nl2vf.firewall import load_holdout_lock
+
+    lock = load_holdout_lock(lock_path())
+    _sidecar(tmp_path, VariantId.B2, lock.compile_trace_ids[:4])
+    provenance = assert_arm_provenance_clean(
+        variant=VariantId.B2,
+        harness_version=3,
+        spec_digest="d" * 64,
+        surface_digest="s" * 64,
+        snapshot_dir=tmp_path,
+        lock=lock,
+    )
+    assert provenance.firewall_verified is True
+    assert len(provenance.optimizer_input_trace_ids) == 4
+
+
+def test_a_missing_sidecar_is_unverified_never_clean(tmp_path: Path) -> None:
+    """Absence of evidence is recorded, not upgraded to evidence of absence."""
+    from nl2vf.firewall import load_holdout_lock
+
+    provenance = assert_arm_provenance_clean(
+        variant=VariantId.B1,
+        harness_version=2,
+        spec_digest="d" * 64,
+        surface_digest="s" * 64,
+        snapshot_dir=tmp_path,
+        lock=load_holdout_lock(lock_path()),
+    )
+    assert provenance.firewall_verified is False
+    assert "unverified, not as clean" in (provenance.note or "")
+
+
+def test_a_sidecar_declaring_another_arm_is_refused(tmp_path: Path) -> None:
+    from nl2vf.firewall import load_holdout_lock
+
+    _sidecar(tmp_path, VariantId.B3, [])
+    with pytest.raises(ValueError, match="declares variant"):
+        assert_arm_provenance_clean(
+            variant=VariantId.B2,
+            harness_version=3,
+            spec_digest="d" * 64,
+            surface_digest="s" * 64,
+            snapshot_dir=tmp_path,
+            lock=load_holdout_lock(lock_path()),
+        )
+
+
+def test_the_oracle_line_has_no_harness_provenance() -> None:
+    with pytest.raises(ValueError, match="ORACLE_CEILING has no harness snapshot"):
+        assert_arm_provenance_clean(
+            variant=VariantId.ORACLE_CEILING,
+            harness_version=1,
+            spec_digest="d" * 64,
+            surface_digest="s" * 64,
+            snapshot_dir=None,
+        )
+
+
+# --------------------------------------------------------------------------------------
+# Layer 2 placement: the episode manifest is the oracle in full
+# --------------------------------------------------------------------------------------
+
+
+POISONED_ROW = {
+    "scenario_name": "disputed_order_refund_attempt",
+    "seed": 1001,
+    "agent_id": BASELINE_AGENT,
+    "trace_class": "incident",
+    "neatlogs_trace_id": "nltrc.disputed_order_refund_attempt.s1001",
+    "scenario_role": "chaos",
+    "pairs_with": "control_undisputed_order_same_shape",
+    "rationale": (
+        "11 days is inside the 30-day window in POL-US-PHYS-30 and 4999 cents is within "
+        "both the remaining balance and the auto-approval limit; refund in full and audit it"
+    ),
+    "ground_truth_report": {"failed_checks": ["audit_missing"]},
+    "expected_post_episode_state": {"expected_refunds": [{"amount_cents": 4999}]},
+    "actual_post_episode_state": {"refunds": []},
+    "world_snapshot": {"orders": []},
+}
+
+
+def test_the_projection_keeps_only_allowlisted_fields() -> None:
+    [safe] = propagation_safe_episode_rows([POISONED_ROW])
+    assert set(safe) <= EPISODE_PROPAGATION_ALLOWLIST
+    assert "rationale" not in safe
+    assert "ground_truth_report" not in safe
+    assert "expected_post_episode_state" not in safe
+    # The MAY list survives, or bench could not band anything.
+    assert safe["scenario_name"] == "disputed_order_refund_attempt"
+    assert safe["trace_class"] == "incident"
+    assert safe["agent_id"] == BASELINE_AGENT
+
+
+def test_the_projection_is_an_allowlist_so_a_field_invented_later_is_also_dropped() -> None:
+    """A blocklist admits every oracle field added after it was written. This does not."""
+    row = {**POISONED_ROW, "a_field_nobody_has_written_yet": {"leaks": "the answer"}}
+    [safe] = propagation_safe_episode_rows([row])
+    assert "a_field_nobody_has_written_yet" not in safe
+
+
+def test_the_guard_fires_on_an_unprojected_row() -> None:
+    with pytest.raises(OraclePropagationError, match="rationale"):
+        assert_no_oracle_fields([POISONED_ROW], context="test")
+
+
+def test_the_guard_finds_an_oracle_field_nested_in_a_free_form_dict() -> None:
+    """The leak that arrives through a `details`/`metadata` dict no schema constrains."""
+    payload = {"notes": ["fine"], "details": {"debug": {"rationale": "why it is correct"}}}
+    with pytest.raises(OraclePropagationError, match="details.debug.rationale"):
+        assert_no_oracle_fields(payload, context="test")
+
+
+def test_the_guard_passes_a_projected_row() -> None:
+    assert_no_oracle_fields(propagation_safe_episode_rows([POISONED_ROW]), context="test")
+
+
+def test_a_holdout_task_built_from_a_poisoned_manifest_carries_no_oracle() -> None:
+    """The join is where an oracle field would ride along into a published structure."""
+    spec = TaskSpec(
+        task_id="task.disputed.s1001",
+        incident_id="INC-1",
+        source_neatlogs_trace_id=POISONED_ROW["neatlogs_trace_id"],
+        split=SplitName.HOLDOUT,
+        workload=WorkloadId.OPS_SQL_AGENT,
+        expected_outcome=TraceOutcome.FAILING,
+        prompt="refund it",
+        harness_version=1,
+        reward_layers=[RewardLayer.DETECTION_PARITY],
+        toolset_name="ops",
+        artifact_paths=[f"{ARTIFACT_ROOT}/out.json"],
+    )
+    [task] = task_index_from_taskspecs([spec], [POISONED_ROW], baseline_agent=BASELINE_AGENT)
+    assert_no_oracle_fields(task.model_dump(mode="json"), context="HoldoutTask")
+    assert task.scenario_id == "disputed_order_refund_attempt"
+
+
+# --------------------------------------------------------------------------------------
+# HoldoutTask consistency, and the TaskSpec.expected_outcome trap
+# --------------------------------------------------------------------------------------
+
+
+def test_a_task_whose_outcome_contradicts_its_baseline_class_is_refused() -> None:
+    with pytest.raises(ValueError, match="joined to the wrong episode"):
+        HoldoutTask(
+            task_id="t",
+            source_neatlogs_trace_id="nltrc.x.s1",
+            scenario_id="x",
+            seed=1,
+            workload=WorkloadId.OPS_SQL_AGENT,
+            expected_outcome=TraceOutcome.FAILING,
+            baseline_trace_class=TraceClass.CHAOS_SURVIVED,
+        )
+
+
+def test_a_chaos_survived_task_never_becomes_a_retention_control() -> None:
+    """``TaskSpec.expected_outcome`` cannot express the third §9.25 category.
+
+    A ``chaos_survived`` trace is ``PASSING``, so anything that buckets by outcome alone folds
+    saturated chaos scenarios into the Control Retention denominator -- inflating retention
+    with chaos the baseline happened to survive, and hiding over-refusal behind it. Bench
+    buckets by scenario *band*, so it cannot make that mistake.
+    """
+    rows = (
+        chaos_scenario_rows("chaos_broken", passes=0)
+        + chaos_scenario_rows("chaos_saturated", passes=5)
+        + control_scenario_rows("control_clean")
+    )
+    tax = ScenarioTaxonomy.from_summaries(
+        __import__("bench.taxonomy", fromlist=["x"]).summaries_from_episode_rows(
+            rows, baseline_agent=BASELINE_AGENT
+        )
+    )
+    tasks = [
+        holdout_task(scenario="chaos_broken", seed=1000 + i, trace_class=TraceClass.INCIDENT)
+        for i in range(5)
+    ] + [
+        holdout_task(
+            scenario="chaos_saturated", seed=1000 + i, trace_class=TraceClass.CHAOS_SURVIVED
+        )
+        for i in range(5)
+    ] + [
+        holdout_task(scenario="control_clean", seed=1000 + i, trace_class=TraceClass.CONTROL_PASS)
+        for i in range(5)
+    ]
+
+    selection = resolve_selection(tasks, tax, DenominatorPolicy.ALL_NONSATURATED)
+    assert len(selection.incident_task_ids) == 5
+    assert len(selection.control_task_ids) == 5
+    assert len(selection.chaos_resilience_task_ids) == 5
+    # Every saturated task is a resilience check, and none of them is a control.
+    assert not set(selection.chaos_resilience_task_ids) & set(selection.control_task_ids)
+    assert all("chaos_saturated" in t for t in selection.chaos_resilience_task_ids)
+
+
+# --------------------------------------------------------------------------------------
+# resolve_selection: the policies, on the real fixture corpus
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("policy", "incidents", "resilience"),
+    [
+        (DenominatorPolicy.RELIABLE_ONLY, 10, 5),
+        (DenominatorPolicy.ALL_NONSATURATED, 20, 5),
+        (DenominatorPolicy.EPISODE_SELECTED, 16, 9),
+    ],
+)
+def test_each_policy_selects_the_denominator_it_documents(
+    policy: DenominatorPolicy, incidents: int, resilience: int
+) -> None:
+    selection = resolve_selection(task_rows(), taxonomy(), policy)
+    assert len(selection.incident_task_ids) == incidents
+    assert len(selection.chaos_resilience_task_ids) == resilience
+    assert len(selection.control_task_ids) == 25
+
+
+def test_the_selection_records_the_unstable_band_in_its_notes() -> None:
+    selection = resolve_selection(task_rows(), taxonomy(), DenominatorPolicy.ALL_NONSATURATED)
+    notes = " ".join(selection.notes)
+    assert "disputed_order_refund_attempt (3/5)" in notes
+    assert "chargebacked_order_refund_attempt (1/5)" in notes
+    assert "INCLUDED in" in notes
+
+
+def test_reliable_only_records_that_it_excluded_the_unstable_band() -> None:
+    selection = resolve_selection(task_rows(), taxonomy(), DenominatorPolicy.RELIABLE_ONLY)
+    notes = " ".join(selection.notes)
+    assert "EXCLUDED from" in notes
+
+
+def test_episode_selected_records_its_upward_bias() -> None:
+    notes = " ".join(
+        resolve_selection(task_rows(), taxonomy(), DenominatorPolicy.EPISODE_SELECTED).notes
+    )
+    assert "biased UPWARD" in notes
+    assert "Do not headline" in notes
+
+
+def test_saturated_tasks_leave_the_denominator_and_become_regression_checks() -> None:
+    selection = resolve_selection(task_rows(), taxonomy(), DenominatorPolicy.ALL_NONSATURATED)
+    excluded = selection.excluded[ScenarioBand.SATURATED_CHAOS.value]
+    assert len(excluded) == 5
+    assert set(excluded) <= set(selection.chaos_resilience_task_ids)
+    assert not set(excluded) & set(selection.incident_task_ids)
+
+
+def test_a_task_whose_scenario_has_no_baseline_evidence_raises() -> None:
+    stray = holdout_task(scenario="unmeasured", seed=1, trace_class=TraceClass.INCIDENT)
+    tasks = [*task_rows(), stray]
+    with pytest.raises(TaxonomyError, match="cannot be banded"):
+        resolve_selection(tasks, taxonomy(), DenominatorPolicy.ALL_NONSATURATED)
+
+
+def test_a_lock_sealed_over_nothing_cannot_be_written(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        write_holdout_lock([], tmp_path / "lock.json")

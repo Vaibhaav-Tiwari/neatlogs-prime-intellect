@@ -52,22 +52,169 @@ from nl2vf.contracts import (
 from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH, assert_no_leakage, load_holdout_lock
 
 __all__ = [
+    "EPISODE_PROPAGATION_ALLOWLIST",
     "ArmProvenance",
     "DenominatorSelection",
     "HoldoutContaminationError",
     "HoldoutTask",
+    "OraclePropagationError",
     "assert_arm_provenance_clean",
+    "assert_no_oracle_fields",
     "assert_holdout_only",
     "load_task_index",
+    "propagation_safe_episode_rows",
     "resolve_selection",
     "task_index_from_taskspecs",
 ]
+
+EPISODE_PROPAGATION_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "neatlogs_trace_id",
+        "scenario_name",
+        "scenario_role",
+        "scenario_family",
+        "pairs_with",
+        "seed",
+        "trace_class",
+        "agent_id",
+        "workload",
+    }
+)
+"""The only episode-manifest fields bench may carry past its input boundary.
+
+**Layer 2 is protected by placement alone.** ``RootlessBackend.SUPPORTS_TASK_IMAGES`` is
+honestly ``False``, so ``ScoringConfig(mode="isolated")`` is unavailable and there is no
+sandbox boundary behind the withheld assertions: they are safe only while they stay outside
+every ``task_view`` path and out of ``TaskData.artifacts``.
+
+The Workload 1 episode manifest **is** the Layer 2 oracle in full. Per row it carries
+``expected_post_episode_state`` (exact refund amounts and statuses, required and forbidden
+audit actions, must-call and must-not-call tools, expected ticket statuses, escalation
+required/forbidden), ``actual_post_episode_state``, ``ground_truth_report`` naming which
+checks failed and why, and -- worst of all -- a natural-language ``rationale`` explaining why
+the correct decision is correct.
+
+``rationale`` is the most dangerous field in the project. Numbers in ``expected_refunds`` at
+least require a judge to reason about them; a prose sentence requires nothing. Variant B4
+reranks with an **answer-blind** judge, so a ``rationale`` reaching that judge means B4 is
+reading the graded answer and its justification. That does not weaken invariant 3, it voids it.
+
+Hence an **allowlist, not a blocklist**, for the same reason
+:data:`nl2vf.contracts.TRACE_ID_ALLOWED_CHARS` is one: the set of oracle-bearing fields grows,
+and a blocklist silently admits every field added after it was written. Everything not named
+here is dropped at the boundary, including fields that do not exist yet.
+
+This is a holding measure. Agent 1 is shipping a machine-readable ``privileged`` key, a helper
+returning a propagation-safe row, and a staleness test that fails the build when a new
+oracle-bearing field appears unlisted. When that lands,
+:func:`propagation_safe_episode_rows` should delegate to it rather than keep a second copy of
+the rule -- two definitions of "safe to propagate" is exactly the drift this allowlist exists
+to prevent.
+"""
 
 OPTIMIZER_INPUTS_SIDECAR = "optimizer_inputs.json"
 """Filename an arm's snapshot directory may carry, listing the trace ids it was tuned on.
 
 Shape: ``{"variant": "B2", "trace_ids": [...], "note": "..."}``. Produced by Agent 5's
 optimizers; consumed only by :func:`assert_arm_provenance_clean`.
+"""
+
+
+class OraclePropagationError(RuntimeError):
+    """Raised when an oracle-bearing field would leave bench's input boundary.
+
+    Distinct from :class:`HoldoutContaminationError`: that one is about *which episodes* were
+    evaluated, this one is about *which fields of an episode* travelled. Both void the holdout
+    comparison, and keeping the names apart keeps the log readable about which happened.
+    """
+
+
+def propagation_safe_episode_rows(
+    rows: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Project episode-manifest rows down to :data:`EPISODE_PROPAGATION_ALLOWLIST`.
+
+    Applied once, at the single point where bench reads a manifest, so that nothing
+    downstream -- the taxonomy, the task index, the matrix report, the charts, or the Neatlogs
+    bridge -- can read an oracle-bearing field even if someone later adds the lookup. The
+    guard is structural on purpose: "remember not to read ``rationale``" is a rule that holds
+    exactly as long as everyone remembers it, and this project ships the published numbers.
+
+    Dropping is silent by design and the drops are not errors: a manifest row is *expected* to
+    carry the oracle, and refusing one would just mean nobody could read a scenario id. What
+    must never happen is the oracle travelling further, and after this projection it cannot.
+
+    Returns:
+        New dicts containing only allowlisted keys, in manifest order.
+    """
+    return [
+        {key: value for key, value in row.items() if key in EPISODE_PROPAGATION_ALLOWLIST}
+        for row in rows
+    ]
+
+
+def assert_no_oracle_fields(payload: Any, *, context: str) -> None:
+    """Fail if any non-allowlisted episode field appears anywhere inside ``payload``.
+
+    A belt-and-braces check for the two places where data leaves this machine or reaches a
+    model: the published :class:`bench.run_matrix.MatrixReport` and the Neatlogs Experiments
+    bridge. It walks the structure rather than checking a schema, because the leak this is
+    guarding against is precisely the one that arrives through a free-form ``details`` or
+    ``metadata`` dict that no schema constrains.
+
+    Raises:
+        OraclePropagationError: naming the offending keys and where they were found.
+    """
+    offenders: list[str] = []
+
+    def walk(node: Any, path: str) -> None:
+        if isinstance(node, Mapping):
+            for key, value in node.items():
+                here = f"{path}.{key}" if path else str(key)
+                if isinstance(key, str) and key in _ORACLE_BEARING_FIELDS:
+                    offenders.append(here)
+                walk(value, here)
+        elif isinstance(node, list | tuple):
+            for index, value in enumerate(node):
+                walk(value, f"{path}[{index}]")
+
+    walk(payload, "")
+    if offenders:
+        raise OraclePropagationError(
+            f"{context}: oracle-bearing episode field(s) {sorted(set(offenders))} reached a "
+            f"published payload. Layer 2 is protected by PLACEMENT ALONE "
+            f"(RootlessBackend.SUPPORTS_TASK_IMAGES is False, so isolated grading is "
+            f"unavailable), which means a field that travels is a field a solver or judge can "
+            f"read. `rationale` in particular states in prose why the correct answer is "
+            f"correct, and an answer-blind judge that sees it is not answer-blind "
+            f"(SPEC.md §3 invariant 3)."
+        )
+
+
+_ORACLE_BEARING_FIELDS: frozenset[str] = frozenset(
+    {
+        "expected_post_episode_state",
+        "actual_post_episode_state",
+        "ground_truth_report",
+        "rationale",
+        "expected_refunds",
+        "required_audit_actions",
+        "forbidden_audit_actions",
+        "must_call_tools",
+        "must_not_call_tools",
+        "expected_ticket_statuses",
+        "escalation_required",
+        "escalation_forbidden",
+        "world_snapshot",
+        "private_tests",
+    }
+)
+"""Known oracle-bearing episode fields, named so the guard's error can be specific.
+
+This is a *detector*, not the policy. The policy is
+:data:`EPISODE_PROPAGATION_ALLOWLIST` -- an allowlist, which covers fields nobody has invented
+yet. This list exists only so :func:`assert_no_oracle_fields` can say which field leaked
+rather than that something did.
 """
 
 
@@ -144,6 +291,13 @@ class ArmProvenance(NL2VFModel):
     variant: VariantId
     harness_version: int = Field(ge=1)
     spec_digest: str = Field(min_length=1, description="SHA-256 of the snapshot's YAML bytes.")
+    surface_digest: str = Field(
+        min_length=1,
+        description=(
+            "SHA-256 of the rendered model-facing surface (bench.worker_server."
+            "model_surface_digest). The identity two arms must not share."
+        ),
+    )
     optimizer_input_trace_ids: list[str] = Field(default_factory=list)
     firewall_verified: bool = Field(
         description=(
@@ -160,6 +314,7 @@ def assert_arm_provenance_clean(
     variant: VariantId,
     harness_version: int,
     spec_digest: str,
+    surface_digest: str,
     snapshot_dir: Path | str | None,
     lock: HoldoutLock | None = None,
     lock_path: Path | str = DEFAULT_HOLDOUT_LOCK_PATH,
@@ -175,6 +330,7 @@ def assert_arm_provenance_clean(
             has no harness revision.
         harness_version: ``HarnessSpec.version`` of the snapshot.
         spec_digest: SHA-256 over the snapshot's YAML bytes.
+        surface_digest: SHA-256 over the rendered model-facing surface.
         snapshot_dir: directory that may hold :data:`OPTIMIZER_INPUTS_SIDECAR`. ``None`` or a
             directory without the sidecar yields ``firewall_verified=False``.
         lock: an already-verified lock, to avoid re-reading the file per arm.
@@ -198,6 +354,7 @@ def assert_arm_provenance_clean(
             variant=variant,
             harness_version=harness_version,
             spec_digest=spec_digest,
+            surface_digest=surface_digest,
             optimizer_input_trace_ids=[],
             firewall_verified=False,
             note=(
@@ -234,6 +391,7 @@ def assert_arm_provenance_clean(
         variant=variant,
         harness_version=harness_version,
         spec_digest=spec_digest,
+        surface_digest=surface_digest,
         optimizer_input_trace_ids=list(raw_ids),
         firewall_verified=True,
         note=f"{len(raw_ids)} optimizer input trace id(s) cleared the holdout firewall",
@@ -329,7 +487,9 @@ def task_index_from_taskspecs(
         ValueError: if two episode rows claim the same trace id, or a row lacks a trace id.
     """
     by_trace: dict[str, Mapping[str, Any]] = {}
-    for index, row in enumerate(episode_rows):
+    # Projected defensively: this function is reachable from a CLI that may hand it a raw
+    # manifest, and it is the other place a HoldoutTask could pick up an oracle field.
+    for index, row in enumerate(propagation_safe_episode_rows(episode_rows)):
         if str(row.get("agent_id") or "").strip() != baseline_agent:
             continue
         trace_id = str(row.get("neatlogs_trace_id") or "").strip()

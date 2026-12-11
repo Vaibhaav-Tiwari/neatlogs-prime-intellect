@@ -71,6 +71,7 @@ from nl2vf.contracts import (
     VariantId,
 )
 from nl2vf.harness import load_harness_spec
+from nl2vf.runtime.spec_adapter import initial_messages, openai_tools
 
 __all__ = [
     "LOOPBACK_HOSTS",
@@ -84,6 +85,7 @@ __all__ = [
     "VariantWorker",
     "VariantWorkerError",
     "build_vf_run_argv",
+    "model_surface_digest",
 ]
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -106,7 +108,19 @@ class VariantSnapshot:
     path: Path
     spec: HarnessSpec
     digest: str
-    """SHA-256 over the snapshot's raw bytes -- the artifact's identity, not the model's."""
+    """SHA-256 over the snapshot's raw bytes. The *artifact's* identity."""
+
+    surface_digest: str
+    """SHA-256 over the rendered model-facing surface. The identity that actually differs.
+
+    Computed through :mod:`nl2vf.runtime.spec_adapter` -- the one code path that turns
+    ``harness_spec.yaml`` into a prompt, tool definitions and a retry plan -- so bench reads
+    the arms exactly as the production agent and the compiled ``verifiers`` harness do. Two
+    specs can differ in bytes (a comment, a provenance stamp, a version bump) and render
+    identically, which is the case that matters: an optimizer that stamped a new revision
+    without changing anything the model sees has produced a second copy of its parent, and the
+    difference between the two arms is noise.
+    """
 
     @property
     def harness_version(self) -> int:
@@ -123,6 +137,7 @@ class VariantSnapshot:
             "path": str(self.path),
             "harness_version": self.harness_version,
             "digest": self.digest,
+            "surface_digest": self.surface_digest,
             "mutated_by": (
                 self.spec.provenance.mutated_by.value if self.spec.provenance else None
             ),
@@ -130,6 +145,28 @@ class VariantSnapshot:
             "validator_count": len(self.spec.pre_tool_validators),
             "exemplar_count": len(self.spec.exemplars),
         }
+
+
+def model_surface_digest(spec: HarnessSpec) -> str:
+    """SHA-256 over everything the model actually sees, rendered through the one shared path.
+
+    The four inference-time surfaces SPEC.md §5 Subsystem F.3 names -- system prompt, tool
+    schemas and descriptions, deterministic pre-tool guardrails plus retry logic, and
+    failure-recovery exemplars -- in their rendered form rather than their stored form.
+
+    Rendering goes through :mod:`nl2vf.runtime.spec_adapter`, never through a local copy of
+    the same logic. A second renderer in bench would be a second definition of what an arm is,
+    and invariant 1 exists precisely to prevent a measured harness and a served harness from
+    drifting apart in a translation layer.
+    """
+    payload = {
+        "messages": initial_messages(spec, ""),
+        "tools": openai_tools(spec),
+        "retry_policy": spec.retry_policy.model_dump(mode="json"),
+        "pre_tool_validators": [v.model_dump(mode="json") for v in spec.pre_tool_validators],
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,25 +244,41 @@ class VariantRegistry:
                     f"with no artifact cannot be run, and must not be reconstructed in code."
                 )
             spec = load_harness_spec(path)
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
             loaded[variant] = VariantSnapshot(
-                variant=variant, path=path, spec=spec, digest=digest
+                variant=variant,
+                path=path,
+                spec=spec,
+                digest=hashlib.sha256(path.read_bytes()).hexdigest(),
+                surface_digest=model_surface_digest(spec),
             )
 
         if not allow_identical_snapshots:
-            by_digest: dict[str, list[str]] = {}
+            by_surface: dict[str, list[VariantSnapshot]] = {}
             for snapshot in loaded.values():
-                by_digest.setdefault(snapshot.digest, []).append(snapshot.variant.value)
-            collisions = {
-                digest: sorted(arms) for digest, arms in by_digest.items() if len(arms) > 1
-            }
+                by_surface.setdefault(snapshot.surface_digest, []).append(snapshot)
+            collisions = [
+                sorted(group, key=lambda s: EXPERIMENTAL_VARIANTS.index(s.variant))
+                for group in by_surface.values()
+                if len(group) > 1
+            ]
             if collisions:
+                detail = "; ".join(
+                    f"{[s.variant.value for s in group]} share model surface "
+                    f"{group[0].surface_digest[:12]}… "
+                    + (
+                        "(byte-identical artifacts)"
+                        if len({s.digest for s in group}) == 1
+                        else "(artifacts differ only outside the model-facing surface -- a "
+                        "version bump or provenance stamp with no mutation)"
+                    )
+                    for group in collisions
+                )
                 raise VariantWorkerError(
-                    f"arms {list(collisions.values())} have byte-identical harness snapshots. "
-                    f"Two arms built from one artifact are one arm measured twice: the delta "
-                    f"between them is noise, and plotting both shows a comparison that does "
-                    f"not exist. The usual cause is an optimizer that did not serialize its "
-                    f"mutation back into harness_spec.yaml (SPEC.md §3 invariant 1). Pass "
+                    f"arms render an identical model-facing surface: {detail}. Two arms built "
+                    f"from one surface are one arm measured twice: the delta between them is "
+                    f"noise, and plotting both shows a comparison that does not exist. The "
+                    f"usual cause is an optimizer that did not serialize its mutation back "
+                    f"into harness_spec.yaml (SPEC.md §3 invariant 1). Pass "
                     f"allow_identical_snapshots=True only if the duplication is deliberate."
                 )
         return cls(loaded)

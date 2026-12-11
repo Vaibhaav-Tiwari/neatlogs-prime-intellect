@@ -308,10 +308,30 @@ def _scatter_arms(
     ax: Any,
     theme: ChartTheme,
     points: Sequence[tuple[VariantResult, float, float]],
-) -> None:
-    """Draw one marker per arm, concentric where arms coincide, with one label per location."""
+) -> list[tuple[float, float, list[VariantResult]]]:
+    """Draw one marker per arm and return the marker locations for later labelling.
+
+    Labelling is deliberately **not** done here. Label placement is computed in
+    axes-fraction space, so it is only correct once the axis limits are final -- and a label
+    positioned against provisional autoscaled limits lands outside the plot box, which is how
+    an arm's name ends up floating above the frame. The caller sets limits, then calls
+    :func:`_label_groups` with what this returns.
+
+    Three rendering problems, all of which silently delete information if ignored:
+
+    * **Exactly coincident arms.** Drawn as concentric rings under one combined label, so no
+      arm disappears under another and nothing is jittered into a difference that the data
+      does not contain.
+    * **Near-coincident arms.** Distinct points whose *labels* would overlap. The markers stay
+      at their true positions and the labels are staggered vertically with a leader line, so
+      position still encodes the number and the text stays readable.
+    * **Marker sizes leaking into the legend.** The concentric rings use varying sizes, which
+      a legend would otherwise inherit and present as if size meant something.
+    """
     ring_sizes = (190.0, 120.0, 70.0, 38.0, 16.0)
-    for x, y, members in _coincident_groups(points):
+    groups = _coincident_groups(points)
+
+    for x, y, members in groups:
         ordered = sorted(members, key=lambda r: EXPERIMENTAL_VARIANTS.index(r.variant))
         for depth, result in enumerate(ordered):
             ax.scatter(
@@ -324,24 +344,78 @@ def _scatter_arms(
                 zorder=3 + depth,
                 label=result.variant.value,
             )
+
+    return groups
+
+
+def _label_groups(
+    ax: Any,
+    theme: ChartTheme,
+    groups: Sequence[tuple[float, float, list[VariantResult]]],
+) -> None:
+    """Place one label per marker location, staggering those that would overlap.
+
+    Collision is judged in **axes-fraction** space rather than data space, because "too close
+    to read" is a property of the rendered figure and not of the units on the axis. Labels are
+    placed left to right so the stagger is deterministic: the same report always produces the
+    same picture, which matters for a chart that goes into a paper and gets regenerated.
+    """
+    x_lo, x_hi = ax.get_xlim()
+    y_lo, y_hi = ax.get_ylim()
+    x_span = (x_hi - x_lo) or 1.0
+    y_span = (y_hi - y_lo) or 1.0
+
+    placed: list[tuple[float, float]] = []
+    ordered_groups = sorted(groups, key=lambda item: (item[0], item[1]))
+    for x, y, members in ordered_groups:
+        ordered = sorted(members, key=lambda r: EXPERIMENTAL_VARIANTS.index(r.variant))
+        names = " · ".join(r.variant.value for r in ordered)
+        fx = (x - x_lo) / x_span
+        fy = (y - y_lo) / y_span
+        offset_y = 0.030
+        # Each label occupies roughly this much of the axes; bump upward until clear.
+        while any(
+            abs(fx - px) < 0.075 + 0.012 * len(names) and abs(fy + offset_y - py) < 0.045
+            for px, py in placed
+        ):
+            offset_y += 0.050
+        placed.append((fx, fy + offset_y))
+        staggered = offset_y > 0.031
         ax.annotate(
-            " · ".join(r.variant.value for r in ordered),
+            names,
             xy=(x, y),
-            xytext=(11, 6),
-            textcoords="offset points",
-            fontsize=8.6,
+            xycoords="data",
+            xytext=(fx + 0.012, fy + offset_y),
+            textcoords="axes fraction",
+            fontsize=8.4,
             fontweight="bold",
             color=theme.ink_primary,
             zorder=9,
+            arrowprops=(
+                {
+                    "arrowstyle": "-",
+                    "color": theme.axis,
+                    "linewidth": 0.7,
+                    "shrinkA": 1.0,
+                    "shrinkB": 5.0,
+                }
+                if staggered
+                else None
+            ),
         )
 
 
 def _legend_below(ax: Any, theme: ChartTheme, *, columns: int) -> None:
-    """Horizontal legend under the axes, so it cannot collide with a mark."""
+    """Horizontal legend under the axes, with uniform swatches, so nothing collides or lies."""
     handles, labels = ax.get_legend_handles_labels()
     seen: dict[str, Any] = {}
     for handle, label in zip(handles, labels, strict=True):
         seen.setdefault(label, handle)
+    for handle in seen.values():
+        # The concentric rings vary marker size to stay visible; a legend that inherited
+        # those sizes would imply size carries meaning. It does not.
+        if hasattr(handle, "set_sizes"):
+            handle.set_sizes([46.0])
     ax.legend(
         seen.values(),
         seen.keys(),
@@ -563,7 +637,7 @@ def fix_vs_retention(
     fig, ax = plt.subplots(figsize=(7.4, 6.2))
 
     points = [(r, r.pass_pow_k, r.control_retention_pass_pow_k or 0.0) for r in results]
-    _scatter_arms(ax, theme, points)
+    arm_groups = _scatter_arms(ax, theme, points)
 
     if report.oracle is not None:
         ceiling = report.oracle.result.pass_pow_k
@@ -586,11 +660,12 @@ def fix_vs_retention(
     _draw_header(fig, ax, theme, report, "Incident fix vs control retention")
     ax.set_xlim(-0.06, 1.12)
     ax.set_ylim(-0.06, 1.12)
+    _label_groups(ax, theme, arm_groups)
     ax.grid(visible=True)
     ax.set_axisbelow(True)
     for spine in ("top", "right"):
         ax.spines[spine].set_visible(False)
-    _legend_below(ax, theme, columns=6)
+    _legend_below(ax, theme, columns=5)
     _draw_missing_arms(ax, report, theme)
 
     _stamp_provenance(fig, report, theme)
@@ -685,7 +760,7 @@ def zero_gpu_pareto(
             label="Pareto frontier (staircase)",
         )
 
-    _scatter_arms(ax, theme, points)
+    arm_groups = _scatter_arms(ax, theme, points)
 
     if frontier_model_reference:
         ax.scatter(
@@ -728,11 +803,12 @@ def zero_gpu_pareto(
     _draw_header(fig, ax, theme, report, "Zero-GPU cost / reliability Pareto")
     ax.set_ylim(-0.06, 1.12)
     ax.set_xlim(left=0.0)
+    _label_groups(ax, theme, arm_groups)
     ax.grid(visible=True)
     ax.set_axisbelow(True)
     for spine in ("top", "right"):
         ax.spines[spine].set_visible(False)
-    _legend_below(ax, theme, columns=4)
+    _legend_below(ax, theme, columns=7)
     _draw_missing_arms(ax, report, theme)
 
     _stamp_provenance(fig, report, theme)

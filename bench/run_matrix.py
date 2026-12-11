@@ -62,7 +62,9 @@ from bench.holdout import (
     HoldoutTask,
     assert_arm_provenance_clean,
     assert_holdout_only,
+    assert_no_oracle_fields,
     load_task_index,
+    propagation_safe_episode_rows,
     resolve_selection,
 )
 from bench.metrics import (
@@ -363,6 +365,7 @@ def evaluate_matrix(
                     variant=variant,
                     harness_version=snapshot.harness_version,
                     spec_digest=snapshot.digest,
+                    surface_digest=snapshot.surface_digest,
                     snapshot_dir=snapshot.snapshot_dir,
                     lock=lock,
                 )
@@ -370,7 +373,11 @@ def evaluate_matrix(
 
     assert_holdout_only(tasks, lock=lock, context="bench.run_matrix holdout evaluation set")
 
-    summaries = summaries_from_episode_rows(episode_rows, baseline_agent=baseline_agent)
+    # Project the manifest down to the propagation allowlist ONCE, here, before anything
+    # reads it. Layer 2 is protected by placement alone (PR #5: SUPPORTS_TASK_IMAGES is
+    # False), so an oracle-bearing field that travels is one a solver or judge can read.
+    safe_rows = propagation_safe_episode_rows(episode_rows)
+    summaries = summaries_from_episode_rows(safe_rows, baseline_agent=baseline_agent)
     taxonomy = ScenarioTaxonomy.from_summaries(summaries, baseline_agent=baseline_agent)
     selection = resolve_selection(tasks, taxonomy, denominator_policy)
 
@@ -470,6 +477,12 @@ def evaluate_matrix(
         missing_arms=missing,
         variant_registry=registry.describe() if registry is not None else {},
         notes=notes,
+    )
+    # Last gate before the numbers are published to a chart, the research log or Neatlogs.
+    # The allowlist projection above already makes a leak unreachable; this check means a
+    # future path that bypasses it fails here instead of shipping the oracle.
+    assert_no_oracle_fields(
+        report.model_dump(mode="json"), context="bench.run_matrix.MatrixReport"
     )
     return report
 

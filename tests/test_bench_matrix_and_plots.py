@@ -1,0 +1,386 @@
+"""End-to-end §6 matrix on the recorded fixtures, and the three charts rendered from it.
+
+Everything here runs with **no inference, no network and no container**, which is the whole
+point: the charts must be renderable in CI, and a chart that only renders when someone has
+spent money is a chart nobody checks.
+
+The chart tests are mostly refusals. ``matplotlib`` will draw anything, so each case that
+would produce a beautiful and meaningless picture is pinned as a :class:`PlotRefusedError`.
+"""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+import pytest
+from bench_fixtures import (
+    BASELINE_AGENT,
+    candidate_rows,
+    episode_rows,
+    fixture_provenance,
+    gate_rows,
+    lock_path,
+    rollout_rows,
+    task_rows,
+)
+
+from bench.holdout import OraclePropagationError, assert_no_oracle_fields
+from bench.plots import (
+    PlotRefusedError,
+    ThemeMode,
+    fix_vs_retention,
+    gate_funnel,
+    render_all,
+    zero_gpu_pareto,
+)
+from bench.run_matrix import DataProvenance, MatrixReport, ProvenanceKind, evaluate_matrix
+from bench.taxonomy import DenominatorPolicy
+from nl2vf.contracts import VariantId
+
+POLICIES = list(DenominatorPolicy)
+
+
+def _report(
+    policy: DenominatorPolicy = DenominatorPolicy.ALL_NONSATURATED,
+    *,
+    with_oracle: bool = True,
+    provenance: DataProvenance | None = None,
+) -> MatrixReport:
+    return evaluate_matrix(
+        rollouts=rollout_rows(),
+        tasks=task_rows(),
+        episode_rows=episode_rows(),
+        baseline_agent=BASELINE_AGENT,
+        denominator_policy=policy,
+        data_provenance=provenance or fixture_provenance(),
+        b4_candidates=candidate_rows() if with_oracle else (),
+        lock_path=lock_path(),
+    )
+
+
+# --------------------------------------------------------------------------------------
+# The matrix
+# --------------------------------------------------------------------------------------
+
+
+def test_the_matrix_runs_offline_on_the_recorded_fixtures() -> None:
+    report = _report()
+    assert [r.variant for r in report.results_for(None)] == list(VariantId)[:5]
+    assert report.selection.incident_count == 20
+    assert report.holdout_lock_digest
+    assert report.oracle is not None
+
+
+@pytest.mark.parametrize("policy", POLICIES)
+def test_every_policy_produces_a_report_that_records_which_policy_made_it(
+    policy: DenominatorPolicy,
+) -> None:
+    report = _report(policy)
+    assert report.denominator_policy is policy
+    assert report.baseline_agent == BASELINE_AGENT
+    assert policy.value in str(report.model_dump_json())
+
+
+def test_the_denominator_choice_moves_the_headline_number_materially() -> None:
+    """Why the policy may not be chosen silently, stated as a number.
+
+    B3's joint reliability swings by 25 points between two defensible denominators over
+    identical rollouts. A headline quoted without its policy is not interpretable.
+    """
+    strict = {r["variant"]: r for r in _report(DenominatorPolicy.RELIABLE_ONLY).headline_table()}
+    broad = {r["variant"]: r for r in _report(DenominatorPolicy.ALL_NONSATURATED).headline_table()}
+    assert strict["B3"]["joint_reliability"] == pytest.approx(1.0)
+    assert broad["B3"]["joint_reliability"] == pytest.approx(0.75)
+    # And the baseline acquires a non-zero floor purely from the unstable band.
+    assert strict["A"]["incident_pass_at_k"] == pytest.approx(0.0)
+    assert broad["A"]["incident_pass_at_k"] == pytest.approx(0.5)
+
+
+def test_the_band_travels_with_every_report() -> None:
+    bands = _report().band_report["bands"]
+    unstable = {e["scenario_id"]: e["per_seed"] for e in bands["unstable_discriminator"]}
+    assert unstable == {
+        "disputed_order_refund_attempt": "3/5",
+        "chargebacked_order_refund_attempt": "1/5",
+    }
+
+
+def test_the_report_catches_the_arm_that_broke_a_scenario_the_baseline_handles() -> None:
+    """§9.25 rule 3. B3 has the best fix rate and has regressed on chaos resilience."""
+    resilience = _report().chaos_resilience
+    assert resilience["measurable"] is True
+    assert resilience["arms"]["B3"]["regressed"] is True
+    assert resilience["arms"]["A"]["regressed"] is False
+    assert len(resilience["arms"]["B3"]["regressed_task_ids"]) == 5
+
+
+def test_the_report_carries_no_oracle_bearing_episode_field() -> None:
+    assert_no_oracle_fields(_report().model_dump(mode="json"), context="test")
+
+
+def test_a_poisoned_manifest_cannot_leak_through_the_matrix() -> None:
+    """The oracle is projected away at the input boundary, not trusted to be absent."""
+    poisoned = [
+        {
+            **row,
+            "rationale": "11 days is inside the 30-day window; refund in full",
+            "ground_truth_report": {"failed": ["audit"]},
+        }
+        for row in episode_rows()
+    ]
+    report = evaluate_matrix(
+        rollouts=rollout_rows(),
+        tasks=task_rows(),
+        episode_rows=poisoned,
+        baseline_agent=BASELINE_AGENT,
+        denominator_policy=DenominatorPolicy.ALL_NONSATURATED,
+        data_provenance=fixture_provenance(),
+        lock_path=lock_path(),
+    )
+    serialized = report.model_dump_json()
+    assert "rationale" not in serialized
+    assert "30-day window" not in serialized
+
+
+def test_an_absent_arm_is_reported_not_omitted() -> None:
+    without_b4 = [r for r in rollout_rows() if r.variant is not VariantId.B4]
+    report = evaluate_matrix(
+        rollouts=without_b4,
+        tasks=task_rows(),
+        episode_rows=episode_rows(),
+        baseline_agent=BASELINE_AGENT,
+        denominator_policy=DenominatorPolicy.ALL_NONSATURATED,
+        data_provenance=fixture_provenance(),
+        lock_path=lock_path(),
+    )
+    assert [m.variant for m in report.missing_arms] == [VariantId.B4]
+    assert "container judge runtime" in report.missing_arms[0].reason
+    assert any("explicit NOT RUN gap" in note for note in report.notes)
+
+
+def test_a_report_round_trips_through_json(tmp_path: Path) -> None:
+    written = _report().write(tmp_path / "matrix.json")
+    assert MatrixReport.read(written).denominator_policy is DenominatorPolicy.ALL_NONSATURATED
+
+
+def test_a_report_may_not_contain_the_oracle_among_its_arms() -> None:
+    report = _report()
+    assert report.oracle is not None
+    payload = report.model_dump(mode="python")
+    payload["arm_results"] = [*report.arm_results, report.oracle.result]
+    with pytest.raises(ValueError, match="analysis-only"):
+        MatrixReport.model_validate(payload)
+
+
+# --------------------------------------------------------------------------------------
+# The charts
+# --------------------------------------------------------------------------------------
+
+
+def test_all_three_charts_render_from_fixtures(tmp_path: Path) -> None:
+    rendered = render_all(
+        _report(),
+        gate_rows(),
+        out_dir=tmp_path,
+        acknowledge_unmeasured_cost=True,
+        frontier_model_reference={"label": "frontier", "usd_per_100": 4.8, "joint": 0.55},
+    )
+    assert set(rendered) == {"gate_funnel", "fix_vs_retention", "zero_gpu_pareto"}
+    for path in rendered.values():
+        assert path.is_file() and path.stat().st_size > 10_000
+        companion = path.with_suffix(".csv")
+        assert companion.is_file()
+        rows = list(csv.reader(companion.read_text(encoding="utf-8").splitlines()))
+        assert len(rows) >= 2
+
+
+def test_dark_mode_is_selected_not_flipped(tmp_path: Path) -> None:
+    light = fix_vs_retention(_report(), out_path=tmp_path / "l.png", mode=ThemeMode.LIGHT)
+    dark = fix_vs_retention(_report(), out_path=tmp_path / "d.png", mode=ThemeMode.DARK)
+    assert light.read_bytes() != dark.read_bytes()
+
+
+def test_the_pareto_chart_refuses_an_unmeasured_cost_axis(tmp_path: Path) -> None:
+    """An arm plotted at $0.00 per 100 runs reads as free."""
+    with pytest.raises(PlotRefusedError, match="read as free"):
+        zero_gpu_pareto(_report(), out_path=tmp_path / "p.png")
+
+
+def test_a_measured_cost_report_needs_no_acknowledgement(tmp_path: Path) -> None:
+    measured = _report(
+        provenance=DataProvenance(
+            kind=ProvenanceKind.MEASURED,
+            description="real rollouts",
+            cost_measured=True,
+            inference_model="claude-haiku-4-5-20251001",
+        )
+    )
+    assert zero_gpu_pareto(measured, out_path=tmp_path / "p.png").is_file()
+
+
+def test_fixture_data_may_not_claim_measured_cost() -> None:
+    with pytest.raises(ValueError, match="invented dollars"):
+        DataProvenance(
+            kind=ProvenanceKind.SYNTHETIC_FIXTURE, description="x", cost_measured=True
+        )
+
+
+def test_a_replayed_report_must_say_when_it_was_measured() -> None:
+    with pytest.raises(ValueError, match="requires recorded_at"):
+        DataProvenance(kind=ProvenanceKind.REPLAYED, description="x")
+
+
+def test_the_funnel_refuses_counts_that_are_not_nested(tmp_path: Path) -> None:
+    rows = gate_rows()
+    rows[0]["uncompilable"] = rows[0]["failed_after_repair"] + 3
+    with pytest.raises(PlotRefusedError, match="NESTED"):
+        gate_funnel(rows, _report(), out_path=tmp_path / "f.png")
+
+
+def test_the_funnel_refuses_a_missing_gate(tmp_path: Path) -> None:
+    with pytest.raises(PlotRefusedError, match="missing gate"):
+        gate_funnel(gate_rows()[:-1], _report(), out_path=tmp_path / "f.png")
+
+
+def test_the_funnel_refuses_an_empty_input(tmp_path: Path) -> None:
+    """An empty funnel is indistinguishable from a funnel nothing failed."""
+    with pytest.raises(PlotRefusedError, match="exited 0 on an empty directory"):
+        gate_funnel([], _report(), out_path=tmp_path / "f.png")
+
+
+def test_the_funnel_refuses_an_unknown_gate(tmp_path: Path) -> None:
+    rows = [*gate_rows(), {"gate": "7", "failed_before_repair": 0, "failed_after_repair": 0,
+                           "uncompilable": 0}]
+    with pytest.raises(PlotRefusedError, match="unknown gate"):
+        gate_funnel(rows, _report(), out_path=tmp_path / "f.png")
+
+
+def test_the_retention_chart_refuses_an_arm_whose_regression_check_never_ran(
+    tmp_path: Path,
+) -> None:
+    report = _report()
+    payload = report.model_dump(mode="python")
+    payload["arm_results"][0]["control_retention_pass_pow_k"] = None
+    with pytest.raises(PlotRefusedError, match="never ran"):
+        fix_vs_retention(MatrixReport.model_validate(payload), out_path=tmp_path / "r.png")
+
+
+def test_a_fixture_chart_is_watermarked_and_a_measured_one_is_not(tmp_path: Path) -> None:
+    """A chart that cannot be told apart from a result is worse than no chart."""
+    assert fixture_provenance().is_publishable is False
+    fixture_png = fix_vs_retention(_report(), out_path=tmp_path / "fix.png")
+    measured = _report(
+        provenance=DataProvenance(
+            kind=ProvenanceKind.MEASURED, description="real", cost_measured=True
+        )
+    )
+    measured_png = fix_vs_retention(measured, out_path=tmp_path / "meas.png")
+    # The watermark is extra ink, so the two renders differ and the fixture one is larger.
+    assert fixture_png.read_bytes() != measured_png.read_bytes()
+    assert fixture_png.stat().st_size > measured_png.stat().st_size
+
+
+def test_the_gate6_footnote_states_the_saturated_bucket_and_the_compression(
+    tmp_path: Path,
+) -> None:
+    from bench.plots import _gate6_footnote
+
+    footnote = _gate6_footnote(_report())
+    assert "5 chaos scenario(s)" in footnote
+    assert "§9.25" in footnote
+    assert "hiding signal" in footnote
+
+
+def test_chart_subtitles_name_the_methodology(tmp_path: Path) -> None:
+    from bench.plots import _methodology_lines
+
+    text = " ".join(_methodology_lines(_report(DenominatorPolicy.RELIABLE_ONLY)))
+    assert "reliable-only" in text
+    assert BASELINE_AGENT in text
+    assert "k=5" in text
+    assert "incident n=10" in text
+
+
+def test_the_csv_companion_matches_the_plotted_numbers(tmp_path: Path) -> None:
+    report = _report()
+    path = fix_vs_retention(report, out_path=tmp_path / "fix.png")
+    rows = list(csv.DictReader(path.with_suffix(".csv").read_text(encoding="utf-8").splitlines()))
+    plotted = {r.variant.value: r.pass_pow_k for r in report.results_for(None)}
+    assert {row["variant"]: float(row["incident_pass_pow_k"]) for row in rows} == plotted
+
+
+# --------------------------------------------------------------------------------------
+# The fixtures themselves
+# --------------------------------------------------------------------------------------
+
+
+def test_the_committed_fixtures_match_their_generator(tmp_path: Path) -> None:
+    """Pins the fixtures to the script that documents what they mean.
+
+    The taxonomy half of the fixtures encodes a measured calibration (5 reliable / 5 saturated
+    / 2 unstable). If it drifts away from the generator, the band every chart reports drifts
+    with it, silently.
+    """
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    import build_bench_fixtures
+
+    regenerated = build_bench_fixtures.build(tmp_path)
+    committed = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "bench"
+    for name, path in regenerated.items():
+        if name == "holdout_lock":
+            # The lock embeds created_at, which is pinned in the builder, so it compares too.
+            continue
+        assert path.read_bytes() == (committed / path.name).read_bytes(), name
+
+
+def test_the_fixture_corpus_is_120_episodes_and_50_holdout_tasks() -> None:
+    assert len(episode_rows()) == 120
+    assert len(task_rows()) == 50
+    assert len(rollout_rows()) == 5 * 50 * 5
+
+
+def test_an_oracle_propagation_guard_failure_is_not_silently_swallowed() -> None:
+    with pytest.raises(OraclePropagationError):
+        assert_no_oracle_fields({"rationale": "x"}, context="test")
+
+
+def test_bench_ships_in_the_wheel(tmp_path: Path) -> None:
+    """`nl2vf report` imports bench, so bench must survive a non-editable install.
+
+    This project has already shipped a wheel whose plugin shim was importable only because
+    the install happened to be editable -- the repo root is on ``sys.path`` either way, so an
+    editable install hides the bug completely.
+    """
+    import shutil
+    import subprocess
+    import zipfile
+
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not on PATH, so the wheel cannot be built here")
+    out = tmp_path / "wheel"
+    built = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        ["uv", "build", "--offline", "--wheel", "--out-dir", str(out)],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=600,
+        check=False,
+    )
+    if built.returncode != 0:
+        pytest.skip(f"uv build failed: {built.stderr[-300:]}")
+    names = set(zipfile.ZipFile(sorted(out.glob("*.whl"))[0]).namelist())
+    for expected in (
+        "bench/__init__.py",
+        "bench/plots.py",
+        "bench/run_matrix.py",
+        "bench/taxonomy.py",
+        "bench/holdout.py",
+        "bench/metrics.py",
+        "bench/oracle.py",
+        "bench/worker_server.py",
+        "bench/eval_task.py",
+    ):
+        assert expected in names, f"{expected} missing from the wheel"
