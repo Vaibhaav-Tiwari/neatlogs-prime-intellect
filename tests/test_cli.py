@@ -19,11 +19,19 @@ runner = CliRunner()
 COMMANDS = ["extract", "compile", "validate", "optimize", "export-rl", "report"]
 
 # One minimal, real invocation per command, plus the agent that owns the body.
+#
 # `report` is absent: Agent 6 has implemented it, so it no longer defers to anyone. Its
 # behaviour is covered by tests/test_bench_matrix_and_plots.py and asserted below.
+#
+# `extract` is absent on purpose: its body is implemented (Agent 2, SPEC.md §5 Subsystem B),
+# so it no longer raises NotImplementedError. Invoking it here would also reach the live
+# Neatlogs MCP endpoint. Its behaviour is covered by tests/test_extract_cli.py, which drives
+# the command against recorded fixtures with no network.
 INVOCATIONS = [
-    (["extract", "--workload", "ops_sql_agent"], "Agent 2"),
-    # `compile` is implemented (Agent 3) and so is deliberately absent from this list.
+    # Both `extract` (Agent 2) and `compile` (Agent 3) are implemented and so are deliberately
+    # absent from this list -- each side of this conflict had removed one of them. Their
+    # behaviour is covered by tests/test_extract_cli.py and the compiler's own suite, offline.
+    # Invoking either here would also reach a live network surface.
     (["validate", "compiled_tasksets/inc_0001"], "Agent 4"),
     (["optimize", "--mode", "b2_vf_gepa"], "Agent 5"),
     (["export-rl", "compiled_tasksets/inc_0001"], "Agent 5"),

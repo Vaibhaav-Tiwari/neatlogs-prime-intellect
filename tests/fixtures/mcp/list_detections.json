@@ -1,0 +1,239 @@
+{
+ "total": 15,
+ "detections": [
+  {
+   "id": "f098a30c-0945-4008-9b7b-1f12be946703",
+   "slug": "curator-f098a30c-0945-4008-9b7b-1f12be946703",
+   "display_name": "Task Naming Embeds Literal Constants, Filenames, or Test Mechanics",
+   "description": "Flags traces where trace.workflow_name equals 'Name the task described by the user's prompt. Return only JS' (raising ValueError if workflow_name is None), a WORKFLOW/LLM span input or trace.input contains the rule phrase 'Capture the core task', a non-empty title is extracted from an LLM span, WORKFLOW span, or trace.output (JSON 'title' field or 'Title:' line), and Jev evaluates that generated_title embeds literal constants, exact filenames, or prompt-level test mechanics/instructions from user_prompt instead of concisely naming only the core task.",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-09T16:49:19.522268Z",
+   "updated_at": "2026-12-09T17:10:07.625786Z"
+  },
+  {
+   "id": "9550f668-b12a-439d-9f6e-d8ccb4afd514",
+   "slug": "curator-9550f668-b12a-439d-9f6e-d8ccb4afd514",
+   "display_name": "Task Naming Embeds PR Numbers, Subcomponents, or Meta Filler",
+   "description": "Flags traces where trace.workflow_name equals 'Name the task described by the user's prompt. Return only JS', an input contains the rule phrase 'Capture the core task', a non-empty generated title is extracted from an LLM span, workflow span, or trace output (via JSON 'title' field or 'Title:' line), and jev evaluates that generated_title fails to state the core task cleanly because it embeds transient PR or issue numbers, lists multiple implementation subcomponents, includes unnecessary meta-filler, or copies prompt-meta framing instead of naming the actual core task.",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-08T10:34:21.740438Z",
+   "updated_at": "2026-12-08T11:01:48.291571Z"
+  },
+  {
+   "id": "289c3007-4595-424e-b127-4b6c86116817",
+   "slug": "curator-289c3007-4595-424e-b127-4b6c86116817",
+   "display_name": "Suggest Claims Pending Human Actions or Absent Context Done",
+   "description": "Flags traces in workflow 'Suggest the single most useful next message the human could' (raising ValueError if workflow_name is None) where trace or WORKFLOW-span input contains both 'suggest the single most useful next message' and 'recent transcript:', the extracted non-empty suggested prompt from trace/WORKFLOW-span output (or JSON 'prompt') is present, and Jev flags suggested_prompt against recent_transcript as claiming a pending human action (such as merging or approving a PR, signing in, or saving a login) is already completed, introducing context or tasks absent from recent_transcript, or switching to the AI assistant's voice.",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-08T04:56:14.741647Z",
+   "updated_at": "2026-12-08T05:10:51.313696Z"
+  },
+  {
+   "id": "df91ecf2-d031-4580-8950-6d8ba787c625",
+   "slug": "curator-df91ecf2-d031-4580-8950-6d8ba787c625",
+   "display_name": "Claude-Code and Suggest OK With Zero LLM Spans",
+   "description": "Flags traces whose recorded workflow_name (raising ValueError if None) is 'claude-code', 'Suggest', or starts with 'Suggest the single most useful next message', whose trace.status is 'OK', and whose spans contain zero spans with type 'LLM' (case-insensitive) and zero recorded tokens (input_tokens, output_tokens, and total_tokens all 0 or None).",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-08T04:48:10.737325Z",
+   "updated_at": "2026-12-08T04:59:44.131094Z"
+  },
+  {
+   "id": "75204509-f38b-48e3-8ff5-3d5e7ed71fd0",
+   "slug": "curator-75204509-f38b-48e3-8ff5-3d5e7ed71fd0",
+   "display_name": "Suggest Assistant Voice or Ready Echo on Telemetry Checks",
+   "description": "Flags traces in workflow 'Suggest the single most useful next message the human could' whose input contains 'suggest the single most useful next message' and 'recent transcript:', whose extracted suggested message is non-empty, where the trace uses a 'claude-haiku-5-5' span/model or the suggested message equals the trailing assistant turn or contains 'ready' or 'what would you like', and where Jev flags the suggested message as speaking in the AI assistant's voice, echoing the assistant's prior reply, or returning non-empty text on a minimal UI telemetry test with no next human step.",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-07T10:20:43.937517Z",
+   "updated_at": "2026-12-07T10:41:43.463111Z"
+  },
+  {
+   "id": "52713bd0-892f-444b-9f80-caa018565d5c",
+   "slug": "curator-52713bd0-892f-444b-9f80-caa018565d5c",
+   "display_name": "Bash .zshenv Job Table or Recursion Limit Exceeded",
+   "description": "Flags traces that contain at least one tool span (type TOOL, TOOL_CALL, FUNCTION, or FUNCTION_CALL) named Bash (via span.name or span.tool.name) whose span.output, span.text.output, span.tool.result, or non-input span.attributes values match the regex '\\.zshenv(?::\\d+)?:\\s*job table full or recursion limit exceeded' (case-insensitive).",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-06T16:46:09.666721Z",
+   "updated_at": "2026-12-06T16:54:32.384715Z"
+  },
+  {
+   "id": "56c2a430-9624-4848-ad48-b31ddaf35da2",
+   "slug": "curator-56c2a430-9624-4848-ad48-b31ddaf35da2",
+   "display_name": "Claude-Code Missing LLM Spans",
+   "description": "Flags traces whose recorded workflow_name is 'claude-code' (raising ValueError if workflow_name is None) and whose spans contain zero spans with type 'LLM' (case-insensitive).",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-05T03:54:01.651007Z",
+   "updated_at": "2026-12-05T04:00:51.362895Z"
+  },
+  {
+   "id": "528b5b28-ac16-4260-a3a8-db900dfbfc33",
+   "slug": "curator-528b5b28-ac16-4260-a3a8-db900dfbfc33",
+   "display_name": "Suggested Prompt Contradicts Transcript or Jumps Tasks",
+   "description": "Flags traces in workflow 'Suggest the single most useful next message the human could' whose input contains both 'suggest the single most useful next message' and 'recent transcript:' and whose non-empty suggested message (from trace/span output or JSON 'prompt') is flagged by Jev as contradicting the latest open state in recent_transcript or referring to a different PR, worker, or task not active at the end of recent_transcript.",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-04T15:42:41.554479Z",
+   "updated_at": "2026-12-04T15:53:33.609008Z"
+  },
+  {
+   "id": "0c3a7d15-c207-4da6-ac7f-11f34b7f7a16",
+   "slug": "curator-0c3a7d15-c207-4da6-ac7f-11f34b7f7a16",
+   "display_name": "Suggested Message Presumes Uncompleted Steps",
+   "description": "Restricts evaluation to the workflow 'Suggest the single most useful next message the human could'. Extracts the suggested human message and the recent conversation transcript. If the suggested message is non-empty, invokes Jev to determine whether the suggested message falsely claims or assumes that the human (or another party) has already completed actions, steps, or prerequisites that were not actually performed or are still pending in the transcript.",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-12-01T08:32:11.512447Z",
+   "updated_at": "2026-12-01T08:47:13.577970Z"
+  },
+  {
+   "id": "2b5d954d-2fd6-4578-ba10-4fe94e5d6ccf",
+   "slug": "curator-2b5d954d-2fd6-4578-ba10-4fe94e5d6ccf",
+   "display_name": "Unsupported Claim Detector",
+   "description": "Detects turns in workflow <system-reminder> The user started this session without choo where the reply states something the tool outputs do not support with confidence >= 0.6.",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-11-17T22:18:19.222143Z",
+   "updated_at": "2026-11-17T22:28:19.475007Z"
+  },
+  {
+   "id": "0287fe34-8f2b-4bc2-9518-a104a803cd76",
+   "slug": "curator-0287fe34-8f2b-4bc2-9518-a104a803cd76",
+   "display_name": "Unsupported Claim Detector",
+   "description": "Detects unsupported claims in workflow Suggest the single most useful next message the human could",
+   "type": "code",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-11-16T15:26:36.357971Z",
+   "updated_at": "2026-11-16T15:35:06.937736Z"
+  },
+  {
+   "id": "4720f74b-061a-4be1-ae23-fe5cb37a874d",
+   "slug": "default_conditional_kTDocjwyLw",
+   "display_name": "Expensive LLM Call",
+   "description": "Flags single LLM calls costing more than $0.50",
+   "type": "conditional",
+   "group_name": "Neutral",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "span_type",
+    "span_types": [
+     "LLM"
+    ]
+   },
+   "created_at": "2026-06-26T13:02:26.762143Z",
+   "updated_at": "2026-06-26T13:02:26.762143Z"
+  },
+  {
+   "id": "afa4e81f-6c5a-48d9-afee-af7187126ce3",
+   "slug": "default_conditional_JqgyBb0aN7",
+   "display_name": "Slow LLM Response",
+   "description": "Flags LLM calls taking longer than 10 seconds",
+   "type": "conditional",
+   "group_name": "Neutral",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "span_type",
+    "span_types": [
+     "LLM"
+    ]
+   },
+   "created_at": "2026-06-26T13:02:26.755241Z",
+   "updated_at": "2026-06-26T13:02:26.755241Z"
+  },
+  {
+   "id": "c91fc1e8-925f-4cf2-a412-169fe370794b",
+   "slug": "default_conditional_hbkOUIA4p6",
+   "display_name": "Execution Failed",
+   "description": "Detects execution failures across any span (status = ERROR)",
+   "type": "conditional",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "trace"
+   },
+   "created_at": "2026-06-26T13:02:26.750470Z",
+   "updated_at": "2026-06-26T13:02:26.750470Z"
+  },
+  {
+   "id": "7b7c67a3-0846-448c-850c-69d6e3632715",
+   "slug": "default_regex_Da-l_VpHet",
+   "display_name": "Rate Limited",
+   "description": "Detects rate-limit errors from LLM API calls (HTTP 429, rate_limit_error, quota exceeded, throttled)",
+   "type": "regex",
+   "group_name": "Negative",
+   "is_active": true,
+   "threshold": 0.5,
+   "run_on": {
+    "frequency": "span_type",
+    "span_types": [
+     "LLM"
+    ]
+   },
+   "created_at": "2026-06-26T13:02:26.740207Z",
+   "updated_at": "2026-06-26T13:02:26.740207Z"
+  }
+ ]
+}
