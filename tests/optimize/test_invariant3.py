@@ -49,6 +49,7 @@ from nl2vf.optimize.backends.base import (
     TrajectoryView,
     observable_view,
 )
+from nl2vf.optimize.label_guard import OptimizerSurface
 from nl2vf.optimize.llm import ScriptedCompleter
 
 CANDIDATE_VIEW_FIELDS: frozenset[str] = frozenset(
@@ -476,3 +477,77 @@ def test_the_delegated_check_actually_refuses_an_oracle_metric() -> None:
 
     with pytest.raises(ValueError, match="privileged ground truth"):
         rewards_assert(["best"])
+
+
+# ---------------------------------------------------------------------------------------
+# Subsystem E's label boundary, now that #25 has landed. "Wired" is not "checked".
+# ---------------------------------------------------------------------------------------
+
+
+def test_every_mapped_surface_is_one_of_subsystem_es_keys() -> None:
+    """Our surface vocabulary maps onto theirs, and drift must be loud rather than silent.
+
+    An unrecognised ``context`` degrades the boundary's *message* and leaves the protection
+    intact, so a stale entry costs clarity rather than safety -- which is exactly why it needs
+    a test. Nothing here would fail at runtime; it would just stop explaining itself.
+    """
+    from nl2vf.optimize.label_guard import BOUNDARY_CONTEXT, OptimizerSurface
+    from nl2vf.validation.label_boundary import OPTIMIZER_VISIBLE_SURFACES
+
+    assert set(BOUNDARY_CONTEXT) == set(OptimizerSurface), "a surface has no boundary key"
+    unknown = sorted(v for v in BOUNDARY_CONTEXT.values() if v not in OPTIMIZER_VISIBLE_SURFACES)
+    assert unknown == [], (
+        f"these keys are no longer in Subsystem E's OPTIMIZER_VISIBLE_SURFACES: {unknown}. "
+        f"The boundary still protects, but its error will stop naming the surface crossed."
+    )
+
+
+def test_all_five_surfaces_are_genuinely_verified_not_merely_wired() -> None:
+    """Each surface must come back ``True``: the boundary ran and passed.
+
+    Before #25 landed these returned ``False`` -- not verified -- and every arm carried that
+    into its result. This is the test that distinguishes "the check is reachable" from "the
+    check ran", which is the distinction the whole ``label_boundary_verified`` flag exists for.
+    """
+    from nl2vf.optimize.label_guard import (
+        OptimizerSurface,
+        assert_surface_clean,
+        boundary_available,
+    )
+
+    assert boundary_available()
+    for surface in OptimizerSurface:
+        assert assert_surface_clean(surface, "a clean payload", context="test") is True, surface
+
+
+@pytest.mark.parametrize("surface", list(OptimizerSurface), ids=lambda s: s.value)
+def test_the_boundary_actually_refuses_a_real_corpus_label(surface) -> None:
+    """A boundary that only ever returns ``True`` is worse than no boundary.
+
+    Uses a label from Subsystem E's own measured corpus rather than an invented string, so
+    this tests the real refusal rather than a straw one.
+    """
+    from nl2vf.optimize.label_guard import assert_surface_clean
+    from nl2vf.validation.label_boundary import ReadableLabelLeak, default_labels
+
+    leak = f"the incident involves {sorted(default_labels())[0]}"
+    with pytest.raises(ReadableLabelLeak):
+        assert_surface_clean(surface, leak, context="leak probe")
+
+
+def test_the_boundary_also_refuses_a_privileged_field() -> None:
+    """``rationale`` is the correct decision *explained*, so it must be refused too.
+
+    The function is named ``assert_labels_absent`` but refuses the privileged manifest fields
+    as well. Asserted here because our call sites depend on that broader behaviour, and a
+    future narrowing of it would silently remove protection we are relying on.
+    """
+    from nl2vf.optimize.label_guard import OptimizerSurface, assert_surface_clean
+    from nl2vf.validation.label_boundary import ReadableLabelLeak
+
+    with pytest.raises(ReadableLabelLeak):
+        assert_surface_clean(
+            OptimizerSurface.B4_JUDGE_CONTEXT,
+            {"rationale": "because the refund window had closed"},
+            context="oracle probe",
+        )

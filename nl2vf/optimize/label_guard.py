@@ -40,6 +40,7 @@ import enum
 from collections.abc import Sequence
 
 __all__ = [
+    "BOUNDARY_CONTEXT",
     "BOUNDARY_IMPORT_PATH",
     "LabelBoundaryUnavailable",
     "OptimizerSurface",
@@ -59,6 +60,33 @@ class OptimizerSurface(enum.StrEnum):
     B3_HARNESS_SURFACES = "b3_harness_surfaces"
     B4_JUDGE_CONTEXT = "b4_answer_blind_judge_context"
     GAUNTLET_FEEDBACK = "gauntlet_output_fed_into_an_optimizer"
+
+
+BOUNDARY_CONTEXT: dict[OptimizerSurface, str] = {
+    OptimizerSurface.B1_BRIEF: "b1_incident_brief",
+    OptimizerSurface.B2_PROMPT_POPULATION: "b2_prompt_population",
+    OptimizerSurface.B3_HARNESS_SURFACES: "b3_harness_surfaces",
+    OptimizerSurface.B4_JUDGE_CONTEXT: "b4_candidate_view",
+    OptimizerSurface.GAUNTLET_FEEDBACK: "optimizer_report_input",
+}
+"""Our surface names mapped onto Subsystem E's ``OPTIMIZER_VISIBLE_SURFACES`` keys.
+
+A translation between two vocabularies, **not** a copy of the boundary: it decides only which
+*reason string* the error quotes, never what is refused. An unrecognised key degrades the
+message and leaves the protection intact, so a stale entry here costs clarity rather than
+safety -- and ``tests/optimize/test_invariant3.py`` fails if any value stops being one of
+their keys, so the drift is loud rather than silent.
+
+Three names match theirs exactly. Two do not, and the difference is deliberate on our side:
+
+* ``b4_answer_blind_judge_context`` -> ``b4_candidate_view``. Theirs covers both of B4's
+  inputs under one name; ours separates them, because they have genuinely different
+  protections -- the candidate view is a frozen typed object that *cannot* carry a verdict
+  payload, while the judge context is rendered prose that has to be scanned. Keeping the
+  finer name internally is why this mapping exists rather than a rename.
+* ``gauntlet_output_fed_into_an_optimizer`` -> ``optimizer_report_input``. Same surface,
+  described from the two ends of the same wire.
+"""
 
 
 class LabelBoundaryUnavailable(RuntimeError):
@@ -151,7 +179,22 @@ def assert_surface_clean(
         if required:
             raise
         return False
-    assert_labels_absent(payload, surface=surface.value, context=context)
+    # `context` is the boundary's SURFACE slot, not free text: it keys
+    # `OPTIMIZER_VISIBLE_SURFACES` so the error names the boundary crossed. It takes the bare
+    # key -- decorating it would make the lookup miss and degrade every message -- and this
+    # module's call-site description is attached as an exception note instead, which leaves
+    # the boundary's own message and type untouched.
+    #
+    # `labels` is left at its default deliberately: it falls back to Subsystem E's measured
+    # corpus, and an optimizer module obtaining that list for itself is the very thing the
+    # boundary exists to prevent.
+    try:
+        assert_labels_absent(payload, context=BOUNDARY_CONTEXT[surface])
+    except Exception as exc:
+        if context:
+            exc.add_note(f"Subsystem F call site: {context}")
+        exc.add_note(f"optimizer-visible surface: {surface.value}")
+        raise
     return True
 
 
