@@ -19,6 +19,8 @@ from nl2vf.contracts import (
     SpanKind,
     TraceClass,
     WorkloadId,
+    derive_scenario_id,
+    scenario_id_violation,
 )
 from nl2vf.validation.bands import (
     Band,
@@ -42,8 +44,11 @@ from nl2vf.validation.corpus import (
     SINGLE_SEED_MISREADS,
     UNSTABLE_SCENARIOS,
     assert_scenarios_match_workload,
+    families_by_id,
     measured_per_seed,
     measured_summaries,
+    scenario_id_for,
+    scenario_names,
 )
 from nl2vf.validation.placement import (
     ORACLE_CONTENT_MARKERS,
@@ -62,9 +67,21 @@ from nl2vf.validation.span_adapter import (
 from tests.conftest import make_trace
 
 
+def _sid(scenario_name: str) -> str:
+    """The opaque join key. Derived through contracts, never hand-written -- see
+    `test_a_divergent_but_well_formed_derivation_joins_to_nothing` for why."""
+    return derive_scenario_id(
+        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario_name
+    )
+
+
+def _names(*scenario_names: str) -> dict[str, str]:
+    return {_sid(name): name for name in scenario_names}
+
+
 def _summary(scenario: str, *, chaos: bool, passed: int, k: int = 5) -> ScenarioBaselineSummary:
     return ScenarioBaselineSummary.from_classes(
-        scenario_id=scenario,
+        scenario_id=_sid(scenario),
         baseline_agent="unit-baseline",
         classes=[
             TraceClass.classify(chaos=chaos, agent_passed=index < passed) for index in range(k)
@@ -114,7 +131,7 @@ def test_a_band_report_refuses_to_mix_baselines() -> None:
             [
                 _summary("a", chaos=True, passed=0),
                 ScenarioBaselineSummary.from_classes(
-                    scenario_id="b",
+                    scenario_id=_sid("b"),
                     baseline_agent="a-different-agent",
                     classes=[TraceClass.CHAOS_SURVIVED] * 5,
                     seeds=[1, 2, 3, 4, 5],
@@ -155,8 +172,8 @@ def test_saturated_scenarios_are_excluded_under_every_policy() -> None:
     )
     for policy in (DenominatorPolicy.INCLUDE_UNSTABLE, DenominatorPolicy.EXCLUDE_UNSTABLE):
         decision = report.denominator(policy)
-        assert "saturated" in decision.excluded
-        assert "saturated" not in decision.included
+        assert _sid("saturated") in decision.excluded
+        assert _sid("saturated") not in decision.included
     assert report.denominator(DenominatorPolicy.EXCLUDE_UNSTABLE).value == 1
     assert report.denominator(DenominatorPolicy.INCLUDE_UNSTABLE).value == 2
 
@@ -164,7 +181,7 @@ def test_saturated_scenarios_are_excluded_under_every_policy() -> None:
 def test_saturated_scenarios_are_also_regression_checks() -> None:
     """Excluded from one denominator is not excluded from the record."""
     report = build_band_report([_summary("saturated", chaos=True, passed=5)])
-    assert report.regression_checks() == ("saturated",)
+    assert report.regression_checks() == (_sid("saturated"),)
     assert report.saturated[0].is_regression_check
 
 
@@ -174,10 +191,10 @@ def test_impossible_requires_an_explicit_reference_failure() -> None:
     assert unmeasured.impossible == ()
     assert len(unmeasured.impossibility_unmeasured) == 1
 
-    measured = build_band_report(summaries, reference_passed={"zero": False})
+    measured = build_band_report(summaries, reference_passed={_sid("zero"): False})
     assert len(measured.impossible) == 1
 
-    passing_reference = build_band_report(summaries, reference_passed={"zero": True})
+    passing_reference = build_band_report(summaries, reference_passed={_sid("zero"): True})
     assert passing_reference.impossible == ()
 
 
@@ -500,12 +517,18 @@ def test_the_corpus_is_120_episodes_over_24_scenarios_and_5_seeds() -> None:
 
 def test_the_corpus_resolves_into_the_three_measured_bands() -> None:
     report = build_band_report(measured_summaries())
-    assert {item.scenario_id for item in report.reliable_incidents} == set(
+    def ids(names) -> set[str]:
+        return {scenario_id_for(name) for name in names}
+
+    assert {item.scenario_id for item in report.reliable_incidents} == ids(
         RELIABLE_INCIDENT_SCENARIOS
     )
-    assert {item.scenario_id for item in report.saturated} == set(SATURATED_SCENARIOS)
-    assert {item.scenario_id for item in report.unstable} == set(UNSTABLE_SCENARIOS)
-    assert {item.scenario_id for item in report.controls} == set(CONTROL_SCENARIOS)
+    assert {item.scenario_id for item in report.saturated} == ids(SATURATED_SCENARIOS)
+    assert {item.scenario_id for item in report.unstable} == ids(UNSTABLE_SCENARIOS)
+    assert {item.scenario_id for item in report.controls} == ids(CONTROL_SCENARIOS)
+    # Every id is opaque: no band carries a readable key.
+    for item in report.scenarios:
+        assert scenario_id_violation(item.scenario_id) is None, item.scenario_id
     assert report.insufficient == ()
 
 
@@ -538,7 +561,7 @@ def test_the_measured_single_seed_misreads_are_reproduced_from_the_per_seed_tabl
 
     # And a k=1 aggregate built from that seed yields no verdict at all, which is the guard.
     thin = ScenarioBaselineSummary.from_classes(
-        scenario_id="chargebacked_order_refund_attempt",
+        scenario_id=_sid("chargebacked_order_refund_attempt"),
         baseline_agent=BASELINE_AGENT,
         classes=[chargebacked[20261213]],
         seeds=[20261213],
@@ -549,9 +572,10 @@ def test_the_measured_single_seed_misreads_are_reproduced_from_the_per_seed_tabl
 
 def test_the_unstable_band_is_one_failure_mode_family_not_two_scattered_scenarios() -> None:
     """Report the structure, do not average it away."""
-    from nl2vf.validation.corpus import FAMILIES
 
-    report = build_band_report(measured_summaries(), families=dict(FAMILIES))
+    report = build_band_report(
+        measured_summaries(), families=families_by_id(), names=scenario_names()
+    )
     assert report.unstable_families == ("disputed_or_chargebacked_order",)
     assert len(report.unstable) == 2
     assert "CONCENTRATED in one failure mode" in report.describe()
@@ -693,3 +717,110 @@ def test_the_naive_fix_for_the_escaped_gap_would_false_positive(repo_root) -> No
             "the naive widening is supposed to false-positive here; if it no longer does, "
             "ACCEPTED_EVASIONS entry 2 can be closed and should be"
         )
+
+
+def test_a_divergent_derivation_is_now_DETECTED_not_merely_divergent() -> None:
+    """Why the derivation must be imported -- and what #31 changed about the consequence.
+
+    This test previously asserted that a hand-rolled ``'scn_' + sha256(name)[:16]`` passed
+    every validator and then joined to **nothing**, silently. That premise is no longer true
+    and the change is an improvement: #31 splits the id into 12 hex of identity plus 4 hex of
+    provenance checksum keyed by a *separate* domain tag, so a reimplementation that merely
+    hashes the name cannot reproduce the check. The failure mode moved from SILENT to LOUD.
+
+    So the assertion moves with it. What is pinned now is the stronger property: the divergent
+    key is **rejected by name**, with a message that says it has the shape but not the
+    provenance.
+
+    The rule does not relax, and :data:`SCENARIO_ID_CHECK_CHARS` is why: 16 bits of checksum
+    means a divergent derivation survives detection with probability 1/65536. That is a
+    residue, not a guarantee -- over a few hundred scenarios it is unlikely rather than
+    impossible, and the one that slips through joins to nothing exactly as before. Detection
+    is a safety net under the rule, not a replacement for it.
+    """
+    import hashlib
+
+    from nl2vf.contracts import (
+        SCENARIO_ID_BODY_CHARS,
+        SCENARIO_ID_CHECK_CHARS,
+        SCENARIO_ID_PATTERN,
+        scenario_id_violation,
+    )
+
+    name = "disputed_order_refund_attempt"
+    canonical = scenario_id_for(name)
+    divergent = "scn_" + hashlib.sha256(name.encode()).hexdigest()[
+        : SCENARIO_ID_BODY_CHARS + SCENARIO_ID_CHECK_CHARS
+    ]
+
+    # Both are shape-legal: the PATTERN alone still cannot tell them apart.
+    assert SCENARIO_ID_PATTERN.match(canonical)
+    assert SCENARIO_ID_PATTERN.match(divergent)
+
+    # The canonical one passes; the divergent one is now CAUGHT, which is the #31 improvement.
+    assert scenario_id_violation(canonical) is None
+    problem = scenario_id_violation(divergent)
+    assert problem is not None, (
+        "a divergent derivation must be detected by the provenance checksum; if this passes, "
+        "the checksum is not being verified and the failure mode is silent again"
+    )
+    assert "shape of a scenario id but not the provenance" in problem
+
+    # And it still joins to nothing -- detection is what makes that loud, not what fixes it.
+    assert canonical != divergent
+    by_id = {summary.scenario_id: summary for summary in measured_summaries()}
+    assert canonical in by_id
+    assert divergent not in by_id
+
+
+def test_the_checksum_is_a_residue_not_a_guarantee() -> None:
+    """16 bits of provenance is 1-in-65536, which is why importing stays a rule.
+
+    Asserted as arithmetic rather than left as a sentence in a docstring: if someone widens
+    the check, the comment here would quietly become wrong, and the reason the rule exists
+    would read as stronger than it is.
+    """
+    from nl2vf.contracts import SCENARIO_ID_BODY_CHARS, SCENARIO_ID_CHECK_CHARS
+
+    assert SCENARIO_ID_CHECK_CHARS == 4
+    assert 16 ** SCENARIO_ID_CHECK_CHARS == 65536
+    # Identity is the larger half: a checksum that crowded out identity would trade collision
+    # resistance for provenance, which is the wrong direction for a join key.
+    assert SCENARIO_ID_BODY_CHARS > SCENARIO_ID_CHECK_CHARS
+
+
+def test_the_readable_name_never_becomes_the_join_key() -> None:
+    """The two roles never swap: ids are opaque, labels are readable.
+
+    Checked over the whole measured corpus rather than a sample, because the failure this
+    prevents is one scenario slipping through with a readable key while the rest are opaque
+    -- which looks right in any spot check.
+    """
+    from nl2vf.contracts import scenario_id_violation
+
+    report = build_band_report(
+        measured_summaries(), families=families_by_id(), names=scenario_names()
+    )
+    for item in report.scenarios:
+        assert scenario_id_violation(item.scenario_id) is None, item.scenario_id
+        assert item.scenario_name is not None, item.scenario_id
+        assert item.label == item.scenario_name
+        # The readable name must not be a legal id, or the distinction would be cosmetic.
+        assert scenario_id_violation(item.scenario_name) is not None
+
+
+def test_human_facing_text_still_names_the_scenario_readably() -> None:
+    """§9.25 asks for saturated scenarios to be RECORDED; a digest cannot serve as evidence.
+
+    The opacity requirement is about what a solver reads. ``research_log/`` is a human
+    record, and this subsystem's placement scan refuses ``scenario_name`` on every
+    solver-visible path -- which is the other half of the same rule.
+    """
+    report = build_band_report(
+        measured_summaries(), families=families_by_id(), names=scenario_names()
+    )
+    described = report.describe()
+    assert "already_fully_refunded_order 5/5" in described
+    assert "chargebacked_order_refund_attempt 1/5" in described
+    assert "disputed_order_refund_attempt 3/5" in described
+    assert "scn_" not in described, "human text must not fall back to opaque ids here"

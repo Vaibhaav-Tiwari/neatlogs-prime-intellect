@@ -82,6 +82,12 @@ from nl2vf.validation.gauntlet import (
     repair_and_validate,
     validate_package,
 )
+from nl2vf.validation.label_boundary import (
+    OPTIMIZER_VISIBLE_SURFACES,
+    ReadableLabelLeak,
+    assert_labels_absent,
+    readable_label_leakage,
+)
 from nl2vf.validation.package import CompiledPackage, LoadedTask, load_package
 from nl2vf.validation.placement import (
     ORACLE_MARKERS,
@@ -99,6 +105,7 @@ __all__ = [
     "FALSE_PASS_CEILING",
     "KAPPA_FLOOR",
     "MAX_ATTEMPTS",
+    "OPTIMIZER_VISIBLE_SURFACES",
     "ORACLE_MARKERS",
     "WITHHELD_MARKERS",
     "Band",
@@ -113,11 +120,13 @@ __all__ = [
     "GauntletResult",
     "IsolationSnapshot",
     "LoadedTask",
+    "ReadableLabelLeak",
     "Rollout",
     "ScenarioBand",
     "Trajectory",
     "UncompilableEntry",
     "build_band_report",
+    "assert_labels_absent",
     "build_funnel",
     "calibrate",
     "classify_band",
@@ -128,6 +137,7 @@ __all__ = [
     "load_package",
     "oracle_leakage",
     "placement_findings",
+    "readable_label_leakage",
     "render_funnel_markdown",
     "repair_and_validate",
     "run_gate1",

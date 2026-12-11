@@ -91,7 +91,7 @@ def _flag_problems(report: BandReport, scenario_id: str | None) -> list[str]:
     problems: list[str] = []
     for item in report.saturated:
         problems.append(
-            f"scenario {item.scenario_id!r} is SATURATED for baseline "
+            f"scenario {item.label!r} is SATURATED for baseline "
             f"{item.baseline_agent!r}: the baseline passed {item.passed}/{item.k} seeds, so "
             f"pass^{item.k} = 1.0 and there is no optimization signal in it. It is EXCLUDED "
             f"from the Incident Fix Rate denominator (§9.25 rule 1) -- including it would "
@@ -103,7 +103,7 @@ def _flag_problems(report: BandReport, scenario_id: str | None) -> list[str]:
         )
     for item in report.impossible:
         problems.append(
-            f"scenario {item.scenario_id!r} is IMPOSSIBLE: the baseline passed "
+            f"scenario {item.label!r} is IMPOSSIBLE: the baseline passed "
             f"{item.passed}/{item.k} seeds AND a reference agent has been measured failing "
             f"it too (reference_passed=False), so pass@k = 0.0 for every agent tried and "
             f"there is no optimization signal to find. Flagged and routed to the taxonomy "
@@ -113,7 +113,7 @@ def _flag_problems(report: BandReport, scenario_id: str | None) -> list[str]:
         )
     for item in report.insufficient:
         problems.append(
-            f"scenario {item.scenario_id!r} has only k={item.k} seeds, below "
+            f"scenario {item.label!r} has only k={item.k} seeds, below "
             f"MIN_SATURATION_SEEDS={MIN_SATURATION_SEEDS}, so saturation_candidate is None "
             f"(not False) and NO band verdict is available. Measured evidence that this "
             f"matters: at a single seed, chargebacked_order_refund_attempt read as "
@@ -133,6 +133,7 @@ def run_gate6(
     denominator_policy: DenominatorPolicy = DenominatorPolicy.UNDECIDED,
     families: dict[str, str] | None = None,
     reference_passed: dict[str, bool] | None = None,
+    names: dict[str, str] | None = None,
     scenario_id: str | None = None,
     rollouts: int = MIN_SATURATION_SEEDS,
     lock: HoldoutLock | None = None,
@@ -148,7 +149,10 @@ def run_gate6(
         denominator_policy: what to do with the unstable band. Default refuses to decide.
         families: scenario id -> failure-mode family, so instability structure is reported
             rather than averaged.
-        scenario_id: which measured scenario **this task** is. ``None`` means the task could
+        names: opaque scenario id -> readable name, for this report's human text. The join
+            itself is always on the opaque id.
+        scenario_id: which measured scenario **this task** is, as the OPAQUE key from
+            ``derive_scenario_id()``. ``None`` means the task could
             not be matched to any supplied aggregate, and the gate then reports
             :attr:`~nl2vf.contracts.GateStatus.SKIPPED` -- the criterion was not measured for
             this task. It is deliberately not inferred from the task id: silently pairing a
@@ -194,6 +198,7 @@ def run_gate6(
             summaries,
             families=families,
             reference_passed=reference_passed,
+            names=names,
         )
         measurements.update(report.as_measurements())
         decision = report.denominator(denominator_policy)
@@ -236,8 +241,12 @@ def run_gate6(
         )
     else:
         status = GateStatus.PASSED
+        matched = next(
+            (item for item in report.scenarios if item.scenario_id == scenario_id), None
+        ) if report is not None else None
+        shown = matched.label if matched is not None else scenario_id
         reason = (
-            f"scenario {scenario_id!r} sits in a band with usable optimization signal "
+            f"scenario {shown!r} sits in a band with usable optimization signal "
             f"(0 < pass@k < 1 for the named baseline). {rollout_text} "
             f"{ROLLOUT_BAND_CAVEAT} {band_text}"
         )

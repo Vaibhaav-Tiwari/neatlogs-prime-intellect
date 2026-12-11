@@ -42,6 +42,7 @@ from nl2vf.contracts import (
     ScenarioBaselineSummary,
     TraceClass,
     WorkloadId,
+    derive_scenario_id,
 )
 
 __all__ = [
@@ -55,6 +56,9 @@ __all__ = [
     "UNSTABLE_SCENARIOS",
     "WORKFLOW_NAME",
     "assert_scenarios_match_workload",
+    "families_by_id",
+    "scenario_id_for",
+    "scenario_names",
     "measured_per_seed",
     "measured_summaries",
 ]
@@ -110,6 +114,15 @@ concentrated in ONE failure mode. Declared here so :attr:`BandReport.unstable_fa
 reports that structure instead of averaging two scenarios into an instability rate.
 """
 
+def families_by_id() -> dict[str, str]:
+    """:data:`FAMILIES`, re-keyed by opaque scenario id for Gate 6.
+
+    The declared table is keyed by readable name because that is what a human maintains; the
+    consumer joins on the id. Re-keying here rather than at each call site keeps one mapping.
+    """
+    return {scenario_id_for(name): family for name, family in FAMILIES.items()}
+
+
 CONTROL_SCENARIOS: tuple[str, ...] = (
     "control_clean_refund_marketplace_gb",
     "control_clean_refund_physical_us",
@@ -141,6 +154,44 @@ record is 1/5. And ``disputed_order_refund_attempt`` produced an ``incident`` --
 as a reliable incident -- while its true record is 3/5. One rollout each, two wrong answers,
 in opposite directions.
 """
+
+
+def scenario_id_for(scenario_name: str) -> str:
+    """This corpus's opaque Gate 6 join key for one scenario name.
+
+    Delegates to :func:`nl2vf.contracts.derive_scenario_id` and does **not** reimplement the
+    formula. That is not a style preference: a divergent-but-well-FORMED derivation --
+    ``'scn_' + sha256(name)[:16]``, say -- passes ``SCENARIO_ID_PATTERN``, passes every
+    validator, reports ``is_aggregatable=True`` and joins to **nothing**. The pattern enforces
+    opacity, not provenance, so the only thing keeping the producer and the consumer in
+    agreement is that both import the same function. One derivation, imported -- the lesson
+    ``PRIVILEGED_MANIFEST_FIELDS`` taught when a hand copy let a worked solution through
+    Gate 2B.
+    """
+    return derive_scenario_id(
+        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario_name
+    )
+
+
+def scenario_names() -> dict[str, str]:
+    """Opaque id -> readable name, for HUMAN text only.
+
+    Gate 6 joins on the id; band reports, the uncompilable taxonomy and the funnel read the
+    name. ``research_log/`` is a human record and §9.25 asks for saturated scenarios to be
+    recorded -- "### scn_9f2c1a... — Gate 6 saturated" cannot serve as evidence. The opacity
+    requirement is about what a SOLVER reads, and this mapping never crosses a solver-visible
+    path; this subsystem's placement scan refuses ``scenario_name`` there outright.
+    """
+    return {scenario_id_for(name): name for name in _all_scenario_names()}
+
+
+def _all_scenario_names() -> tuple[str, ...]:
+    return (
+        *RELIABLE_INCIDENT_SCENARIOS,
+        *SATURATED_SCENARIOS,
+        *UNSTABLE_SCENARIOS,
+        *CONTROL_SCENARIOS,
+    )
 
 
 def _classes(*, chaos: bool, passed: int, k: int = len(SEEDS)) -> list[TraceClass]:
@@ -208,19 +259,16 @@ def measured_summaries(
 
     Counted from the episodes by :meth:`ScenarioBaselineSummary.from_classes` rather than
     from a hand-written tally, so the counts cannot disagree with the classes they summarize.
+
+    ``scenario_id`` is the **opaque** key from :func:`scenario_id_for`; the readable names
+    stay in this module's own tables and reach reports through :func:`scenario_names`.
     """
-    scenarios = (
-        *RELIABLE_INCIDENT_SCENARIOS,
-        *SATURATED_SCENARIOS,
-        *UNSTABLE_SCENARIOS,
-        *CONTROL_SCENARIOS,
-    )
     out: list[ScenarioBaselineSummary] = []
-    for scenario in sorted(scenarios):
+    for scenario in sorted(_all_scenario_names()):
         per_seed = measured_per_seed(scenario)
         out.append(
             ScenarioBaselineSummary.from_classes(
-                scenario_id=scenario,
+                scenario_id=scenario_id_for(scenario),
                 baseline_agent=baseline_agent,
                 classes=[per_seed[seed] for seed in SEEDS],
                 seeds=SEEDS,

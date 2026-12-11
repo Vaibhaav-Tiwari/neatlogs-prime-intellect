@@ -115,7 +115,11 @@ def _run(
             lock_path=LOCK,
         )
     if gate is GateId.G6_SIGNAL_BAND:
-        from nl2vf.validation.corpus import FAMILIES, measured_summaries
+        from nl2vf.validation.corpus import (
+            families_by_id,
+            measured_summaries,
+            scenario_names,
+        )
 
         summaries = extras.get("summaries") or measured_summaries()
         scenario = extras.get("scenario_id")
@@ -124,7 +128,8 @@ def _run(
         return run_gate6(
             task,
             summaries=summaries,
-            families=extras.get("families", dict(FAMILIES)),
+            families=extras.get("families", families_by_id()),
+            names=extras.get("names", scenario_names()),
             reference_passed=extras.get("reference_passed"),
             scenario_id=scenario,
             lock_path=LOCK,

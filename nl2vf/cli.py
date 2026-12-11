@@ -367,7 +367,7 @@ def validate(
         repair_and_validate,
         validate_package,
     )
-    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
     from nl2vf.validation.funnel import build_funnel
 
     try:
@@ -404,7 +404,10 @@ def validate(
         research_log=research_log,
         taxonomy=taxonomy,
         summaries=measured_summaries() if measured_corpus else (),
-        families=dict(FAMILIES) if measured_corpus else {},
+        # Keyed by the OPAQUE id, because that is what the band report joins on. The
+        # readable names travel separately and only reach human text.
+        families=families_by_id() if measured_corpus else {},
+        scenario_names=scenario_names() if measured_corpus else {},
     )
 
     all_reports = []

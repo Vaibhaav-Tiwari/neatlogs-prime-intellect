@@ -122,6 +122,11 @@ class GauntletConfig:
     summaries: tuple[ScenarioBaselineSummary, ...] = ()
     families: dict[str, str] = field(default_factory=dict)
     reference_passed: dict[str, bool] = field(default_factory=dict)
+    scenario_names: dict[str, str] = field(default_factory=dict)
+    """Opaque scenario id -> readable name, for human text in reports and the taxonomy.
+
+    The Gate 6 join is always on the opaque id; this only changes what a human reads.
+    """
     scenario_for_task: dict[str, str] = field(default_factory=dict)
     """task id -> the measured scenario it is, for Gate 6's band verdict.
 
@@ -299,6 +304,7 @@ def _run_one_gate(
                 denominator_policy=config.denominator_policy,
                 families=dict(config.families),
                 reference_passed=dict(config.reference_passed),
+                names=dict(config.scenario_names),
                 scenario_id=config.scenario_for_task.get(task.task_id),
                 rollouts=config.rollouts,
                 lock=lock,
@@ -464,10 +470,13 @@ def _record_band_outputs(result: GauntletResult, config: GauntletConfig) -> None
         config.summaries,
         families=config.families,
         reference_passed=config.reference_passed,
+        names=config.scenario_names,
     )
     decision = report.denominator(config.denominator_policy)
-    result.saturated_bucket = [item.scenario_id for item in report.saturated]
-    result.regression_checks = list(report.regression_checks())
+    # Labels, not keys: the funnel markdown and the taxonomy are human records. §9.25 asks
+    # for these scenarios to be RECORDED, and an opaque digest cannot serve as evidence.
+    result.saturated_bucket = [item.label for item in report.saturated]
+    result.regression_checks = list(report.regression_check_labels())
     result.denominator_policy = decision.policy.value
     result.incident_fix_rate_denominator = decision.value
     result.notes.append(report.describe())
@@ -504,7 +513,7 @@ def _record_saturated_in_taxonomy(report: BandReport, config: GauntletConfig) ->
     )
     pending: list[str] = []
     for item, kind in entries:
-        heading = f"### {item.scenario_id} — Gate 6 {kind}"
+        heading = f"### {item.label} — Gate 6 {kind}"
         if heading in existing:
             continue
         if kind == "saturated":

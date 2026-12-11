@@ -817,7 +817,8 @@ def test_gate6_flags_a_saturated_scenario(broken, incident) -> None:
     report = run_gate6(
         incident,
         summaries=fixture.extras["summaries"],
-        scenario_id="fixture_saturated",
+        names=fixture.extras["names"],
+        scenario_id=fixture.extras["scenario_id"],
         lock_path=FIXTURE_LOCK,
     )
     assert report.status is GateStatus.FAILED, report.reason
@@ -836,7 +837,8 @@ def test_gate6_flags_an_impossible_scenario(broken, incident) -> None:
         incident,
         summaries=fixture.extras["summaries"],
         reference_passed=fixture.extras["reference_passed"],
-        scenario_id="fixture_impossible",
+        names=fixture.extras["names"],
+        scenario_id=fixture.extras["scenario_id"],
         lock_path=FIXTURE_LOCK,
     )
     assert report.status is GateStatus.FAILED, report.reason
@@ -854,10 +856,13 @@ def test_a_reliable_incident_is_not_mistaken_for_an_impossible_task(broken, inci
     from nl2vf.contracts import GateId
 
     fixture = _one(broken, GateId.G6_SIGNAL_BAND, "gate6_saturated_scenario")
+    from nl2vf.validation.fixtures import _fixture_id
+
     report = run_gate6(
         incident,
         summaries=fixture.extras["summaries"],
-        scenario_id="fixture_reliable",
+        names=fixture.extras["names"],
+        scenario_id=_fixture_id("fixture_reliable"),
         lock_path=FIXTURE_LOCK,
     )
     assert report.status is GateStatus.PASSED, report.reason
@@ -882,7 +887,8 @@ def test_gate6_refuses_a_band_verdict_from_a_single_seed(broken, incident) -> No
     report = run_gate6(
         incident,
         summaries=fixture.extras["summaries"],
-        scenario_id="chargebacked_order_refund_attempt",
+        names=fixture.extras["names"],
+        scenario_id=fixture.extras["scenario_id"],
         lock_path=FIXTURE_LOCK,
     )
     assert report.status is GateStatus.FAILED, report.reason
@@ -893,12 +899,13 @@ def test_gate6_refuses_a_band_verdict_from_a_single_seed(broken, incident) -> No
 
 def test_gate6_default_refuses_to_decide_the_denominator(incident) -> None:
     """The refuse-to-decide default, as a criterion rather than a convention."""
-    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
 
     report = run_gate6(
         incident,
         summaries=measured_summaries(),
-        families=dict(FAMILIES),
+        families=families_by_id(),
+        names=scenario_names(),
         lock_path=FIXTURE_LOCK,
     )
     assert report.measurements["denominator_decided"] == 0.0
@@ -909,7 +916,7 @@ def test_gate6_default_refuses_to_decide_the_denominator(incident) -> None:
 
 def test_gate6_records_which_choice_produced_any_number_it_emits(incident) -> None:
     """A denominator without its policy is a figure nobody can reproduce."""
-    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
 
     for policy, expected in (
         (DenominatorPolicy.EXCLUDE_UNSTABLE, 5),
@@ -918,7 +925,8 @@ def test_gate6_records_which_choice_produced_any_number_it_emits(incident) -> No
         report = run_gate6(
             incident,
             summaries=measured_summaries(),
-            families=dict(FAMILIES),
+            families=families_by_id(),
+            names=scenario_names(),
             denominator_policy=policy,
             lock_path=FIXTURE_LOCK,
         )
@@ -928,12 +936,13 @@ def test_gate6_records_which_choice_produced_any_number_it_emits(incident) -> No
 
 def test_gate6_reports_three_bands_and_never_folds_the_third(incident) -> None:
     """All three bands, separately, with per-seed counts and the instability structure."""
-    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
 
     report = run_gate6(
         incident,
         summaries=measured_summaries(),
-        families=dict(FAMILIES),
+        families=families_by_id(),
+        names=scenario_names(),
         lock_path=FIXTURE_LOCK,
     )
     assert report.measurements["band_reliable_incident"] == 5
@@ -956,12 +965,13 @@ def test_gate6_skips_rather_than_passes_a_task_outside_the_measured_corpus(
     other scenarios being saturated -- the misattribution the first version of this gate
     actually produced.
     """
-    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
 
     report = run_gate6(
         incident,
         summaries=measured_summaries(),
-        families=dict(FAMILIES),
+        families=families_by_id(),
+        names=scenario_names(),
         lock_path=FIXTURE_LOCK,
     )
     assert report.status is GateStatus.SKIPPED

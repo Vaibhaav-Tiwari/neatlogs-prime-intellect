@@ -64,11 +64,20 @@ def _config(tmp_path: Path, **kwargs) -> GauntletConfig:
 
 
 def test_the_real_package_survives_every_blocking_gate(tmp_path: Path, bundle) -> None:
-    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.corpus import (
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
 
     result = validate_package(
         PACKAGE_DIR,
-        config=_config(tmp_path, summaries=measured_summaries(), families=dict(FAMILIES)),
+        config=_config(
+            tmp_path,
+            summaries=measured_summaries(),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
+        ),
         bundle=bundle,
     )
     assert result.blocking_failures() == [], [
@@ -197,7 +206,11 @@ def test_saturated_scenarios_are_routed_to_the_taxonomy_as_both_things(
     scenario, which is the opposite of the rule. The honest response to "the baseline already
     handles this" is to stop counting it as a fix, not to delete the evidence that it does.
     """
-    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.corpus import (
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
 
     taxonomy = tmp_path / "taxonomy.md"
     validate_package(
@@ -206,7 +219,8 @@ def test_saturated_scenarios_are_routed_to_the_taxonomy_as_both_things(
             tmp_path,
             taxonomy=taxonomy,
             summaries=measured_summaries(),
-            families=dict(FAMILIES),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
         ),
         bundle=bundle,
     )
@@ -222,14 +236,19 @@ def test_saturated_scenarios_are_routed_to_the_taxonomy_as_both_things(
 
 def test_rerunning_does_not_duplicate_a_taxonomy_entry(tmp_path: Path, bundle) -> None:
     """Appended, never rewritten -- and an entry already present is not repeated."""
-    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.corpus import (
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
 
     taxonomy = tmp_path / "taxonomy.md"
     config = _config(
         tmp_path,
         taxonomy=taxonomy,
         summaries=measured_summaries(),
-        families=dict(FAMILIES),
+        families=families_by_id(),
+        scenario_names=scenario_names(),
     )
     validate_package(PACKAGE_DIR, config=config, bundle=bundle)
     first = taxonomy.read_text(encoding="utf-8")
@@ -246,8 +265,13 @@ def test_a_thin_sample_writes_nothing_to_the_taxonomy(tmp_path: Path, bundle) ->
     from nl2vf.contracts import ScenarioBaselineSummary, TraceClass
 
     taxonomy = tmp_path / "taxonomy.md"
+    from nl2vf.contracts import WorkloadId, derive_scenario_id
+
     thin = ScenarioBaselineSummary.from_classes(
-        scenario_id="chargebacked_order_refund_attempt",
+        scenario_id=derive_scenario_id(
+            workload=WorkloadId.OPS_SQL_AGENT,
+            scenario_name="chargebacked_order_refund_attempt",
+        ),
         baseline_agent="claude-haiku-4-5-20251001",
         classes=[TraceClass.CHAOS_SURVIVED],
         seeds=[20261213],

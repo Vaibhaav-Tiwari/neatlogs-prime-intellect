@@ -119,6 +119,9 @@ class ScenarioBand:
     """One scenario's band, with the evidence that produced it."""
 
     scenario_id: str
+    """The OPAQUE join key from ``derive_scenario_id()``. Never a readable name: a
+    descriptive key would tell a solver the failure mode, and both sides of the Gate 6 join
+    must derive it identically or the join silently yields nothing."""
     baseline_agent: str
     band: Band
     k: int
@@ -129,6 +132,18 @@ class ScenarioBand:
     Used to report whether instability is concentrated or scattered."""
     per_seed: Mapping[int, TraceClass] = field(default_factory=dict)
     """Per-seed class, so a band verdict can be audited seed by seed rather than trusted."""
+    scenario_name: str | None = None
+    """The readable name, for HUMAN text only -- band reports, the uncompilable taxonomy,
+    funnel markdown. ``None`` when the caller did not supply one.
+
+    Separate from :attr:`scenario_id` on purpose, and the split is the whole point. The
+    opacity requirement is about what a SOLVER can read; ``research_log/`` is a human record
+    and §9.25 asks for saturated scenarios to be *recorded*, which an opaque digest cannot do
+    -- "### scn_9f2c1a... — Gate 6 saturated" is unusable as evidence. So the key is opaque
+    and the label is readable, and the two never swap roles. This subsystem's own placement
+    scan refuses ``scenario_name`` on any solver-visible path (it unions in PR #29's
+    ``SOLVER_UNSAFE_FIELDS``), which is the other half of the same rule.
+    """
     reference_passed: bool | None = None
     """Whether a *reference* agent (not the baseline) has ever passed this scenario.
 
@@ -140,6 +155,11 @@ class ScenarioBand:
     *this* baseline fails; that is a reliable incident, which is the band you want, not an
     impossible task.
     """
+
+    @property
+    def label(self) -> str:
+        """What to call this scenario in human text: the readable name, else the opaque id."""
+        return self.scenario_name or self.scenario_id
 
     @property
     def pass_rate(self) -> float:
@@ -251,9 +271,12 @@ class BandReport:
         Reliable incidents are always in. Saturated scenarios are always out (§9.25 rule 1).
         The unstable band is the only thing the policy decides.
         """
+        # Keys, because these feed arithmetic and any downstream join.
         reliable = tuple(item.scenario_id for item in self.reliable_incidents)
         saturated = tuple(item.scenario_id for item in self.saturated)
         unstable = tuple(item.scenario_id for item in self.unstable)
+        # Labels, because the rationale is read by a human deciding a methodology question.
+        unstable_labels = [item.label for item in self.unstable]
 
         if policy is DenominatorPolicy.UNDECIDED:
             return DenominatorDecision(
@@ -263,7 +286,7 @@ class BandReport:
                 excluded=saturated,
                 rationale=(
                     f"REFUSING to produce an Incident Fix Rate denominator. {len(unstable)} "
-                    f"scenario(s) are unstable discriminators ({list(unstable)}, spanning "
+                    f"scenario(s) are unstable discriminators ({unstable_labels}, spanning "
                     f"{len(self.unstable_families) or 'un-declared'} failure-mode "
                     f"family/families), and whether they belong in the denominator is a "
                     f"METHODOLOGY decision reserved for the human (SPEC.md §9.25). The band "
@@ -296,6 +319,10 @@ class BandReport:
         """Saturated scenarios, which the baseline passes and an optimizer must not break."""
         return tuple(item.scenario_id for item in self.saturated)
 
+    def regression_check_labels(self) -> tuple[str, ...]:
+        """The same scenarios as readable names, for the human record (§9.25 rule 3)."""
+        return tuple(item.label for item in self.saturated)
+
     def as_measurements(self) -> dict[str, float]:
         return {
             "scenarios_total": float(len(self.scenarios)),
@@ -313,7 +340,7 @@ class BandReport:
     def describe(self) -> str:
         """Human-readable three-band summary, with per-seed counts for every chaos band."""
         def render(items: Sequence[ScenarioBand]) -> str:
-            rendered = ", ".join(f"{item.scenario_id} {item.passed}/{item.k}" for item in items)
+            rendered = ", ".join(f"{item.label} {item.passed}/{item.k}" for item in items)
             return rendered or "none"
 
         families = self.unstable_families
@@ -352,6 +379,7 @@ def build_band_report(
     families: Mapping[str, str] | None = None,
     per_seed: Mapping[str, Mapping[int, TraceClass]] | None = None,
     reference_passed: Mapping[str, bool] | None = None,
+    names: Mapping[str, str] | None = None,
 ) -> BandReport:
     """Classify a set of scenario-baseline aggregates into Gate 6's bands.
 
@@ -361,6 +389,8 @@ def build_band_report(
         per_seed: scenario id -> {seed: class}, so a band verdict stays auditable.
         reference_passed: scenario id -> whether a *reference* agent passed it. Absent keys
             stay ``None`` ("not measured"), which never counts as impossible.
+        names: scenario id -> readable name, for human text only. Absent keys leave the
+            label as the opaque id, which is correct-but-unhelpful rather than wrong.
 
     Raises:
         ValueError: if the summaries name more than one baseline. Mixing baselines into one
@@ -384,6 +414,7 @@ def build_band_report(
     family_map = dict(families or {})
     seed_map = dict(per_seed or {})
     reference_map = dict(reference_passed or {})
+    name_map = dict(names or {})
     scenarios = tuple(
         ScenarioBand(
             scenario_id=summary.scenario_id,
@@ -392,6 +423,7 @@ def build_band_report(
             k=summary.k,
             passed=summary.passed,
             seeds=tuple(summary.seeds),
+            scenario_name=name_map.get(summary.scenario_id),
             family=family_map.get(summary.scenario_id),
             per_seed=dict(seed_map.get(summary.scenario_id, {})),
             reference_passed=reference_map.get(summary.scenario_id),

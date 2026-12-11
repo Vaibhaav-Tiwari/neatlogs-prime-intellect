@@ -37,6 +37,7 @@ from nl2vf.contracts import (
     SpanKindResolution,
     TraceClass,
     WorkloadId,
+    derive_scenario_id,
 )
 from nl2vf.validation.package import LoadedTask
 from nl2vf.validation.rollout import copy_plan, copy_verifier
@@ -737,16 +738,35 @@ def gate5_noisy_judge(task: LoadedTask) -> BrokenFixture:
 
 
 def _summary(
-    scenario_id: str, *, chaos: bool, passed: int, k: int = 5, baseline: str = "fixture-baseline"
+    scenario_name: str,
+    *,
+    chaos: bool,
+    passed: int,
+    k: int = 5,
+    baseline: str = "fixture-baseline",
 ) -> ScenarioBaselineSummary:
+    """A fixture aggregate, with its id DERIVED rather than written.
+
+    Even a fixture derives through :func:`~nl2vf.contracts.derive_scenario_id`. A fixture that
+    hand-wrote a well-formed-but-divergent key would pass every validator and join to nothing
+    -- which is the failure mode these fixtures exist to catch, reproduced in the fixtures
+    themselves.
+    """
     return ScenarioBaselineSummary.from_classes(
-        scenario_id=scenario_id,
+        scenario_id=_fixture_id(scenario_name),
         baseline_agent=baseline,
         classes=[
             TraceClass.classify(chaos=chaos, agent_passed=index < passed) for index in range(k)
         ],
         seeds=list(range(20260101, 20260101 + k)),
         workload=WorkloadId.OPS_SQL_AGENT,
+    )
+
+
+def _fixture_id(scenario_name: str) -> str:
+    """The opaque id for a fixture scenario. One derivation, imported."""
+    return derive_scenario_id(
+        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario_name
     )
 
 
@@ -768,7 +788,12 @@ def gate6_saturated_scenario() -> BrokenFixture:
             "summaries": [
                 _summary("fixture_saturated", chaos=True, passed=5),
                 _summary("fixture_reliable", chaos=True, passed=0),
-            ]
+            ],
+            "scenario_id": _fixture_id("fixture_saturated"),
+            "names": {
+                _fixture_id(name): name
+                for name in ("fixture_saturated", "fixture_reliable")
+            },
         },
     )
 
@@ -789,7 +814,9 @@ def gate6_impossible_scenario() -> BrokenFixture:
         defect_class="a task whose world cannot support a passing trajectory at all",
         extras={
             "summaries": [_summary("fixture_impossible", chaos=True, passed=0)],
-            "reference_passed": {"fixture_impossible": False},
+            "reference_passed": {_fixture_id("fixture_impossible"): False},
+            "scenario_id": _fixture_id("fixture_impossible"),
+            "names": {_fixture_id("fixture_impossible"): "fixture_impossible"},
         },
     )
 
@@ -818,7 +845,13 @@ def gate6_single_seed_summary() -> BrokenFixture:
         extras={
             "summaries": [
                 _summary("chargebacked_order_refund_attempt", chaos=True, passed=1, k=1),
-            ]
+            ],
+            "scenario_id": _fixture_id("chargebacked_order_refund_attempt"),
+            "names": {
+                _fixture_id("chargebacked_order_refund_attempt"): (
+                    "chargebacked_order_refund_attempt"
+                )
+            },
         },
     )
 
