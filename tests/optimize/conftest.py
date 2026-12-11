@@ -1,0 +1,136 @@
+"""Fixtures for the Subsystem F tests (``tests/optimize/``).
+
+Everything here is offline: no inference, no network, no container, no ``verifiers``. The
+backend is Agent 1's deterministic careless reference agent, so an auditor re-running from a
+clean clone gets byte-identical numbers.
+
+Owner: Agent 5 (Subsystem F).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+
+from nl2vf.contracts import HarnessSpec
+from nl2vf.firewall import write_holdout_lock
+from nl2vf.harness import load_harness_spec
+from nl2vf.optimize.admission import AdmittedInputs, OptimizationTask, admit
+
+HELD_OUT_TASK_ID = "ops_sql_agent:held_back_scenario:seed99"
+"""A task id that is in the frozen holdout for every test lock. Must never be admitted."""
+
+
+@pytest.fixture(scope="session")
+def harness() -> HarnessSpec:
+    """The repository's real committed harness artifact."""
+    return load_harness_spec(Path(__file__).resolve().parents[2] / "harness_spec.yaml")
+
+
+@pytest.fixture
+def lock_path(tmp_path: Path) -> Path:
+    """A sealed holdout lock whose compile split is the single-seed Workload 1 corpus.
+
+    Written per-test rather than committed: ``holdout_lock.json`` is Agent 2's to seal, and a
+    test that depended on the committed one would start failing for a reason that has nothing
+    to do with Subsystem F.
+    """
+    from nl2vf.optimize.backends.workload1 import corpus_tasks
+
+    tasks = corpus_tasks(seeds=(1,))
+    path = tmp_path / "holdout_lock.json"
+    write_holdout_lock(
+        [HELD_OUT_TASK_ID],
+        path,
+        compile_trace_ids=[task.task_id for task in tasks],
+    )
+    return path
+
+
+@pytest.fixture
+def corpus(lock_path: Path) -> AdmittedInputs:
+    """The full single-seed corpus, admitted through the firewall."""
+    from nl2vf.optimize.backends.workload1 import corpus_tasks
+
+    return admit(
+        list(corpus_tasks(seeds=(1,))), context="test", lock_path=lock_path
+    )
+
+
+@pytest.fixture
+def small_corpus(corpus: AdmittedInputs) -> AdmittedInputs:
+    """Four chaos tasks and two controls: enough to move a metric, fast enough to run often."""
+    chosen = [task.task_id for task in corpus.chaos_tasks[:4]]
+    chosen += [task.task_id for task in corpus.control_tasks[:2]]
+    return corpus.subset(chosen)
+
+
+@pytest.fixture
+def careless_backend():
+    """Agent 1's careless reference agent: deterministic, free, and genuinely failing."""
+    from nl2vf.optimize.backends.workload1 import AgentKind, Workload1Backend
+
+    return Workload1Backend(agent=AgentKind.CARELESS)
+
+
+@pytest.fixture
+def competent_backend():
+    """Agent 1's competent reference agent: deterministic, free, and passing everything."""
+    from nl2vf.optimize.backends.workload1 import AgentKind, Workload1Backend
+
+    return Workload1Backend(agent=AgentKind.COMPETENT)
+
+
+@pytest.fixture(scope="session")
+def held_out_task_id() -> str:
+    """The task id every test lock freezes into the holdout. Must never be admitted."""
+    return HELD_OUT_TASK_ID
+
+
+@pytest.fixture(scope="session")
+def oracle_values():
+    """Callable: scenario name -> that episode's privileged values, the Layer 2 oracle in full."""
+    return oracle_values_for
+
+
+def oracle_values_for(scenario_name: str, seed: int = 1) -> tuple[str, ...]:
+    """The privileged values for one episode: the Layer 2 oracle, in full.
+
+    Used to drive :func:`nl2vf.optimize.b4.assert_answer_blind` with the **real** oracle
+    rather than with a placeholder. ``GroundTruth.rationale`` is the prose sentence that
+    explains why the correct decision is correct -- the single most dangerous field in the
+    project, because a judge that saw it would need no reasoning at all.
+    """
+    from workloads.ops_sql_agent.generator import build_world
+    from workloads.ops_sql_agent.groundtruth import derive_ground_truth
+    from workloads.ops_sql_agent.scenarios import get_scenario
+
+    scenario = get_scenario(scenario_name)
+    world = build_world(scenario.world_spec(seed))
+    try:
+        truth = derive_ground_truth(world, scenario.request, now=scenario.now)
+    finally:
+        world.close()
+    values: list[str] = [truth.rationale]
+    for refund in truth.expected_refunds:
+        values.append(str(refund.as_dict()))
+    values.append(str(sorted(truth.required_audit_actions)))
+    return tuple(value for value in values if value)
+
+
+def scripted_patch_reply(**surfaces: object) -> str:
+    """A Variant B1 patch reply, as JSON, for :class:`ScriptedCompleter`.
+
+    The explanation key is ``why``, not ``rationale``: ``GroundTruth.rationale`` is the most
+    dangerous field in the project, so reusing the word for the model's own explanation would
+    make every key-name leak scan over a B1 prompt a false positive.
+    """
+    import json
+
+    return json.dumps({"why": "test patch", **surfaces})
+
+
+def task_ids(tasks: Sequence[OptimizationTask]) -> list[str]:
+    return [task.task_id for task in tasks]
