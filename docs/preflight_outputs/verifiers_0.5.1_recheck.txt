@@ -1,0 +1,220 @@
+verifiers 0.5.1 release re-check of PREFLIGHT section 3
+captured 2026-12-11 | dev checkout 613f98a0 vs released 0.5.1 from PyPI
+
+== 1. the two interpreters ==
+$ vendor/verifiers/.venv/bin/python -c 'import verifiers; print(verifiers.__version__)'
+0.5.1.dev4
+$ /tmp/rel/bin/python -c 'import verifiers; print(verifiers.__version__)'
+0.5.1
+
+== 2. git relationship: divergent, not sequential ==
+$ git merge-base 613f98a0 v0.5.1
+5c808147cee124ef1b87dfe4b1b1985f1cff63fb
+$ git describe --tags $(git merge-base 613f98a0 v0.5.1)
+v0.5.0
+$ git log --oneline v0.5.0..613f98a0   # the dev-only commits
+613f98a02 perf(traces): externalize inline raster image blobs to content-addressed sidecar (#3382)
+f66272dad feat(acp): upgrade to SDK 1.1.0, native systemPrompt, and session/set_title (#3306)
+81d0cbb2d feat(runtimes): gang-schedule tool VMs with services, vf-validate, and mixed GPU+CPU (#3379)
+c3d7642ac fix(v1/session): propagate blocked Code Mode wrapper verdicts to nested calls (#3310)
+$ git log --oneline v0.5.0..v0.5.1     # the release's own commits
+0f8c7f7fd fix: remove direct orjson dependency for v0.5.1
+$ git merge-base --is-ancestor 613f98a0 v0.5.1; echo $?   # 1 = NOT an ancestor
+1
+
+== 3. API surface probe, run under both, diffed ==
+(probe dumps __all__, 48 symbol signatures, pydantic fields, the methods the gates
+ call on Task/Taskset/Toolset/Runtime/Harness, harness ClassVars, backend capability
+ flags, NetworkPolicyConfig semantics, ScoringConfig modes, built-in env configs,
+ ScoreConfig weights, best-of-n-judge guards, builtin harness ids, import paths)
+$ diff dev.txt rel.txt
+2c2
+< __version__ = 0.5.1.dev4
+---
+> __version__ = 0.5.1
+# exit=1  (lines above are the ONLY difference in 622 lines of API surface)
+
+== 4. console scripts shipped by released 0.5.1 ==
+  vf-debug
+  vf-run
+  vf-validate
+  vf-gepa      ABSENT (as recorded)
+  vf-eval      ABSENT (as recorded)
+  vf-replay    ABSENT (as recorded)
+  vf-init      ABSENT (as recorded)
+
+== 5. CLI --help in the release vs the captures committed at 613f98a0 ==
+  vf-validate  changed lines vs committed capture: 0
+  vf-run       changed lines vs committed capture: 0
+  vf-debug     changed lines vs committed capture: 2
+  (vf-debug's only delta is its randomly generated --uuid default, below)
+    9c9
+    < │                                d0d309da-b88e-4196-8d91-eefc68b044eb)         │
+    ---
+    > │                                91906593-7a13-4c69-bf81-296efb6b10e0)         │
+
+== 6. source tree: which files differ, and which commit each delta comes from ==
+$ diff -rq vendor/verifiers/verifiers <released>   # excluding __pycache__
+  Files v1/acp/runner.py and v1/acp/runner.py differ
+  Files v1/cli/validate.py and v1/cli/validate.py differ
+  Files v1/delta.py and v1/delta.py differ
+  Files v1/episode.py and v1/episode.py differ
+  Files v1/harnesses/claude_code/harness.py and v1/harnesses/claude_code/harness.py differ
+  Files v1/harnesses/codex/gate.mjs and v1/harnesses/codex/gate.mjs differ
+  Files v1/harnesses/codex/harness.py and v1/harnesses/codex/harness.py differ
+  Files v1/harnesses/stirrup/harness.py and v1/harnesses/stirrup/harness.py differ
+  Files v1/harnesses/stirrup/program.py and v1/harnesses/stirrup/program.py differ
+  Files v1/interception/server.py and v1/interception/server.py differ
+  Files v1/mcp/launch.py and v1/mcp/launch.py differ
+  Files v1/mcp/toolset.py and v1/mcp/toolset.py differ
+  Files v1/rollout.py and v1/rollout.py differ
+  Files v1/runtimes/backends/prime.py and v1/runtimes/backends/prime.py differ
+  Files v1/runtimes/native_compose.py and v1/runtimes/native_compose.py differ
+  Files v1/runtimes/private_network.py and v1/runtimes/private_network.py differ
+  Files v1/runtimes/strategies.py and v1/runtimes/strategies.py differ
+  Files v1/session.py and v1/session.py differ
+  Files v1/trace.py and v1/trace.py differ
+  Only in v1/utils: blobs.py
+  Files v1/utils/trace_store.py and v1/utils/trace_store.py differ
+
+  files touched by the 4 DEV-ONLY commits (v0.5.0..613f98a0):
+    verifiers/v1/acp/runner.py
+    verifiers/v1/cli/validate.py
+    verifiers/v1/delta.py
+    verifiers/v1/harnesses/claude_code/harness.py
+    verifiers/v1/harnesses/codex/gate.mjs
+    verifiers/v1/harnesses/codex/harness.py
+    verifiers/v1/harnesses/stirrup/harness.py
+    verifiers/v1/harnesses/stirrup/program.py
+    verifiers/v1/interception/server.py
+    verifiers/v1/mcp/launch.py
+    verifiers/v1/mcp/toolset.py
+    verifiers/v1/rollout.py
+    verifiers/v1/runtimes/backends/prime.py
+    verifiers/v1/runtimes/native_compose.py
+    verifiers/v1/runtimes/private_network.py
+    verifiers/v1/runtimes/strategies.py
+    verifiers/v1/session.py
+    verifiers/v1/utils/blobs.py
+    verifiers/v1/utils/trace_store.py
+  files touched by the RELEASE commit (v0.5.0..v0.5.1):
+    verifiers/v1/episode.py
+    verifiers/v1/trace.py
+
+  => every differing file is accounted for: 18 + utils/blobs.py are dev-only
+     features absent from the release; exactly trace.py and episode.py are the
+     release's own change (orjson -> pydantic_core.to_json).
+
+== 7. orjson is no longer a direct dependency of the release ==
+$ git show v0.5.1:pyproject.toml | grep -c orjson
+0
+$ git show 613f98a0:pyproject.toml | grep orjson
+      "orjson>=3.10.0",
+
+== 8. the behavioural claims PREFLIGHT makes, re-read in the release ==
+-- section 12.2.2: toolset launch is 'python -m <module>', no install on subprocess
+  399:    python = sys.executable
+  400-    if runtime.type != "subprocess":
+  401-        python = await _install_in_sandbox(server, runtime)
+  402-    command = [python, "-m", type(server).__module__]
+  403-    if runtime.type != "subprocess":
+-- section 12.2.1: isolated grading is gated on SUPPORTS_TASK_IMAGES
+  101:    if not backend_cls(config).SUPPORTS_TASK_IMAGES:
+  102-        raise TaskError(
+  103-            f"isolated verification requires an isolated filesystem; the "
+  104-            f"{config.type} runtime cannot run images"
+  105-        )
+-- section 12.2.4: best-of-n-judge gates on the same flag
+  v1/envs/best_of_n_judge/env.py:245:        if not backend_cls(config.judge.runtime).SUPPORTS_TASK_IMAGES:
+  v1/envs/best_of_n_judge/env.py:258:        collect = backend_cls(self.config.agent.runtime).SUPPORTS_TASK_IMAGES
+-- section 3.3: ARTIFACTS_DIR
+  29:ARTIFACTS_DIR = "/logs/artifacts"
+-- section 3.4: Task.rescore refuses an errored trace
+  238:    async def rescore(self, trace: Trace) -> None:
+  239-        """Score a finished trace again, offline: clear its rewards, metrics, judge
+  240-        calls and drop, then run this task's signals that need only the trace."""
+  241-        if trace.has_error:
+  242-            raise ValueError("the rollout errored: its transcript is incomplete")
+  243-        trace.info.pop("judge_calls", None)
+-- section 12.2.3: rollout.py folds the network notice into TaskData.system_prompt
+                          else:
+                              network_prompt = (
+                                  "External network access is limited to these destinations: "
+                                  f"{', '.join(policy.allow)}. "
+                                  "Do not circumvent this selection of domains."
+                              )
+                          network_prompt = "\n\n".join(
+                              text
+                              for text in (harness_data.system_prompt, network_prompt)
+                              if text
+                          )
+                          # Keep existing transcript system messages intact on resume;
+                          # user-only lists must stay user-only for ACP harnesses.
+                          if (
+                              harness_data.system_prompt is None
+                              and isinstance(harness_data.prompt, list)
+                              and any(m.role == "system" for m in harness_data.prompt)
+                          ):
+                              harness_data = harness_data.model_copy(
+                                  update={
+                                      "prompt": [
+                                          SystemMessage(content=network_prompt),
+                                          *harness_data.prompt,
+                                      ]
+                                  }
+                              )
+                          else:
+                              harness_data = harness_data.model_copy(
+                                  update={"system_prompt": network_prompt}
+                              )
+                      # A restored trace already carries its prompt's rewrites.
+
+== 9. this repo's own test suite against released 0.5.1 ==
+$ printf 'protobuf>=6.31.1,<7\n' > /tmp/ovr.txt
+$ uv venv /tmp/relenv --python 3.12
+$ uv pip install --python /tmp/relenv/bin/python --no-sources --overrides /tmp/ovr.txt -e '.[dev]'
+$ /tmp/relenv/bin/python -c 'import verifiers; print(verifiers.__version__, verifiers.__file__)'
+0.5.1 /tmp/relenv/lib/python3.12/site-packages/verifiers/__init__.py
+$ /tmp/relenv/bin/python -c "import importlib.util as u; print('blobs present:', u.find_spec('verifiers.v1.utils.blobs') is not None)"
+blobs present: False      # => the release wheel, not the 613f98a0 checkout
+
+$ /tmp/relenv/bin/python -m pytest -q
+1553 passed, 4 skipped, 3 warnings in 273.11s
+[exited with code 0]
+
+  SKIPPED tests/organic_code_agent/test_benchmark.py:579 - benchmark checkout absent by design
+  SKIPPED tests/test_wheel_packaging.py:{64,75,91} - "uv is not on PATH"
+
+$ PATH=/workspace/.ao/home/.local/bin:$PATH /tmp/relenv/bin/python -m pytest -q tests/test_wheel_packaging.py
+3 passed in 0.59s
+
+  => 1556 passed, 1 skipped, 0 failed against released 0.5.1.
+
+== 10. the probe is a re-runnable baseline ==
+$ /tmp/rel/bin/python tools/verifiers_api_probe.py > /tmp/reproduce.txt
+$ diff /tmp/reproduce.txt docs/preflight_outputs/verifiers_api_surface_0.5.1.txt
+# exit 0 - reproduces byte-for-byte, so a future pin move is a one-command drift check.
+
+== 11. still unchanged in the release ==
+$ git show v0.5.1:pyproject.toml | grep requires-python
+requires-python = ">=3.11,<3.15"
+
+== 12. section 12.8's protobuf conflict chain, re-walked on the release ==
+(read from the installed distributions' own metadata, not from uv.lock, because the
+ lock was resolved WITH override-dependencies and therefore shows them unconstrained)
+$ python -c "from importlib.metadata import requires, version; ..."
+  verifiers        0.5.1   requires ['prime-sandboxes>=0.5.20']
+  prime-sandboxes  0.5.25  requires ['protobuf>=6.31.1']
+  autogen-core     0.7.5   requires ['protobuf~=5.29.3']      # >=5.29.3,<5.30
+  resolved protobuf        6.33.6
+
+  => same floor (via prime-sandboxes), same cap (via autogen-core), same resolved
+     version as section 12.8 recorded. The override is still required on the release.
+
+$ python -c "from importlib.metadata import requires; r=requires('verifiers'); \
+             print(len(r), [x for x in r if 'orjson' in x] or 'NONE')"
+  23 NONE          # the release wheel's own metadata confirms the orjson drop
+
+$ python - <<'PY'   # which packages in uv.lock depend on orjson
+  verifiers 0.5.1.dev4 (via dependencies)
+  => sole dependent, so tracking the release drops orjson from the lock entirely

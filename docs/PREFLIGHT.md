@@ -21,8 +21,8 @@ Re-check the environment at any time with [`tools/preflight.sh`](../tools/prefli
 | `uv` | `0.13.13` | `uv --version` (installed via `astral.sh/uv/install.sh`) |
 | Docker | `29.1.3` | `docker --version` |
 | Node | `v22.24.0`, npm `10.9.9` | `node --version` |
-| `verifiers` repo commit | **`613f98a0281d89d0538d2f6134cf004cd9c507a3`** (2026-12-09) | `git log -1` in `vendor/verifiers` |
-| `verifiers` version | `0.5.1.dev4` (latest tag `v0.5.0`) | `python -c "import verifiers; print(verifiers.__version__)"` |
+| `verifiers` tracked release | **`0.5.1`** (tag `v0.5.1` = `9ada34a8a`, 2026-12-10) | `python -c "import verifiers; print(verifiers.__version__)"` against the PyPI wheel |
+| `verifiers` read-only checkout | `613f98a0281d89d0538d2f6134cf004cd9c507a3` (`0.5.1.dev4`, 2026-12-09) — §3 was first inventoried here; re-verified against `0.5.1` on 2026-12-11, see §1.1 | `git log -1` in `vendor/verifiers` |
 | `verifiers` requires-python | `>=3.11,<3.15` | `pyproject.toml` |
 | `prime-rl` repo commit | `940e0ccec686f375c7d91a0aa617e71610307f69` (2026-12-10) | `git log -1` in `vendor/prime-rl` |
 | `neatlogs` Python SDK | **`1.4.32`** | `importlib.metadata.version("neatlogs")` |
@@ -39,6 +39,153 @@ Re-check the environment at any time with [`tools/preflight.sh`](../tools/prefli
 > **Install note.** `uv sync` in `vendor/verifiers` installs the `dev` and
 > `examples` dependency groups by default (`tool.uv.default-groups`), which
 > editable-installs all 18 example environments. Exit code 0.
+
+### 1.1 §3 re-verified against released `0.5.1` (2026-12-11)
+
+§3's API inventory was originally captured against the checkout `613f98a0`, which
+reports itself as `0.5.1.dev4`. The project now tracks the **released `0.5.1`**, so the
+inventory was re-run against the PyPI wheel. **Nothing in the inventory moved.**
+
+Full captured output: `docs/preflight_outputs/verifiers_0.5.1_recheck.txt`.
+
+The probe that produced it is now committed as `tools/verifiers_api_probe.py`, and its
+output under released `0.5.1` as `docs/preflight_outputs/verifiers_api_surface_0.5.1.txt`.
+It is deterministic — addresses, `<function ...>` reprs and install-path prefixes are
+normalised — so re-running it and diffing against that file is a one-command drift check
+the next time the pin moves. Verified: re-running it under `0.5.1` reproduces the
+committed file byte-for-byte.
+
+**The version strings mislead, so state the real relationship.** `0.5.1.dev4` is *not*
+a predecessor of `0.5.1`. The two commits **diverge** from a shared base:
+
+```
+                 ┌─ 613f98a02  (0.5.1.dev4)  v0.5.0 + 4 unreleased commits
+v0.5.0 (5c80814) ┤
+                 └─ 9ada34a8a  (v0.5.1)      v0.5.0 + 1 commit
+```
+
+`git merge-base --is-ancestor 613f98a0 v0.5.1` exits **1**: the dev checkout is not an
+ancestor of the release. Practically, the checkout §3 was inventoried against carries
+*more* code than ships, not less — so the risk to guard was a documented symbol that
+exists only in the dev tree, not a missing one.
+
+| What was re-checked | Result |
+| :-- | :-- |
+| 622-line API surface probe run under both interpreters | **identical but for the `__version__` line** — one changed line out of 622 |
+| `vf-validate --help`, `vf-run --help` vs the committed captures | **byte-identical** (`diff` exit 0) |
+| `vf-debug --help` | differs by 2 lines: its `--uuid` default is generated per invocation. Not an API change |
+| Console scripts shipped | exactly `vf-debug`, `vf-run`, `vf-validate`; `vf-gepa`/`vf-eval`/`vf-replay`/`vf-init` still absent (§2.1 holds) |
+| Every behavioural claim §3 and §12.2 rest on | re-read in the release source, unchanged (§8 of the capture) |
+| This repo's own test suite under `verifiers==0.5.1` | passes — see §1.1.2 |
+| §12.8's `protobuf` conflict chain | reproduces exactly on the release, same resolved version — see below |
+
+Covered by the identical probe output, and therefore confirmed against the release:
+`Taskset`/`Taskset.load()`, `Toolset`, `Harness` and its `ClassVar`s,
+`ScoringConfig(mode="isolated")`, `TaskData`/`TaskConfig`/`TasksetConfig`,
+`Task.rescore`, `Task.deployment_spec`, `Task.stage_verifier`, `ScoreConfig` weights,
+`NetworkPolicyConfig`, `@vf.reward`/`@vf.metric`, `@vf.intercept`, `vf.ARTIFACTS_DIR`,
+`SUPPORTS_TASK_IMAGES` and the other backend capability flags, and the built-in
+environments (`user-sim`, `best-of-n-judge`, `agentic-judge`).
+
+#### 1.1.1 What the two trees genuinely differ in — and why none of it reaches us
+
+Twenty source files differ, plus `verifiers/v1/utils/blobs.py` which exists only in the
+dev tree. Every one is attributable to a commit, and the split is clean:
+
+- **Nineteen are dev-only** — the four unreleased commits: a content-addressed blob
+  sidecar for raster images (`#3382`), ACP SDK 1.1.0 (`#3306`), gang-scheduled **Prime**
+  tool VMs (`#3379`), and a Code Mode session fix (`#3310`). These touch `session.py`,
+  `rollout.py`, `cli/validate.py`, `mcp/{launch,toolset}.py`,
+  `runtimes/{strategies,private_network,native_compose,backends/prime}.py`,
+  `interception/server.py` and the Codex/Stirrup/Claude Code harnesses. All of it is
+  Prime-runtime orchestration or harnesses we do not use. Nothing in this repo or in
+  this document references `tool_vms`' new `composed=`/`workspace_only=` keywords,
+  `codex_thread_id`, `codex_version`, or `utils.blobs`.
+- **Exactly two are the release's own change** — `trace.py` and `episode.py`, from
+  `0f8c7f7fd fix: remove direct orjson dependency for v0.5.1`. Released `0.5.1` drops
+  `orjson>=3.10.0` from its dependencies and encodes trace records with
+  `pydantic_core.to_json` instead, via a new `verifiers.v1.trace.encode_record_json`.
+  Nothing here imports `orjson` directly, and `verifiers 0.5.1.dev4` is its **sole**
+  dependent in our `uv.lock` — measured by walking every package's dependency lists, not
+  inferred — so moving to the release drops `orjson` from the lock entirely rather than
+  adding anything. Given the `protobuf` conflict already documented in §12.8, one fewer
+  direct dependency is a small point in the release's favour.
+
+The instructive case is `cli/validate.py`: it differs **as a file**, yet
+`vf-validate --help` is byte-identical. The dev-only commit changed which arguments
+`validate` passes to `backend.deploy` internally and added no flag. `Deployment.__init__`
+still accepts `tool_vms` in the release — `runtimes/deployment.py` is byte-identical —
+so the signature recorded at `api_signatures.txt:185` remains accurate. A file-level
+diff is a prompt to look, not a finding.
+
+#### 1.1.2 Our own code on the release
+
+A clean venv with `verifiers==0.5.1` from PyPI (no `[tool.uv.sources]` git override,
+`protobuf` override still required per §12.8) imports `nl2vf` and the `nl2vf_harness`
+shim, and runs this repo's suite:
+
+```
+1553 passed, 4 skipped, 3 warnings in 273.11s      # exit 0
+```
+
+Three of those skips were `tests/test_wheel_packaging.py` declining to build because
+`uv` was not on that subshell's `PATH`; re-run with `uv` available they are **3 passed**.
+The fourth is the organic benchmark checkout, absent by design. So: **1556 passed, 1
+skipped, nothing failed.** `verifiers.v1.utils.blobs` is absent from that venv,
+confirming it is the release wheel and not the checkout. Reproduce with the §11 recipe.
+
+This is the check that would have caught outcome 3 — a thing that only works on the dev
+commit. It found none.
+
+#### 1.1.3 §12.8's `protobuf` conflict is unchanged on the release
+
+§12.8's console capture was taken when the optional extra still resolved from PyPI to
+`0.5.0`, so its chain was re-walked against `0.5.1`. Every link holds, read from the
+installed distributions' own metadata:
+
+```text
+verifiers        0.5.1   requires  prime-sandboxes>=0.5.20
+prime-sandboxes  0.5.25  requires  protobuf>=6.31.1          <- the floor
+autogen-core     0.7.5   requires  protobuf~=5.29.3          <- the cap (>=5.29.3,<5.30)
+resolved                           protobuf 6.33.6
+```
+
+Note the lock cannot answer this question: it was resolved *with*
+`override-dependencies` in force, so it reports every `protobuf` constraint as
+unconstrained. The numbers above come from `importlib.metadata.requires` on the
+installed distributions.
+
+So the floor still arrives via `prime-sandboxes` (not from `verifiers` directly — §12.8
+never claimed otherwise), the cap still arrives via `autogen-core` behind a neatlogs
+AutoGen instrumentation module this project never imports, and
+`override-dependencies = ["protobuf>=6.31.1,<7"]` still lands on the same `6.33.6`.
+**§12.8 needs no change, and the override is still required on the release** — the one
+thing that would have been easy to assume away.
+
+#### 1.1.4 One open item, deliberately not changed here
+
+The repo still *installs* the dev commit. `pyproject.toml:45-46` carries
+
+```toml
+[tool.uv.sources]
+verifiers = { git = "https://github.com/PrimeIntellect-ai/verifiers.git", rev = "613f98a0281d89d0538d2f6134cf004cd9c507a3" }
+```
+
+Tracking released `0.5.1` means deleting that source override and pinning
+`verifiers==0.5.1` in `dependencies`. §1.1.2 shows the suite passes that way, so the
+change is known-safe — but it also rewrites `uv.lock`, which every in-flight branch
+shares. That is a coordination event, not a documentation edit, so this report flags it
+rather than performing it. **Until that pin changes, `uv sync` still gives you
+`0.5.1.dev4`**, and §1.1 is what tells you the two are interchangeable for everything
+we depend on.
+
+#### 1.1.5 Verdict
+
+**No subsystem has anything to change.** No symbol, signature, pydantic field,
+capability flag, CLI flag or documented behaviour that any subsystem depends on moved
+between the commit §3 was inventoried against and the release the project now tracks.
+§3 is confirmed against `0.5.1` rather than assumed to carry over. The only outstanding
+item is the dependency pin in §1.1.4, which belongs to whoever sequences the relock.
 
 ---
 
@@ -1468,10 +1615,30 @@ supply a Prime account and we should re-verify.
 # environment re-check (exits non-zero on the first failure)
 tools/preflight.sh
 
-# verifiers, pinned
+# verifiers, the tracked release
+uv venv /tmp/rel --python 3.12
+uv pip install --python /tmp/rel/bin/python 'verifiers==0.5.1'
+/tmp/rel/bin/python -c 'import verifiers; print(verifiers.__version__)'   # -> 0.5.1
+
+# this repo's suite against that release (§1.1.2). --no-sources ignores the
+# [tool.uv.sources] git override; the protobuf override is still needed (§12.8)
+printf 'protobuf>=6.31.1,<7\n' > /tmp/ovr.txt
+uv venv /tmp/relenv --python 3.12
+uv pip install --python /tmp/relenv/bin/python --no-sources \
+  --overrides /tmp/ovr.txt -e '.[dev]'
+/tmp/relenv/bin/python -m pytest -q
+
+# the read-only checkout §3 was first inventoried against, kept for source
+# archaeology and the §1.1 commit attribution (it is NOT what we install)
 git clone https://github.com/PrimeIntellect-ai/verifiers.git vendor/verifiers
 git -C vendor/verifiers checkout 613f98a0281d89d0538d2f6134cf004cd9c507a3
 (cd vendor/verifiers && uv sync)
+
+# the §1.1 re-check itself: run the probe under both interpreters and diff
+/tmp/rel/bin/python tools/verifiers_api_probe.py > /tmp/rel.txt
+vendor/verifiers/.venv/bin/python tools/verifiers_api_probe.py > /tmp/dev.txt
+diff /tmp/dev.txt /tmp/rel.txt      # expect only the __version__ line
+git -C vendor/verifiers merge-base --is-ancestor 613f98a0 v0.5.1; echo $?   # 1
 
 # the minimal taskset, end to end
 uv pip install -e docs/preflight_outputs/minimal_taskset_template   # after adding a package dir

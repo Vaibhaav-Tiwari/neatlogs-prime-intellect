@@ -1,0 +1,622 @@
+### version
+__version__ = 0.5.1
+
+### verifiers.v1.__all__ (sorted)
+[
+"ACPConfig",
+"ACPHarness",
+"ACPInfo",
+"ACPTurn",
+"ACP_SEMANTIC_EDGES_METADATA_KEY",
+"ARTIFACTS_DIR",
+"Agent",
+"AgentConfig",
+"AgentInfo",
+"AgentRun",
+"AgentSpan",
+"Agents",
+"Artifact",
+"AssistantMessage",
+"BaseClientConfig",
+"BaseConfig",
+"BindMount",
+"Branch",
+"Checkpoint",
+"Client",
+"ClientConfig",
+"ComposeSpec",
+"ContentPart",
+"Criterion",
+"CustomRuntimeConfig",
+"DecisionJudge",
+"DecisionJudgeConfig",
+"DecoratedFunctionConfig",
+"Deployment",
+"DeploymentConfig",
+"DockerConfig",
+"Env",
+"EnvConfig",
+"EnvError",
+"EnvInfo",
+"Episode",
+"Error",
+"EvalClientConfig",
+"EvalRunInfo",
+"EvalWorkInfo",
+"GroupInfo",
+"Harness",
+"HarnessConfig",
+"HarnessError",
+"HarnessSession",
+"ID",
+"ImageUrlContentPart",
+"ImageUrlSource",
+"Interaction",
+"InterceptRecord",
+"InterceptionError",
+"Judge",
+"JudgeConfig",
+"JudgeResponse",
+"JudgeView",
+"Judges",
+"Message",
+"MessageContent",
+"MessageNode",
+"Messages",
+"ModelCall",
+"ModelContext",
+"ModelRoute",
+"NetworkPolicyConfig",
+"PATCH_CAP_BYTES",
+"ParentLink",
+"PolicyEvent",
+"PolicySpan",
+"PrimeConfig",
+"PrimeVolume",
+"ProgramResult",
+"ProviderError",
+"ReferenceJudge",
+"ReferenceJudgeConfig",
+"RelayError",
+"Request",
+"Response",
+"RetryConfig",
+"RetryRule",
+"Reward",
+"RewardFunctionConfig",
+"RolloutError",
+"RouteRejected",
+"RubricJudge",
+"RubricJudgeConfig",
+"RunInfo",
+"Runtime",
+"RuntimeConfig",
+"RuntimeInfo",
+"RuntimeProcess",
+"SamplerSupport",
+"SamplingConfig",
+"SandboxError",
+"ScoringConfig",
+"ScoringJudgeConfig",
+"Segment",
+"SelectCLIConfig",
+"SelectConfig",
+"SemanticEdge",
+"SemanticEdgeSet",
+"ServicesSpec",
+"SharedEnvConfig",
+"SharedTasksetConfig",
+"SharedToolsetConfig",
+"SingleAgentEnv",
+"SingleAgentEnvConfig",
+"Snapshot",
+"State",
+"StateT",
+"StopFunctionConfig",
+"SubprocessConfig",
+"SystemMessage",
+"TRACE_VERSION",
+"Task",
+"TaskConfig",
+"TaskData",
+"TaskError",
+"TaskMatchConfig",
+"TaskResources",
+"TaskTimeout",
+"Taskset",
+"TasksetConfig",
+"TextContentPart",
+"TimeSpan",
+"TimeSplit",
+"Timing",
+"Tool",
+"ToolCall",
+"ToolMessage",
+"Toolset",
+"ToolsetConfig",
+"ToolsetError",
+"ToolsetTimeoutConfig",
+"Trace",
+"TraceTask",
+"TrainClientConfig",
+"TrainRunInfo",
+"TrainWorkInfo",
+"TunnelError",
+"TurnTokens",
+"Usage",
+"UserMessage",
+"VersionInfo",
+"WireEpisode",
+"WireTaskData",
+"WireTrace",
+"WorkInfo",
+"capture_patch",
+"collect",
+"compare_stdout_results",
+"default_agent_harness",
+"default_harness_id",
+"env_config_type",
+"environment_class",
+"extract_boxed_answer",
+"grade_submission",
+"harness_config_type",
+"import_environment",
+"import_harness",
+"import_judge",
+"import_taskset",
+"intercept",
+"judge_config_type",
+"load_environment",
+"load_harness",
+"load_judge",
+"load_taskset",
+"make_agent",
+"merge_defaults",
+"metric",
+"narrowed_env_annotation",
+"parse_judge_choice",
+"parse_pytest_outcomes",
+"read_answer_file_or_last_reply",
+"resolve_client",
+"resolve_env_config",
+"resolve_env_field",
+"resolve_head",
+"restore",
+"reward",
+"run_submission",
+"stop",
+"task_type",
+"taskset_config_type",
+"tool",
+"verify_boxed_math_answer"
+]
+
+### symbol presence and signatures
+Taskset: ABCMeta (config: 'TasksetConfigT') -> 'None'
+Toolset: type (config: 'ConfigT') -> 'None'
+ToolsetConfig: ModelMetaclass (*, runtime: Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, SerializeAsAny()] = SubprocessConfig(type='subprocess'), url: str | None = None, timeout: verifiers.v1.mcp.toolset.ToolsetTimeoutConfig = ToolsetTimeoutConfig(startup=600.0), service: str | None = None) -> None
+SharedToolsetConfig: ModelMetaclass (*, runtime: Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, SerializeAsAny()] = SubprocessConfig(type='subprocess'), url: str | None = None, timeout: verifiers.v1.mcp.toolset.ToolsetTimeoutConfig = ToolsetTimeoutConfig(startup=600.0)) -> None
+Harness: ABCMeta (config: 'ConfigT') -> 'None'
+ScoringConfig: ModelMetaclass (*, mode: Literal['shared', 'isolated'] = 'shared', runtime: Optional[Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type'), SerializeAsAny()]] = None, env: dict[str, str] | None = None, judge: verifiers.v1.configs.scoring.ScoringJudgeConfig | None = None, retries: verifiers.v1.configs.retries.RetryConfig = RetryConfig(max_retries=2, rules=[]), network: verifiers.v1.configs.runtime.NetworkPolicyConfig | None = None, skip: dict[typing.Literal['truncated', 'timeout', 'format_violation', 'max_turns', 'max_input_tokens', 'max_output_tokens', 'max_total_tokens', 'max_turn_tokens', 'compaction_failed'], typing.Annotated[float, AllowInfNan(allow_inf_nan=False)]] = <factory>) -> None
+ScoringJudgeConfig: ModelMetaclass (*, base_url: str = 'https://api.pinference.ai/api/v1', api_key_var: str = 'PRIME_API_KEY', headers: dict[str, str] = <factory>, headers_from_env: dict[str, str] = <factory>, timeout: verifiers.v1.configs.client.ClientTimeoutConfig = ClientTimeoutConfig(connect=30.0, read=None, write=None, pool=None), model: str | None = None, sampling: verifiers.v1.configs.sampling.SamplingConfig = SamplingConfig(temperature=None, top_p=None, reasoning_effort=None, max_tokens=None), env: dict[str, typing.Literal['base_url', 'api_key']] = <factory>) -> None
+TaskData: ModelMetaclass (*, idx: int | None = None, id: str | None = None, name: str | None = None, description: str | None = None, prompt: str | list[typing.Annotated[verifiers.v1.types.SystemMessage | verifiers.v1.types.UserMessage | verifiers.v1.types.AssistantMessage | verifiers.v1.types.ToolMessage, FieldInfo(annotation=NoneType, required=True, discriminator='role')]] | None = None, system_prompt: str | None = None, scoring: verifiers.v1.configs.scoring.ScoringConfig = ScoringConfig(mode='shared', runtime=None, env=None, judge=None, retries=RetryConfig(max_retries=2, rules=[]), network=None, skip={}), image: str | None = None, workdir: str | None = None, agent_user: str | None = None, agent_home: str | None = None, skills: list[typing.Union[pathlib.Path, typing.Annotated[dict[typing.Literal['runtime'], str], FieldInfo(annotation=NoneType, required=True, metadata=[MinLen(min_length=1)])]]] = <factory>, network: verifiers.v1.configs.runtime.NetworkPolicyConfig = <factory>, artifacts: list[verifiers.v1.utils.artifacts.Artifact] = <factory>, artifact_max_bytes: Annotated[int, Gt(gt=0)] = 33554432, timeout: verifiers.v1.task.TaskTimeout = TaskTimeout(setup=None, agent=None, finalize=None, scoring=None), resources: verifiers.v1.task.TaskResources = TaskResources(cpu=None, memory=None, gpu=None, disk=None)) -> None
+TaskConfig: ModelMetaclass (*, judges: list[typing.Annotated[verifiers.v1.configs.judge.JudgeConfig, SerializeAsAny()]] = <factory>, stops: dict[str, verifiers.v1.configs.task.StopFunctionConfig] = <factory>, metrics: dict[str, verifiers.v1.configs.task.DecoratedFunctionConfig] = <factory>, rewards: dict[str, verifiers.v1.configs.task.RewardFunctionConfig] = <factory>) -> None
+TasksetConfig: ModelMetaclass (*, task: Annotated[verifiers.v1.configs.task.TaskConfig, SerializeAsAny()] = TaskConfig(judges=[], stops={}, metrics={}, rewards={}), system_prompt: pathlib.Path | None = None, id: str = '') -> None
+Task: type (data: 'DataT', config: 'ConfigT | None' = None) -> 'None'
+ServicesSpec: type (services: 'dict[str, PrimeConfig]') -> None
+ComposeSpec: type (directory: str, file: str = 'environment/docker-compose.yaml', workspace: str = 'main', image_override: bool = False, build_dockerfile: bool = False) -> None
+NetworkPolicyConfig: ModelMetaclass (*, allow: list[str] = <factory>, block: list[str] = <factory>) -> None
+Trace: ModelMetaclass (*, version: int = 1, id: str = <factory>, attempt: int = 1, verifiers: verifiers.v1.trace.VersionInfo = <factory>, task: verifiers.v1.trace.TraceTask, run: Optional[Annotated[verifiers.v1.trace.TrainRunInfo | verifiers.v1.trace.EvalRunInfo, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] = None, agent: verifiers.v1.trace.AgentInfo, tools: list[verifiers.v1.types.Tool] = <factory>, nodes: list[verifiers.v1.graph.MessageNode] = <factory>, calls: list[verifiers.v1.trace.ModelCall] = <factory>, mm_token_type_id_map: dict[int, int] = <factory>, request_rewrites: list[verifiers.v1.trace.InterceptRecord] = <factory>, response_rewrites: list[verifiers.v1.trace.InterceptRecord] = <factory>, checkpoints: list[verifiers.v1.trace.Checkpoint] = <factory>, rewards: dict[str, verifiers.v1.trace.Reward | None] = <factory>, metrics: dict[str, float | None] = <factory>, info: dict[str, typing.Any] = <factory>, root_reply: str | None = None, state: ~StateT = <factory>, extra_usage: list[verifiers.v1.types.Usage] = <factory>, is_completed: bool = False, ok: bool = False, stop_condition: str | None = None, stop_info: dict[str, typing.Any] = <factory>, is_timeout: bool = False, errors: list[verifiers.v1.trace.Error] = <factory>, dropped: str | None = None, timing: verifiers.v1.trace.Timing = <factory>) -> None
+TraceTask: ModelMetaclass (*, type: str, data: ~DataT, key: str | None = None, hash: str | None = None) -> None
+ModelCall: ModelMetaclass (*, node: int | None = None, model: str | None = None, sampling: verifiers.v1.configs.sampling.SamplingConfig | None = None, endpoint: str | None = None, finish_reason: Optional[Literal['stop', 'length', 'tool_calls']] = None, usage: verifiers.v1.types.Usage | None = None, time: verifiers.v1.trace.TimeSpan = <factory>, error: verifiers.v1.trace.Error | None = None, policy: verifiers.v1.trace.PolicyEvent | None = None, acp: verifiers.v1.semantic.ACPInfo | None = None) -> None
+MessageNode: ModelMetaclass (*, parent: int | None = None, tools: list[verifiers.v1.types.Tool] = <factory>, semantic_parents: list[verifiers.v1.semantic.ParentLink] = <factory>, message: verifiers.v1.types.SystemMessage | verifiers.v1.types.UserMessage | verifiers.v1.types.AssistantMessage | verifiers.v1.types.ToolMessage, sampled: bool = False, timestamp: float = <factory>, token_ids: Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'integer'}}, mode=None)] = <factory>, renderer_token_ids: Optional[Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'integer'}}, mode=None)]] = None, mask: Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'boolean'}}, mode=None)] = <factory>, is_content: Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'boolean'}}, mode=None)] = <factory>, logprobs: Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)] = <factory>, advantages: Optional[Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] = None, reference_logprobs: Optional[Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] = None, trainer_logprobs: Optional[Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] = None, entropies: Optional[Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] = None, loss_weights: dict[str, typing.Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] | None = None, routed_experts: Annotated[numpy.ndarray | None, SkipJsonSchema()] = None, sampler_support: Annotated[verifiers.v1.types.SamplerSupport | None, SkipJsonSchema()] = None, weight_versions: list[verifiers.v1.types.WeightVersionSpan] | None = None) -> None
+AgentInfo: ModelMetaclass (*, config: ~AgentConfigT, runtime: Optional[Annotated[verifiers.v1.runtimes.backends.subprocess.SubprocessRuntimeInfo | verifiers.v1.runtimes.backends.docker.DockerRuntimeInfo | verifiers.v1.runtimes.backends.prime.PrimeRuntimeInfo | verifiers.v1.runtimes.backends.custom.CustomRuntimeInfo, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] = None, name: str = 'agent', trainable: bool = True) -> None
+Runtime: type (backend: 'RuntimeBackend', env: 'Mapping[str, str]' = <factory>, user: 'str | None' = None, home: 'str | None' = None) -> None
+RuntimeConfig: _AnnotatedAlias (*args, **kwargs)
+SubprocessConfig: ModelMetaclass (*, type: Literal['subprocess'] = 'subprocess') -> None
+DockerConfig: ModelMetaclass (*, allow: list[str] = <factory>, block: list[str] = <factory>, type: Literal['docker'] = 'docker', image: str = 'python:3.11-slim', workdir: str | None = None, cpu: float | None = None, memory: float | None = None, gpu: str | None = None, disk: float | None = None, mounts: dict[str, verifiers.v1.configs.runtime.BindMount] = <factory>) -> None
+PrimeConfig: ModelMetaclass (*, allow: list[str] = <factory>, block: list[str] = <factory>, type: Literal['prime'] = 'prime', image: str = 'python:3.11-slim', workdir: str | None = None, region: str | None = None, labels: list[str] = <factory>, cpu: float = 1.0, memory: float = 2.0, gpu: str | None = None, disk: float = 5.0, checkpoint: str | None = None, restore_memory: bool = False, idle_timeout: float | None = 3600, creates_per_min: int | None = None, snapshots_per_min: int | None = None, mounts: dict[str, verifiers.v1.configs.runtime.PrimeVolume] = <factory>) -> None
+CustomRuntimeConfig: ModelMetaclass (*, type: Literal['custom'] = 'custom', import_path: str) -> None
+Deployment: type (backend: 'RuntimeBackend', *, spec: 'ComposeSpec | ServicesSpec | None' = None, tool_vms: 'Mapping[str, PrimeConfig] | None' = None, env: 'dict[str, str] | None' = None, config: 'DeploymentConfig | None' = None, borrowed_runtime: 'Runtime | None' = None)
+DeploymentConfig: ModelMetaclass (*, mode: Literal['colocated'] = 'colocated', trust_compose: bool = False) -> None
+Artifact: ModelMetaclass (*, source: str, destination: str | None = None, exclude: list[str] = <factory>, required: bool = True) -> None
+Judge: type (config: 'ConfigT | None' = None) -> 'None'
+RubricJudge: type (config: 'ConfigT | None' = None) -> 'None'
+DecisionJudge: type (config: 'ConfigT | None' = None) -> 'None'
+ReferenceJudge: type (config: 'ConfigT | None' = None) -> 'None'
+Reward: ModelMetaclass (*, score: float, weight: float = 1.0) -> None
+Error: ModelMetaclass (*, type: str, message: str, status_code: int | None = None, traceback: str | None = None, attempt: int = 0, stage: str | None = None) -> None
+ToolCall: ModelMetaclass (*, id: str, type: Literal['function', 'custom'] = 'function', name: str, namespace: str | None = None, arguments: str) -> None
+AgentConfig: ModelMetaclass (*, harness: Optional[Annotated[verifiers.v1.configs.harness.HarnessConfig, SerializeAsAny()]] = None, runtime: Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, SerializeAsAny()] = PrimeConfig(allow=['*'], block=[], type='prime', image='python:3.11-slim', workdir=None, region=None, labels=[], cpu=1.0, memory=2.0, gpu=None, disk=5.0, checkpoint=None, restore_memory=False, idle_timeout=3600, creates_per_min=None, snapshots_per_min=None, mounts={}), scoring: verifiers.v1.configs.scoring.ScoringConfig = ScoringConfig(mode='shared', runtime=None, env=None, judge=None, retries=RetryConfig(max_retries=2, rules=[]), network=None, skip={}), deployment: verifiers.v1.configs.deployment.DeploymentConfig = DeploymentConfig(mode='colocated', trust_compose=False), model: str | None = None, client: Optional[Annotated[verifiers.v1.configs.client.EvalClientConfig | verifiers.v1.configs.client.TrainClientConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] = None, sampling: verifiers.v1.configs.sampling.SamplingConfig | None = None, max_turns: int | None = None, max_input_tokens: int | None = None, max_output_tokens: int | None = None, max_total_tokens: int | None = None, max_turn_tokens: Annotated[int | None, Gt(gt=0)] = None, timeout: verifiers.v1.configs.agent.TimeoutConfig = TimeoutConfig(setup=None, rollout=None, finalize=None, scoring=None), retries: verifiers.v1.configs.retries.RetryConfig = RetryConfig(max_retries=0, rules=[]), checkpoint: verifiers.v1.configs.agent.RolloutCheckpointConfig | None = <factory>, network_notice: bool = True) -> None
+RetryConfig: ModelMetaclass (*, max_retries: Annotated[int, Ge(ge=0)] = 0, rules: list[verifiers.v1.configs.retries.RetryRule] = <factory>) -> None
+SamplingConfig: ModelMetaclass (*, temperature: float | None = None, top_p: float | None = None, reasoning_effort: str | None = None, max_tokens: int | None = None, **extra_data: Any) -> None
+SelectConfig: ModelMetaclass (*, include: verifiers.v1.configs.select.TaskMatchConfig = TaskMatchConfig(idx=[], ids=[], keys=[], names=[], files=TaskMatchFilesConfig(idx=None, ids=None, keys=None, names=None)), exclude: verifiers.v1.configs.select.TaskMatchConfig = TaskMatchConfig(idx=[], ids=[], keys=[], names=[], files=TaskMatchFilesConfig(idx=None, ids=None, keys=None, names=None)), shuffle: bool = False, seed: int = 0, skip: Annotated[int, Ge(ge=0)] = 0, limit: Annotated[int | None, Ge(ge=1)] = None) -> None
+TrainClientConfig: ModelMetaclass (*, base_url: str = 'https://api.pinference.ai/api/v1', api_key_var: str = 'PRIME_API_KEY', headers: dict[str, str] = <factory>, headers_from_env: dict[str, str] = <factory>, timeout: verifiers.v1.configs.client.ClientTimeoutConfig = ClientTimeoutConfig(connect=30.0, read=None, write=None, pool=None), type: Literal['train'] = 'train', renderer: Optional[Annotated[Union[renderers.configs.AutoRendererConfig, renderers.configs.DefaultRendererConfig, renderers.configs.Qwen3RendererConfig, renderers.configs.PrimeQwen3RendererConfig, renderers.configs.Qwen35RendererConfig, renderers.configs.Qwen36RendererConfig, renderers.configs.Qwen38RendererConfig, renderers.configs.Qwen3VLRendererConfig, renderers.configs.Gemma4RendererConfig, renderers.configs.GLM5RendererConfig, renderers.configs.GLM51RendererConfig, renderers.configs.GLM53RendererConfig, renderers.configs.GLM53FlashRendererConfig, renderers.configs.GLM45RendererConfig, renderers.configs.GptOssRendererConfig, renderers.configs.MuseGlimmerRendererConfig, renderers.configs.Hy3RendererConfig, renderers.configs.Inkling2RendererConfig, renderers.configs.InklingRendererConfig, renderers.configs.KimiK2RendererConfig, renderers.configs.KimiK25RendererConfig, renderers.configs.LagunaXS2RendererConfig, renderers.configs.LagunaM1RendererConfig, renderers.configs.LagunaXS21RendererConfig, renderers.configs.LagunaS21RendererConfig, renderers.configs.Llama3RendererConfig, renderers.configs.MiniMaxM2RendererConfig, renderers.configs.Nemotron3RendererConfig, renderers.configs.Nemotron3UltraRendererConfig, renderers.configs.Nemotron35RendererConfig, renderers.configs.DeepSeekV3RendererConfig, renderers.configs.DeepSeekR1RendererConfig, renderers.configs.DeepSeekV4RendererConfig, renderers.configs.DeepSeekV41RendererConfig, renderers.configs.CustomRendererConfig], FieldInfo(annotation=NoneType, required=True, discriminator='name')]] = None, renderer_model_name: str | None = None, multiplex: Annotated[int, Ge(ge=1)] = 256) -> None
+EvalClientConfig: ModelMetaclass (*, base_url: str = 'https://api.pinference.ai/api/v1', api_key_var: str = 'PRIME_API_KEY', headers: dict[str, str] = <factory>, headers_from_env: dict[str, str] = <factory>, timeout: verifiers.v1.configs.client.ClientTimeoutConfig = ClientTimeoutConfig(connect=30.0, read=None, write=None, pool=None), type: Literal['eval'] = 'eval', cache_retention: Optional[Literal['none', 'short', 'long']] = None) -> None
+reward: function (func: Optional[~F] = None, weight: float = 1.0, priority: int = 0) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+metric: function (func: Optional[~F] = None, priority: int = 0) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+tool: function (func: Optional[~F] = None, name: str | None = None) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+stop: function (func: Optional[~F] = None, priority: int = 0, skip_scoring: bool | float = False) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+intercept: function (func: Optional[~F] = None, priority: int = 0) -> Union[~F, collections.abc.Callable[[~F], ~F]]
+ARTIFACTS_DIR: str = '/logs/artifacts'
+capture_patch: function (trace: 'Trace', runtime: 'Runtime', base_commit: 'str' = '', env: 'dict | None' = None, write_path: 'str | None' = None, ignore: 'list[str] | None' = None) -> 'None'
+resolve_head: function (runtime: 'Runtime', env: 'dict | None' = None) -> 'str'
+grade_submission: function (task: verifiers.v1.task.Task, trace: verifiers.v1.trace.Trace, runtime: verifiers.v1.runtimes.runtime.Runtime, *, scoring: verifiers.v1.configs.scoring.ScoringConfig | None = None) -> None
+
+### pydantic fields
+-- ToolsetConfig
+   runtime: verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig = SubprocessConfig(type='subprocess')
+   service: str | None = None
+   timeout: <class 'verifiers.v1.mcp.toolset.ToolsetTimeoutConfig'> = ToolsetTimeoutConfig(startup=600.0)
+   url: str | None = None
+-- SharedToolsetConfig
+   runtime: verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig = SubprocessConfig(type='subprocess')
+   timeout: <class 'verifiers.v1.mcp.toolset.ToolsetTimeoutConfig'> = ToolsetTimeoutConfig(startup=600.0)
+   url: str | None = None
+-- ScoringConfig
+   env: dict[str, str] | None = None
+   judge: verifiers.v1.configs.scoring.ScoringJudgeConfig | None = None
+   mode: typing.Literal['shared', 'isolated'] = 'shared'
+   network: verifiers.v1.configs.runtime.NetworkPolicyConfig | None = None
+   retries: <class 'verifiers.v1.configs.retries.RetryConfig'> = RetryConfig(max_retries=2, rules=[])
+   runtime: typing.Optional[typing.Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type'), SerializeAsAny()]] = None
+   skip: dict[typing.Literal['truncated', 'timeout', 'format_violation', 'max_turns', 'max_input_tokens', 'max_output_tokens', 'max_total_tokens', 'max_turn_tokens', 'compaction_failed'], typing.Annotated[float, AllowInfNan(allow_inf_nan=False)]] = PydanticUndefined
+-- ScoringJudgeConfig
+   api_key_var: <class 'str'> = 'PRIME_API_KEY'
+   base_url: <class 'str'> = 'https://api.pinference.ai/api/v1'
+   env: dict[str, typing.Literal['base_url', 'api_key']] = PydanticUndefined
+   headers: dict[str, str] = PydanticUndefined
+   headers_from_env: dict[str, str] = PydanticUndefined
+   model: str | None = None
+   sampling: <class 'verifiers.v1.configs.sampling.SamplingConfig'> = SamplingConfig(temperature=None, top_p=None, reasoning_effort=None, max_tokens=None)
+   timeout: <class 'verifiers.v1.configs.client.ClientTimeoutConfig'> = ClientTimeoutConfig(connect=30.0, read=None, write=None, pool=None)
+-- TaskData
+   agent_home: str | None = None
+   agent_user: str | None = None
+   artifact_max_bytes: <class 'int'> = 33554432
+   artifacts: list[verifiers.v1.utils.artifacts.Artifact] = PydanticUndefined
+   description: str | None = None
+   id: str | None = None
+   idx: int | None = None
+   image: str | None = None
+   name: str | None = None
+   network: <class 'verifiers.v1.configs.runtime.NetworkPolicyConfig'> = PydanticUndefined
+   prompt: str | list[typing.Annotated[verifiers.v1.types.SystemMessage | verifiers.v1.types.UserMessage | verifiers.v1.types.AssistantMessage | verifiers.v1.types.ToolMessage, FieldInfo(annotation=NoneType, required=True, discriminator='role')]] | None = None
+   resources: <class 'verifiers.v1.task.TaskResources'> = TaskResources(cpu=None, memory=None, gpu=None, disk=None)
+   scoring: <class 'verifiers.v1.configs.scoring.ScoringConfig'> = ScoringConfig(mode='shared', runtime=None, env=None, judge=None, retries=RetryConfig(max_retries=2, rules=[]), network=None, skip={})
+   skills: list[typing.Union[pathlib.Path, typing.Annotated[dict[typing.Literal['runtime'], str], FieldInfo(annotation=NoneType, required=True, metadata=[MinLen(min_length=1)])]]] = PydanticUndefined
+   system_prompt: str | None = None
+   timeout: <class 'verifiers.v1.task.TaskTimeout'> = TaskTimeout(setup=None, agent=None, finalize=None, scoring=None)
+   workdir: str | None = None
+-- TaskConfig
+   judges: list[typing.Annotated[verifiers.v1.configs.judge.JudgeConfig, SerializeAsAny()]] = PydanticUndefined
+   metrics: dict[str, verifiers.v1.configs.task.DecoratedFunctionConfig] = PydanticUndefined
+   rewards: dict[str, verifiers.v1.configs.task.RewardFunctionConfig] = PydanticUndefined
+   stops: dict[str, verifiers.v1.configs.task.StopFunctionConfig] = PydanticUndefined
+-- TasksetConfig
+   id: <class 'str'> = ''
+   system_prompt: pathlib.Path | None = None
+   task: <class 'verifiers.v1.configs.task.TaskConfig'> = TaskConfig(judges=[], stops={}, metrics={}, rewards={})
+-- NetworkPolicyConfig
+   allow: list[str] = PydanticUndefined
+   block: list[str] = PydanticUndefined
+-- Trace
+   agent: <class 'verifiers.v1.trace.AgentInfo'> = PydanticUndefined
+   attempt: <class 'int'> = 1
+   calls: list[verifiers.v1.trace.ModelCall] = PydanticUndefined
+   checkpoints: list[verifiers.v1.trace.Checkpoint] = PydanticUndefined
+   dropped: str | None = None
+   errors: list[verifiers.v1.trace.Error] = PydanticUndefined
+   extra_usage: list[verifiers.v1.types.Usage] = PydanticUndefined
+   id: <class 'str'> = PydanticUndefined
+   info: dict[str, typing.Any] = PydanticUndefined
+   is_completed: <class 'bool'> = False
+   is_timeout: <class 'bool'> = False
+   metrics: dict[str, float | None] = PydanticUndefined
+   mm_token_type_id_map: dict[int, int] = PydanticUndefined
+   nodes: list[verifiers.v1.graph.MessageNode] = PydanticUndefined
+   ok: <class 'bool'> = False
+   request_rewrites: list[verifiers.v1.trace.InterceptRecord] = PydanticUndefined
+   response_rewrites: list[verifiers.v1.trace.InterceptRecord] = PydanticUndefined
+   rewards: dict[str, verifiers.v1.trace.Reward | None] = PydanticUndefined
+   root_reply: str | None = None
+   run: typing.Optional[typing.Annotated[verifiers.v1.trace.TrainRunInfo | verifiers.v1.trace.EvalRunInfo, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] = None
+   state: ~StateT = PydanticUndefined
+   stop_condition: str | None = None
+   stop_info: dict[str, typing.Any] = PydanticUndefined
+   task: <class 'verifiers.v1.trace.TraceTask'> = PydanticUndefined
+   timing: <class 'verifiers.v1.trace.Timing'> = PydanticUndefined
+   tools: list[verifiers.v1.types.Tool] = PydanticUndefined
+   verifiers: <class 'verifiers.v1.trace.VersionInfo'> = PydanticUndefined
+   version: <class 'int'> = 1
+-- TraceTask
+   data: ~DataT = PydanticUndefined
+   hash: str | None = None
+   key: str | None = None
+   type: <class 'str'> = PydanticUndefined
+-- ModelCall
+   acp: verifiers.v1.semantic.ACPInfo | None = None
+   endpoint: str | None = None
+   error: verifiers.v1.trace.Error | None = None
+   finish_reason: typing.Optional[typing.Literal['stop', 'length', 'tool_calls']] = None
+   model: str | None = None
+   node: int | None = None
+   policy: verifiers.v1.trace.PolicyEvent | None = None
+   sampling: verifiers.v1.configs.sampling.SamplingConfig | None = None
+   time: <class 'verifiers.v1.trace.TimeSpan'> = PydanticUndefined
+   usage: verifiers.v1.types.Usage | None = None
+-- MessageNode
+   advantages: typing.Optional[typing.Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] = None
+   entropies: typing.Optional[typing.Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] = None
+   is_content: <class 'numpy.ndarray'> = PydanticUndefined
+   logprobs: <class 'numpy.ndarray'> = PydanticUndefined
+   loss_weights: dict[str, typing.Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] | None = None
+   mask: <class 'numpy.ndarray'> = PydanticUndefined
+   message: verifiers.v1.types.SystemMessage | verifiers.v1.types.UserMessage | verifiers.v1.types.AssistantMessage | verifiers.v1.types.ToolMessage = PydanticUndefined
+   parent: int | None = None
+   reference_logprobs: typing.Optional[typing.Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] = None
+   renderer_token_ids: typing.Optional[typing.Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'integer'}}, mode=None)]] = None
+   routed_experts: numpy.ndarray | None = None
+   sampled: <class 'bool'> = False
+   sampler_support: verifiers.v1.types.SamplerSupport | None = None
+   semantic_parents: list[verifiers.v1.semantic.ParentLink] = PydanticUndefined
+   timestamp: <class 'float'> = PydanticUndefined
+   token_ids: <class 'numpy.ndarray'> = PydanticUndefined
+   tools: list[verifiers.v1.types.Tool] = PydanticUndefined
+   trainer_logprobs: typing.Optional[typing.Annotated[numpy.ndarray, BeforeValidator(func=<function>.validate at 0xADDR>, json_schema_input_type=PydanticUndefined), WithJsonSchema(json_schema={'type': 'array', 'items': {'type': 'number'}}, mode=None)]] = None
+   weight_versions: list[verifiers.v1.types.WeightVersionSpan] | None = None
+-- AgentInfo
+   config: ~AgentConfigT = PydanticUndefined
+   name: <class 'str'> = 'agent'
+   runtime: typing.Optional[typing.Annotated[verifiers.v1.runtimes.backends.subprocess.SubprocessRuntimeInfo | verifiers.v1.runtimes.backends.docker.DockerRuntimeInfo | verifiers.v1.runtimes.backends.prime.PrimeRuntimeInfo | verifiers.v1.runtimes.backends.custom.CustomRuntimeInfo, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] = None
+   trainable: <class 'bool'> = True
+-- SubprocessConfig
+   type: typing.Literal['subprocess'] = 'subprocess'
+-- DockerConfig
+   allow: list[str] = PydanticUndefined
+   block: list[str] = PydanticUndefined
+   cpu: float | None = None
+   disk: float | None = None
+   gpu: str | None = None
+   image: <class 'str'> = 'python:3.11-slim'
+   memory: float | None = None
+   mounts: dict[str, verifiers.v1.configs.runtime.BindMount] = PydanticUndefined
+   type: typing.Literal['docker'] = 'docker'
+   workdir: str | None = None
+-- PrimeConfig
+   allow: list[str] = PydanticUndefined
+   block: list[str] = PydanticUndefined
+   checkpoint: str | None = None
+   cpu: <class 'float'> = 1.0
+   creates_per_min: int | None = None
+   disk: <class 'float'> = 5.0
+   gpu: str | None = None
+   idle_timeout: float | None = 3600
+   image: <class 'str'> = 'python:3.11-slim'
+   labels: list[str] = PydanticUndefined
+   memory: <class 'float'> = 2.0
+   mounts: dict[str, verifiers.v1.configs.runtime.PrimeVolume] = PydanticUndefined
+   region: str | None = None
+   restore_memory: <class 'bool'> = False
+   snapshots_per_min: int | None = None
+   type: typing.Literal['prime'] = 'prime'
+   workdir: str | None = None
+-- CustomRuntimeConfig
+   import_path: <class 'str'> = PydanticUndefined
+   type: typing.Literal['custom'] = 'custom'
+-- DeploymentConfig
+   mode: typing.Literal['colocated'] = 'colocated'
+   trust_compose: <class 'bool'> = False
+-- Artifact
+   destination: str | None = None
+   exclude: list[str] = PydanticUndefined
+   required: <class 'bool'> = True
+   source: <class 'str'> = PydanticUndefined
+-- Reward
+   score: <class 'float'> = PydanticUndefined
+   weight: <class 'float'> = 1.0
+-- Error
+   attempt: <class 'int'> = 0
+   message: <class 'str'> = PydanticUndefined
+   stage: str | None = None
+   status_code: int | None = None
+   traceback: str | None = None
+   type: <class 'str'> = PydanticUndefined
+-- ToolCall
+   arguments: <class 'str'> = PydanticUndefined
+   id: <class 'str'> = PydanticUndefined
+   name: <class 'str'> = PydanticUndefined
+   namespace: str | None = None
+   type: typing.Literal['function', 'custom'] = 'function'
+-- AgentConfig
+   checkpoint: verifiers.v1.configs.agent.RolloutCheckpointConfig | None = PydanticUndefined
+   client: typing.Optional[typing.Annotated[verifiers.v1.configs.client.EvalClientConfig | verifiers.v1.configs.client.TrainClientConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type')]] = None
+   deployment: <class 'verifiers.v1.configs.deployment.DeploymentConfig'> = DeploymentConfig(mode='colocated', trust_compose=False)
+   harness: typing.Optional[typing.Annotated[verifiers.v1.configs.harness.HarnessConfig, SerializeAsAny()]] = None
+   max_input_tokens: int | None = None
+   max_output_tokens: int | None = None
+   max_total_tokens: int | None = None
+   max_turn_tokens: int | None = None
+   max_turns: int | None = None
+   model: str | None = None
+   network_notice: <class 'bool'> = True
+   retries: <class 'verifiers.v1.configs.retries.RetryConfig'> = RetryConfig(max_retries=0, rules=[])
+   runtime: verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig = PrimeConfig(allow=['*'], block=[], type='prime', image='python:3.11-slim', workdir=None, region=None, labels=[], cpu=1.0, memory=2.0, gpu=None, disk=5.0, checkpoint=None, restore_memory=False, idle_timeout=3600, creates_per_min=None, snapshots_per_min=None, mounts={})
+   sampling: verifiers.v1.configs.sampling.SamplingConfig | None = None
+   scoring: <class 'verifiers.v1.configs.scoring.ScoringConfig'> = ScoringConfig(mode='shared', runtime=None, env=None, judge=None, retries=RetryConfig(max_retries=2, rules=[]), network=None, skip={})
+   timeout: <class 'verifiers.v1.configs.agent.TimeoutConfig'> = TimeoutConfig(setup=None, rollout=None, finalize=None, scoring=None)
+-- RetryConfig
+   max_retries: <class 'int'> = 0
+   rules: list[verifiers.v1.configs.retries.RetryRule] = PydanticUndefined
+-- SamplingConfig
+   max_tokens: int | None = None
+   reasoning_effort: str | None = None
+   temperature: float | None = None
+   top_p: float | None = None
+-- SelectConfig
+   exclude: <class 'verifiers.v1.configs.select.TaskMatchConfig'> = TaskMatchConfig(idx=[], ids=[], keys=[], names=[], files=TaskMatchFilesConfig(idx=None, ids=None, keys=None, names=None))
+   include: <class 'verifiers.v1.configs.select.TaskMatchConfig'> = TaskMatchConfig(idx=[], ids=[], keys=[], names=[], files=TaskMatchFilesConfig(idx=None, ids=None, keys=None, names=None))
+   limit: int | None = None
+   seed: <class 'int'> = 0
+   shuffle: <class 'bool'> = False
+   skip: <class 'int'> = 0
+-- TrainClientConfig
+   api_key_var: <class 'str'> = 'PRIME_API_KEY'
+   base_url: <class 'str'> = 'https://api.pinference.ai/api/v1'
+   headers: dict[str, str] = PydanticUndefined
+   headers_from_env: dict[str, str] = PydanticUndefined
+   multiplex: <class 'int'> = 256
+   renderer: typing.Optional[typing.Annotated[typing.Union[renderers.configs.AutoRendererConfig, renderers.configs.DefaultRendererConfig, renderers.configs.Qwen3RendererConfig, renderers.configs.PrimeQwen3RendererConfig, renderers.configs.Qwen35RendererConfig, renderers.configs.Qwen36RendererConfig, renderers.configs.Qwen38RendererConfig, renderers.configs.Qwen3VLRendererConfig, renderers.configs.Gemma4RendererConfig, renderers.configs.GLM5RendererConfig, renderers.configs.GLM51RendererConfig, renderers.configs.GLM53RendererConfig, renderers.configs.GLM53FlashRendererConfig, renderers.configs.GLM45RendererConfig, renderers.configs.GptOssRendererConfig, renderers.configs.MuseGlimmerRendererConfig, renderers.configs.Hy3RendererConfig, renderers.configs.Inkling2RendererConfig, renderers.configs.InklingRendererConfig, renderers.configs.KimiK2RendererConfig, renderers.configs.KimiK25RendererConfig, renderers.configs.LagunaXS2RendererConfig, renderers.configs.LagunaM1RendererConfig, renderers.configs.LagunaXS21RendererConfig, renderers.configs.LagunaS21RendererConfig, renderers.configs.Llama3RendererConfig, renderers.configs.MiniMaxM2RendererConfig, renderers.configs.Nemotron3RendererConfig, renderers.configs.Nemotron3UltraRendererConfig, renderers.configs.Nemotron35RendererConfig, renderers.configs.DeepSeekV3RendererConfig, renderers.configs.DeepSeekR1RendererConfig, renderers.configs.DeepSeekV4RendererConfig, renderers.configs.DeepSeekV41RendererConfig, renderers.configs.CustomRendererConfig], FieldInfo(annotation=NoneType, required=True, discriminator='name')]] = None
+   renderer_model_name: str | None = None
+   timeout: <class 'verifiers.v1.configs.client.ClientTimeoutConfig'> = ClientTimeoutConfig(connect=30.0, read=None, write=None, pool=None)
+   type: typing.Literal['train'] = 'train'
+-- EvalClientConfig
+   api_key_var: <class 'str'> = 'PRIME_API_KEY'
+   base_url: <class 'str'> = 'https://api.pinference.ai/api/v1'
+   cache_retention: typing.Optional[typing.Literal['none', 'short', 'long']] = None
+   headers: dict[str, str] = PydanticUndefined
+   headers_from_env: dict[str, str] = PydanticUndefined
+   timeout: <class 'verifiers.v1.configs.client.ClientTimeoutConfig'> = ClientTimeoutConfig(connect=30.0, read=None, write=None, pool=None)
+   type: typing.Literal['eval'] = 'eval'
+
+### methods the gates call
+-- Task
+   setup(self, trace: 'Trace', runtime: 'Runtime') -> 'None' async=True
+   validate(self, runtime: 'Runtime') -> 'bool | None' async=True
+   score(self, trace: 'Trace', runtime: 'Runtime | None' = None, deployment: 'Deployment | None' = None) -> 'None' async=True
+   rescore(self, trace: 'Trace') -> 'None' async=True
+   finalize(self, trace: 'Trace', runtime: 'Runtime') -> 'None' async=True
+   deployment_spec(self) -> 'ComposeSpec | ServicesSpec | None' async=False
+   stage_verifier(self, trace: 'Trace', runtime: 'Runtime') -> 'None' async=True
+   grading_task(self, runtime: 'Runtime', *, scoring: 'ScoringConfig') -> 'Self' async=False
+   toolsets(config: 'ConfigT') -> 'list[Toolset]' async=False
+   with_data(self, **update: 'Any') -> 'Self' async=False
+   with_system_prompt(self, system_prompt: 'str') -> 'Self' async=False
+   runtime_env(self) -> 'dict[str, str]' async=False
+   defer_scoring(self) -> 'Self' async=False
+   hooks(self, attr: 'str') -> 'list[Callable[..., Any]]' async=False
+   nudge(self, trace: 'Trace', runtime: 'Runtime') -> 'str | Messages | None' async=True
+   plugged_judges(self) -> 'list[Judge]' async=False
+   config_type() -> 'type[TaskConfig]' async=False
+   data_type() -> 'type[TaskData]' async=False
+   finalize_services(self, trace: 'Trace', targets: 'dict[str, Runtime]') -> 'None' async=True
+-- Taskset
+   load(self) -> 'Iterable[TaskT]' async=False
+   select(self, config: 'SelectConfig') -> 'Self' async=False
+   include(self, **match: 'Any') -> 'Self' async=False
+   exclude(self, **match: 'Any') -> 'Self' async=False
+   shuffle(self, seed: 'int' = 0) -> 'Self' async=False
+   skip(self, num_tasks: 'int') -> 'Self' async=False
+   take(self, num_tasks: 'int') -> 'Self' async=False
+   toolsets(config: 'TasksetConfigT') -> 'list[Toolset]' async=False
+   task_type() -> 'type[Task]' async=False
+-- Toolset
+   register(self, mcp: 'MCPServer') -> 'None' async=False
+   run() -> 'None' async=False
+   serve(self, runtime: 'Runtime', **kwargs) -> 'AsyncIterator[str]' async=False
+   setup(self) -> 'None' async=True
+   setup_task(self, task) -> 'None' async=True
+-- Runtime
+   run(self, argv: 'list[str]', env: 'dict[str, str]', *, program: 'Program | None' = None) -> 'ProgramResult' async=True
+   exec(self, argv: 'list[str]', env: 'dict[str, str]') -> 'RuntimeProcess' async=True
+   run_background(self, argv: 'list[str]', env: 'dict[str, str]', log: 'str') -> 'None' async=True
+   run_uv_script(self, script: 'str | bytes', args: 'list[str] | None' = None, env: 'dict[str, str] | None' = None) -> 'ProgramResult' async=True
+   prepare_uv_script(self, script: 'str | bytes', env: 'dict[str, str] | None' = None, *, activate: 'bool' = True) -> 'list[str]' async=True
+   read(self, path: 'str', max_bytes: 'int | None' = None) -> 'bytes' async=True
+   write(self, path: 'str', data: 'bytes') -> 'None' async=True
+   expose(self, port: 'int') -> 'str' async=True
+   host_url(self, url: 'str') -> 'str' async=False
+   set_network(self, network: 'NetworkPolicyConfig', *, routes: 'Sequence[str]' = ()) -> 'None' async=True
+   with_env(self, env: 'Mapping[str, str]') -> 'Self' async=False
+   attach(self, job: 'dict[str, Any]', *, program: 'Program | None' = None) -> 'ProgramResult' async=True
+   temp_path(self, *parts: 'str', env: 'Mapping[str, str] | None' = None, default: 'str | None' = None) -> 'str' async=False
+   run_program: *** ABSENT ***
+-- Harness
+   setup(self, runtime: 'Runtime') -> 'None' async=True
+   launch(self, ctx: 'ModelContext', trace: 'Trace', runtime: 'Runtime', endpoint: 'str', secret: 'str', mcp_urls: 'dict[str, str]', data: 'TaskData') -> 'ProgramResult' async=True
+   score(self, trace: 'Trace', runtime: 'Runtime') -> 'None' async=True
+   session(self, ctx: 'ModelContext', trace: 'Trace', runtime: 'Runtime', endpoint: 'str', secret: 'str', mcp_urls: 'dict[str, str]', data: 'TaskData', tool_interception_url: 'str | None' = None) -> 'HarnessSession' async=True
+   resume(self, ctx: 'ModelContext', trace: 'Trace', runtime: 'Runtime', endpoint: 'str', secret: 'str', mcp_urls: 'dict[str, str]', data: 'TaskData', messages: 'Messages', tool_interception_url: 'str | None' = None) -> 'ProgramResult' async=True
+   cleanup(self, trace: 'Trace', runtime: 'Runtime') -> 'None' async=True
+   replay_view(self, message: 'Message', dialect: 'DialectName | None') -> 'Message' async=False
+   resolve_prompt(self, task: 'TaskData') -> 'tuple[str | None, str | Messages | None]' async=False
+   install_skills(self, runtime: 'Runtime', dest: 'str') -> 'None' async=True
+
+### harness class vars
+Harness.APPENDS_SYSTEM_PROMPT = False
+Harness.SUPPORTS_MCP = False
+Harness.SUPPORTS_TOOL_INTERCEPTION = False
+Harness.SUPPORTS_RESUME = False
+Harness.EXECUTES_CODE = True
+Harness.SUPPORTS_SKILLS = False
+Harness.NEEDS_CONTAINER = True
+Harness.SUPPORTS_MEMORY_RESTORE = False
+
+### runtime backend capability flags
+subprocess: SUPPORTS_TASK_IMAGES=False SUPPORTS_COMPOSE=False SUPPORTS_PORT_EXPOSURE=True SUPPORTS_USER_SWITCHING=False SUPPORTS_MEMORY_LIMIT=False SUPPORTS_DISK_LIMIT=False SUPPORTS_STOP_CONFIRMATION=False SUPPORTS_MEMORY_SNAPSHOTS=False is_local=True
+docker: SUPPORTS_TASK_IMAGES=True SUPPORTS_COMPOSE=True SUPPORTS_PORT_EXPOSURE=True SUPPORTS_USER_SWITCHING=True SUPPORTS_MEMORY_LIMIT=True SUPPORTS_DISK_LIMIT=False SUPPORTS_STOP_CONFIRMATION=True SUPPORTS_MEMORY_SNAPSHOTS=False is_local=True
+prime: SUPPORTS_TASK_IMAGES=True SUPPORTS_COMPOSE=True SUPPORTS_PORT_EXPOSURE=True SUPPORTS_USER_SWITCHING=True SUPPORTS_MEMORY_LIMIT=True SUPPORTS_DISK_LIMIT=True SUPPORTS_STOP_CONFIRMATION=True SUPPORTS_MEMORY_SNAPSHOTS=True is_local=False
+
+### NetworkPolicyConfig semantics
+subprocess inherits NetworkPolicyConfig: False
+docker inherits NetworkPolicyConfig: True
+allow=['*'] block=[] -> restricted=False
+allow=[] block=['*'] -> restricted=True
+allow=[] block=[] -> restricted=True
+allow=['a.example'] block=[] -> restricted=True
+
+### ScoringConfig modes
+mode literal: typing.Literal['shared', 'isolated']
+ScoringConfig(mode='shared').mode = shared
+ScoringConfig(mode='isolated').mode = isolated
+
+### built-in environments and their configs
+verifiers.v1.envs.user_sim: __all__=['UserSimEnv', 'UserSimEnvConfig']
+   UserSimEnvConfig fields: ['assistant', 'done_marker', 'id', 'interception', 'max_concurrent_agents', 'persona', 'retries', 'taskset', 'timeout', 'user']
+verifiers.v1.envs.best_of_n: __all__=['BestOfNEnv', 'BestOfNEnvConfig']
+   BestOfNEnvConfig fields: ['agent', 'id', 'interception', 'max_concurrent_agents', 'n', 'retries', 'taskset', 'threshold', 'timeout']
+verifiers.v1.envs.best_of_n_judge: __all__=['BestOfNJudgeEnv', 'BestOfNJudgeEnvConfig', 'RankTask', 'RankTaskConfig']
+   BestOfNJudgeEnvConfig fields: ['agent', 'id', 'interception', 'judge', 'judges', 'max_concurrent_agents', 'n', 'retries', 'score', 'task', 'taskset', 'threshold', 'timeout']
+verifiers.v1.envs.agentic_judge: __all__=['AgenticJudgeEnv', 'AgenticJudgeEnvConfig', 'Criterion', 'JudgeTaskConfig', 'ScoreConfig', 'TextFile']
+   AgenticJudgeEnvConfig fields: ['id', 'interception', 'judge', 'max_concurrent_agents', 'retries', 'score', 'solver', 'task', 'taskset', 'timeout']
+verifiers.v1.envs.single_agent: __all__=['SingleAgentEnv', 'SingleAgentEnvConfig']
+   SingleAgentEnvConfig fields: ['agent', 'id', 'interception', 'max_concurrent_agents', 'retries', 'taskset', 'timeout']
+
+### ScoreConfig weights (best-of-n-judge / agentic-judge)
+ScoreConfig fields: ['judge_weight', 'task_weight']
+ScoreConfig() = task_weight=0.0 judge_weight=1.0
+
+### best-of-n-judge construction guards
+   if not judge.EXECUTES_CODE:
+   raise ValueError(
+   if not backend_cls(config.judge.runtime).SUPPORTS_TASK_IMAGES:
+   raise ValueError(
+
+### builtin harness ids and NEEDS_CONTAINER
+antigravity: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+bash: NEEDS_CONTAINER=False EXECUTES_CODE=True SUPPORTS_MCP=True
+browser-use: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+claude-code: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+codex: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+deepseek: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+hermes-agent: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+kimi-code: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+mini-swe-agent: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=False
+null: NEEDS_CONTAINER=False EXECUTES_CODE=False SUPPORTS_MCP=True
+openclaw: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+opencode: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+pi: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+prime-agent: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+rlm: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+stirrup: NEEDS_CONTAINER=True EXECUTES_CODE=True SUPPORTS_MCP=True
+
+### interception + clients import paths
+verifiers.v1.interception.InterceptionServer: present
+verifiers.v1.clients.TrainClient: present
+verifiers.v1.clients.Client: present
+
+### toolset launch + grading internals the gates rely on
+BaseToolsetConfig.runtime default: subprocess
+BaseToolsetConfig fields: ['runtime', 'timeout', 'url']
+verifier_runtime(task: verifiers.v1.task.Task, solver_runtime: verifiers.v1.runtimes.runtime.Runtime, base: Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type'), SerializeAsAny()], policy: verifiers.v1.configs.scoring.ScoringConfig) -> Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type'), SerializeAsAny()]
+resolve_runtime_config(base: Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type'), SerializeAsAny()], task: verifiers.v1.task.Task, warned: set[tuple[str, str]] | None = None) -> Annotated[verifiers.v1.configs.runtime.SubprocessConfig | verifiers.v1.configs.runtime.DockerConfig | verifiers.v1.configs.runtime.PrimeConfig | verifiers.v1.configs.runtime.CustomRuntimeConfig, FieldInfo(annotation=NoneType, required=True, discriminator='type'), SerializeAsAny()]
