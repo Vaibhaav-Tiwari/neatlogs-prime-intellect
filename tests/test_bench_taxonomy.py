@@ -18,7 +18,12 @@ from bench.taxonomy import (
     illustrate_saturation_compression,
     summaries_from_episode_rows,
 )
-from nl2vf.contracts import MIN_SATURATION_SEEDS, ScenarioBaselineSummary, TraceClass
+from nl2vf.contracts import (
+    MIN_SATURATION_SEEDS,
+    ScenarioBaselineSummary,
+    TraceClass,
+    WorkloadId,
+)
 from tests.bench_fixtures import (
     BASELINE_AGENT,
     chaos_scenario_rows,
@@ -259,3 +264,86 @@ def test_compression_is_exactly_the_denominator_ratio() -> None:
 def test_compression_demo_refuses_an_empty_denominator() -> None:
     with pytest.raises(ValueError, match="broken must be positive"):
         illustrate_saturation_compression(broken=0, saturated=3, arm_fix_rates=[1.0])
+
+
+# --------------------------------------------------------------------------------------
+# The grouping key is (workload, scenario), never the scenario name alone
+# --------------------------------------------------------------------------------------
+
+
+def test_two_workloads_sharing_a_scenario_name_do_not_pool_into_one_summary() -> None:
+    """The single-workload blind spot, pinned.
+
+    Grouping on ``scenario_name`` alone collapses a k=5 reliable incident in one workload and
+    a k=5 saturated scenario in another into a single k=10 unstable discriminator -- and the
+    duplicate-seed guard stays silent because the seed ranges are disjoint. That does not move
+    a reported figure; it moves the §9.25 classification underneath every figure, which is
+    worse, because nothing downstream looks wrong.
+    """
+    shared = "refund_window_boundary_day_31"
+    rows = chaos_scenario_rows(shared, passes=0, workload=WorkloadId.OPS_SQL_AGENT) + [
+        {**row, "seed": row["seed"] + 500}
+        for row in chaos_scenario_rows(
+            shared, passes=5, workload=WorkloadId.ORGANIC_CODE_AGENT
+        )
+    ]
+    summaries = summaries_from_episode_rows(rows, baseline_agent=BASELINE_AGENT)
+
+    assert len(summaries) == 2, "the two workloads pooled into one summary"
+    by_workload = {s.workload: s for s in summaries}
+    ops = by_workload[WorkloadId.OPS_SQL_AGENT]
+    organic = by_workload[WorkloadId.ORGANIC_CODE_AGENT]
+
+    assert (ops.k, ops.passed) == (5, 0)
+    assert (organic.k, organic.passed) == (5, 5)
+    assert band_for(ops) is ScenarioBand.RELIABLE_INCIDENT
+    assert band_for(organic) is ScenarioBand.SATURATED_CHAOS
+    # Pooled, this would have been k=10 passed=5 -> unstable, and both verdicts would be lost.
+    assert band_for(ops) is not ScenarioBand.UNSTABLE_DISCRIMINATOR
+
+
+def test_every_summary_the_pipeline_builds_carries_its_workload() -> None:
+    """A ``None`` workload is the tell that grouping fell back to the name alone."""
+    summaries = summaries_from_episode_rows(
+        chaos_scenario_rows("chaos_a", passes=0) + control_scenario_rows("control_a"),
+        baseline_agent=BASELINE_AGENT,
+    )
+    assert all(s.workload is not None for s in summaries)
+
+
+def test_a_row_with_no_workload_is_a_defect_not_a_default() -> None:
+    rows = chaos_scenario_rows("chaos_a", passes=0)
+    rows[1].pop("workload")
+    with pytest.raises(TaxonomyError, match="not a default"):
+        summaries_from_episode_rows(rows, baseline_agent=BASELINE_AGENT)
+
+
+def test_a_taxonomy_refuses_summaries_with_no_workload() -> None:
+    from nl2vf.contracts import ScenarioBaselineSummary
+
+    naked = ScenarioBaselineSummary.from_classes(
+        scenario_id="chaos_a",
+        baseline_agent=BASELINE_AGENT,
+        classes=[TraceClass.INCIDENT] * 5,
+        seeds=[1, 2, 3, 4, 5],
+    )
+    assert naked.workload is None
+    with pytest.raises(ValueError, match="defect, not a default"):
+        ScenarioTaxonomy.from_summaries([naked], baseline_agent=BASELINE_AGENT)
+
+
+def test_banding_an_ambiguous_scenario_name_without_a_workload_is_refused() -> None:
+    shared = "shared_name"
+    rows = chaos_scenario_rows(shared, passes=0, workload=WorkloadId.OPS_SQL_AGENT) + [
+        {**row, "seed": row["seed"] + 500}
+        for row in chaos_scenario_rows(
+            shared, passes=5, workload=WorkloadId.ORGANIC_CODE_AGENT
+        )
+    ] + control_scenario_rows("control_a")
+    tax = ScenarioTaxonomy.from_summaries(
+        summaries_from_episode_rows(rows, baseline_agent=BASELINE_AGENT)
+    )
+    with pytest.raises(TaxonomyError, match="more than one workload"):
+        tax.band_of(shared)
+    assert tax.band_of(shared, WorkloadId.OPS_SQL_AGENT) is ScenarioBand.RELIABLE_INCIDENT
+    assert tax.band_of(shared, WorkloadId.ORGANIC_CODE_AGENT) is ScenarioBand.SATURATED_CHAOS

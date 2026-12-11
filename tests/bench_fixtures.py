@@ -69,9 +69,11 @@ def episode(
     trace_class: TraceClass,
     agent: str = BASELINE_AGENT,
     trace_id: str | None = None,
+    workload: WorkloadId = WorkloadId.OPS_SQL_AGENT,
 ) -> dict[str, Any]:
     """One episode-manifest row carrying only propagation-safe fields."""
     return {
+        "workload": str(workload),
         "scenario_name": scenario,
         "seed": seed,
         "agent_id": agent,
@@ -81,7 +83,12 @@ def episode(
 
 
 def chaos_scenario_rows(
-    scenario: str, *, passes: int, k: int = 5, agent: str = BASELINE_AGENT
+    scenario: str,
+    *,
+    passes: int,
+    k: int = 5,
+    agent: str = BASELINE_AGENT,
+    workload: WorkloadId = WorkloadId.OPS_SQL_AGENT,
 ) -> list[dict[str, Any]]:
     """``k`` episodes of one chaos scenario, ``passes`` of which the baseline survived."""
     return [
@@ -92,13 +99,19 @@ def chaos_scenario_rows(
                 TraceClass.CHAOS_SURVIVED if index < passes else TraceClass.INCIDENT
             ),
             agent=agent,
+            workload=workload,
         )
         for index in range(k)
     ]
 
 
 def control_scenario_rows(
-    scenario: str, *, k: int = 5, failures: int = 0, agent: str = BASELINE_AGENT
+    scenario: str,
+    *,
+    k: int = 5,
+    failures: int = 0,
+    agent: str = BASELINE_AGENT,
+    workload: WorkloadId = WorkloadId.OPS_SQL_AGENT,
 ) -> list[dict[str, Any]]:
     return [
         episode(
@@ -108,6 +121,7 @@ def control_scenario_rows(
                 TraceClass.CONTROL_REGRESSION if index < failures else TraceClass.CONTROL_PASS
             ),
             agent=agent,
+            workload=workload,
         )
         for index in range(k)
     ]

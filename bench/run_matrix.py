@@ -101,6 +101,7 @@ from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH, load_holdout_lock
 
 __all__ = [
     "CostBasis",
+    "FirewallNotRunError",
     "DataProvenance",
     "MatrixReport",
     "ProvenanceKind",
@@ -164,6 +165,16 @@ class DataProvenance(NL2VFModel):
         return self.kind is not ProvenanceKind.SYNTHETIC_FIXTURE
 
 
+class FirewallNotRunError(RuntimeError):
+    """Raised when the holdout firewall would be skipped without that being recorded.
+
+    Invariant 2's whole value is that it cannot be forgotten. An ``assert_no_leakage`` that
+    simply never ran, leaving ``arm_provenance=[]`` and no note, is indistinguishable in the
+    report from one that ran and found nothing -- which is the same silent-success shape as a
+    flush that returns True while every span failed.
+    """
+
+
 class CostBasis(NL2VFModel):
     """Rollouts executed and USD spent, per arm per slice. The cost axis's real divisor.
 
@@ -216,6 +227,12 @@ class MatrixReport(NL2VFModel):
     oracle: OracleCeilingReport | None = None
     chaos_resilience: dict[str, Any] = Field(default_factory=dict)
     arm_provenance: list[ArmProvenance] = Field(default_factory=list)
+    arm_provenance_firewall_ran: bool = Field(
+        description=(
+            "Whether nl2vf.firewall.assert_no_leakage ran over the arms' optimizer inputs. "
+            "False means the check was SKIPPED, not that it passed (SPEC.md §3 invariant 2)."
+        )
+    )
     missing_arms: list[MissingArm] = Field(default_factory=list)
     unpaired_incident_scenarios: list[list[str]] = Field(
         default_factory=list,
@@ -402,6 +419,7 @@ def evaluate_matrix(
     denominator_policy: DenominatorPolicy,
     data_provenance: DataProvenance,
     registry: VariantRegistry | None = None,
+    allow_unverified_arm_provenance: bool = False,
     b4_candidates: Sequence[B4Candidate] = (),
     k: int = HEADLINE_K,
     pass_threshold: float = DEFAULT_PASS_THRESHOLD,
@@ -429,6 +447,17 @@ def evaluate_matrix(
         these conditions means a number would be wrong in a way no reader could detect.
     """
     lock = load_holdout_lock(lock_path)
+
+    if registry is None and not allow_unverified_arm_provenance:
+        raise FirewallNotRunError(
+            "no variant registry was supplied, so nl2vf.firewall.assert_no_leakage would "
+            "never run and nothing would record that it had not. SPEC.md §3 invariant 2 "
+            "requires the firewall before any trace id is read, and a guard that quietly "
+            "does not execute is precisely the failure mode it exists to make impossible. "
+            "Pass --variant VARIANT=path/to/harness_spec.yaml for each arm, or "
+            "--allow-unverified-arm-provenance to proceed with the skip recorded on the "
+            "report and printed beside every number."
+        )
 
     arm_provenance: list[ArmProvenance] = []
     if registry is not None:
@@ -464,6 +493,21 @@ def evaluate_matrix(
     assert_grid_aligned(index, task_ids=evaluated)
 
     notes = list(selection.notes)
+    if registry is None:
+        notes.append(
+            "HOLDOUT FIREWALL NOT RUN over arm provenance: no variant snapshots were "
+            "supplied, so nl2vf.firewall.assert_no_leakage never executed and nothing here "
+            "attests that B1/B2/B3/B4 were tuned clear of the holdout. The check was "
+            "SKIPPED, which is not the same as passed (SPEC.md §3 invariant 2)."
+        )
+    else:
+        unverified = [p.variant.value for p in arm_provenance if not p.firewall_verified]
+        if unverified:
+            notes.append(
+                f"arm(s) {sorted(unverified)} have no optimizer-input manifest beside their "
+                f"snapshot, so the firewall could not be run over what they were tuned on. "
+                f"Recorded as unverified, not as clean."
+            )
 
     pairing = pairing_from_episode_rows(safe_rows)
     unpaired = unpaired_incident_scenarios(selection, tasks, pairing)
@@ -571,6 +615,7 @@ def evaluate_matrix(
             index, task_ids=selection.chaos_resilience_task_ids
         ),
         arm_provenance=arm_provenance,
+        arm_provenance_firewall_ran=registry is not None,
         missing_arms=missing,
         unpaired_incident_scenarios=[list(pair) for pair in unpaired],
         variant_registry=registry.describe() if registry is not None else {},
@@ -671,6 +716,17 @@ def run(
             "and firewall provenance checks.",
         ),
     ] = None,
+    allow_unverified_arm_provenance: Annotated[
+        bool,
+        typer.Option(
+            "--allow-unverified-arm-provenance",
+            help=(
+                "Run without --variant, so the holdout firewall never executes over arm "
+                "provenance. The skip is recorded on the report and printed beside every "
+                "number; without this flag the run is refused (SPEC.md §3 invariant 2)."
+            ),
+        ),
+    ] = False,
     b4_candidates: Annotated[
         Path | None,
         typer.Option("--b4-candidates", help="B4Candidate JSONL, for the oracle ceiling."),
@@ -736,6 +792,7 @@ def run(
             recorded_at=datetime.now(UTC) if data_provenance is ProvenanceKind.REPLAYED else None,
         ),
         registry=registry,
+        allow_unverified_arm_provenance=allow_unverified_arm_provenance,
         b4_candidates=candidates,
         k=k,
         pass_threshold=pass_threshold,
@@ -748,6 +805,10 @@ def run(
     typer.echo(f"baseline agent     : {report.baseline_agent}")
     typer.echo(f"holdout lock       : {report.holdout_lock_digest[:16]}…")
     typer.echo(f"provenance         : {report.data_provenance.kind.value}")
+    typer.echo(
+        "arm firewall       : "
+        + ("ran" if report.arm_provenance_firewall_ran else "SKIPPED (not the same as passed)")
+    )
     typer.echo(f"incident tasks (n) : {report.selection.incident_count}")
     typer.echo("")
     for row in report.headline_table():

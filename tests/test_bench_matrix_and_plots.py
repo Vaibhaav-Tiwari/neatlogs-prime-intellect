@@ -56,6 +56,10 @@ def _report(
         data_provenance=provenance or fixture_provenance(),
         b4_candidates=candidate_rows() if with_oracle else (),
         lock_path=lock_path(),
+        # No variant snapshots here, so the arm-provenance firewall cannot run. Opting in
+        # explicitly rather than silently: the skip is then recorded on every report these
+        # tests build, which is exactly the behaviour under test.
+        allow_unverified_arm_provenance=True,
     )
 
 
@@ -137,6 +141,7 @@ def test_a_poisoned_manifest_cannot_leak_through_the_matrix() -> None:
         denominator_policy=DenominatorPolicy.ALL_NONSATURATED,
         data_provenance=fixture_provenance(),
         lock_path=lock_path(),
+        allow_unverified_arm_provenance=True,
     )
     serialized = report.model_dump_json()
     assert "rationale" not in serialized
@@ -153,6 +158,7 @@ def test_an_absent_arm_is_reported_not_omitted() -> None:
         denominator_policy=DenominatorPolicy.ALL_NONSATURATED,
         data_provenance=fixture_provenance(),
         lock_path=lock_path(),
+        allow_unverified_arm_provenance=True,
     )
     assert [m.variant for m in report.missing_arms] == [VariantId.B4]
     assert "container judge runtime" in report.missing_arms[0].reason
@@ -630,3 +636,90 @@ def test_the_gate6_footnote_fabricates_nothing_when_nothing_is_saturated() -> No
     assert "not applicable" in footnote
     assert "%" not in footnote, "a compression percentage was invented from no saturated data"
     assert "→" not in footnote, "a spread transition was invented from no saturated data"
+
+
+# --------------------------------------------------------------------------------------
+# The holdout firewall cannot be skipped silently
+# --------------------------------------------------------------------------------------
+
+
+def test_running_without_variant_snapshots_is_refused() -> None:
+    """A guard that quietly does not execute is the failure mode it exists to prevent."""
+    from bench.run_matrix import FirewallNotRunError
+
+    with pytest.raises(FirewallNotRunError, match="never run"):
+        evaluate_matrix(
+            rollouts=rollout_rows(),
+            tasks=task_rows(),
+            episode_rows=episode_rows(),
+            baseline_agent=BASELINE_AGENT,
+            denominator_policy=DenominatorPolicy.ALL_NONSATURATED,
+            data_provenance=fixture_provenance(),
+            lock_path=lock_path(),
+        )
+
+
+def test_the_skip_is_recorded_on_the_report_when_opted_into() -> None:
+    """Opting out is allowed; opting out silently is not."""
+    report = _report()
+    assert report.arm_provenance_firewall_ran is False
+    assert report.arm_provenance == []
+    assert any("HOLDOUT FIREWALL NOT RUN" in note for note in report.notes)
+    assert any("SKIPPED, which is not the same as passed" in note for note in report.notes)
+
+
+def test_the_firewall_runs_and_is_recorded_when_snapshots_are_supplied(tmp_path: Path) -> None:
+    from bench.worker_server import VariantRegistry
+    from nl2vf.contracts import VariantId as V
+
+    registry = VariantRegistry.from_paths(
+        {V.A: Path(__file__).resolve().parents[1] / "harness_spec.yaml"},
+        allow_identical_snapshots=True,
+    )
+    report = evaluate_matrix(
+        rollouts=rollout_rows(),
+        tasks=task_rows(),
+        episode_rows=episode_rows(),
+        baseline_agent=BASELINE_AGENT,
+        denominator_policy=DenominatorPolicy.ALL_NONSATURATED,
+        data_provenance=fixture_provenance(),
+        registry=registry,
+        lock_path=lock_path(),
+    )
+    assert report.arm_provenance_firewall_ran is True
+    assert [p.variant for p in report.arm_provenance] == [V.A]
+    # No sidecar beside the repo-root spec, so the arm is unverified -- and says so.
+    assert report.arm_provenance[0].firewall_verified is False
+    assert any("Recorded as unverified, not as clean" in note for note in report.notes)
+
+
+# --------------------------------------------------------------------------------------
+# The oracle detector is imported, not restated
+# --------------------------------------------------------------------------------------
+
+
+def test_the_oracle_detector_is_the_canonical_privileged_set() -> None:
+    """Three subsystems have now hand-copied this list; bench imports it instead.
+
+    Gate 2B's hand-copy omitted ``trajectory``, which let a planted worked solution through.
+    Pinning equality with the canonical set means bench cannot acquire that class of gap.
+    """
+    from bench.holdout import _oracle_bearing_fields
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    detector = _oracle_bearing_fields()
+    assert PRIVILEGED_MANIFEST_FIELDS <= detector, (
+        f"bench's detector is missing {sorted(PRIVILEGED_MANIFEST_FIELDS - detector)} from "
+        f"the canonical privileged set"
+    )
+    for previously_missed in ("trajectory", "scenario_intent", "expected_failure", "chaos_fired"):
+        assert previously_missed in detector
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["trajectory", "scenario_intent", "expected_failure", "chaos_fired", "rationale"],
+)
+def test_the_guard_now_names_every_privileged_field(field: str) -> None:
+    with pytest.raises(OraclePropagationError, match=field):
+        assert_no_oracle_fields({"details": {field: "x"}}, context="test")

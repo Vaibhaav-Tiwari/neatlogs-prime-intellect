@@ -396,6 +396,10 @@ def report(
     typer.echo(f"k                  : {matrix.k}")
     typer.echo(f"incident tasks (n) : {matrix.selection.incident_count}")
     typer.echo(f"provenance         : {matrix.data_provenance.kind.value}")
+    typer.echo(
+        "arm firewall       : "
+        + ("ran" if matrix.arm_provenance_firewall_ran else "SKIPPED (not the same as passed)")
+    )
     typer.echo(f"holdout lock       : {matrix.holdout_lock_digest[:16]}…")
     typer.echo("")
     for row in matrix.headline_table():

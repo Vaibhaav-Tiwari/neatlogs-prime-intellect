@@ -309,13 +309,24 @@ class ScenarioTaxonomy(NL2VFModel):
                 f"baselines produces counts that describe no agent and a saturation verdict "
                 f"that means nothing (SPEC.md §9.25)."
             )
-        ids = [banded.scenario_id for banded in self.scenarios]
-        duplicates = sorted({name for name in ids if ids.count(name) > 1})
+        unbanded = sorted(
+            banded.scenario_id for banded in self.scenarios if banded.summary.workload is None
+        )
+        if unbanded:
+            raise ValueError(
+                f"summaries for {unbanded} carry no workload. A summary's identity is "
+                f"(workload, scenario_id): without the workload, two workloads sharing a "
+                f"scenario name are indistinguishable and their episodes pool into one "
+                f"aggregate, moving the §9.25 saturation verdict. A missing workload is a "
+                f"defect, not a default."
+            )
+        ids = [(banded.summary.workload, banded.scenario_id) for banded in self.scenarios]
+        duplicates = sorted(f"{w}/{n}" for w, n in {i for i in ids if ids.count(i) > 1})
         if duplicates:
             raise ValueError(
                 f"ScenarioTaxonomy has more than one summary for {duplicates}; one scenario "
-                f"has one aggregate per baseline, and two would double-count it in every "
-                f"denominator derived from this taxonomy"
+                f"has one aggregate per (workload, baseline), and two would double-count it "
+                f"in every denominator derived from this taxonomy"
             )
         return self
 
@@ -366,17 +377,33 @@ class ScenarioTaxonomy(NL2VFModel):
         """The whole corpus grouped by band. Empty bands are present, with an empty list."""
         return {band: self.in_band(band) for band in ScenarioBand}
 
-    def band_of(self, scenario_id: str) -> ScenarioBand:
-        """The band of one scenario.
+    def band_of(self, scenario_id: str, workload: WorkloadId | None = None) -> ScenarioBand:
+        """The band of one scenario within one workload.
+
+        ``workload`` is optional only for a single-workload taxonomy. When the corpus spans
+        more than one it is required, because a bare scenario name is not an identity --
+        resolving it by name alone is how two workloads' episodes end up sharing a band.
 
         Raises:
-            TaxonomyError: if the scenario is not in the taxonomy. An unbanded scenario
-                cannot be assigned to any metric, and silently skipping it would shrink a
-                denominator without saying so.
+            TaxonomyError: if the scenario is not in the taxonomy, or if the name is
+                ambiguous across workloads and none was given. An unbanded scenario cannot be
+                assigned to any metric, and silently skipping it would shrink a denominator
+                without saying so.
         """
-        for banded in self.scenarios:
-            if banded.scenario_id == scenario_id:
-                return banded.band
+        matches = [
+            banded
+            for banded in self.scenarios
+            if banded.scenario_id == scenario_id
+            and (workload is None or banded.summary.workload is workload)
+        ]
+        if len(matches) == 1:
+            return matches[0].band
+        if len(matches) > 1:
+            raise TaxonomyError(
+                f"scenario {scenario_id!r} exists in more than one workload "
+                f"({sorted(str(m.summary.workload) for m in matches)}) and no workload was "
+                f"given, so it cannot be banded unambiguously. Pass the task's workload."
+            )
         raise TaxonomyError(
             f"scenario {scenario_id!r} has no baseline summary for {self.baseline_agent!r}, "
             f"so it cannot be banded. Every evaluated scenario needs baseline evidence: "
@@ -506,7 +533,15 @@ def summaries_from_episode_rows(
         rows: episode records, in any order.
         baseline_agent: the NAMED baseline to aggregate. Rows from any other agent are
             filtered out rather than pooled -- see the module docstring.
-        workload: stamped onto each summary when given.
+        workload: fallback for rows that do not carry their own ``workload``. Rows that do
+            are grouped by it, because the grouping key is ``(workload, scenario_name)``.
+
+    The grouping key is ``(workload, scenario_name)``, never the scenario name alone. Two
+    workloads sharing a scenario name would otherwise pool into one summary -- a ``k=5``
+    reliable incident and a ``k=5`` saturated scenario collapsing into one ``k=10`` unstable
+    discriminator, with the duplicate-seed guard silent because the seed ranges are disjoint.
+    That does not move a reported figure; it moves the §9.25 classification *underneath* every
+    figure, which is worse, because nothing downstream looks wrong.
 
     Raises:
         TaxonomyError: if a row carries no ``agent_id`` (a ``trace_class`` with no agent is
@@ -516,7 +551,7 @@ def summaries_from_episode_rows(
             scenario reports the same seed twice (which would inflate k, the denominator of
             every rate, and the evidence a saturation verdict rests on).
     """
-    grouped: dict[str, list[tuple[int, TraceClass]]] = {}
+    grouped: dict[tuple[WorkloadId, str], list[tuple[int, TraceClass]]] = {}
     seen_agents: set[str] = set()
     for index, row in enumerate(rows):
         agent = str(row.get("agent_id") or "").strip()
@@ -542,7 +577,17 @@ def summaries_from_episode_rows(
                 f"from `passed` alone, which does not distinguish an incident from a "
                 f"control regression"
             )
-        grouped.setdefault(name, []).append((int(row["seed"]), TraceClass(row["trace_class"])))
+        raw_workload = row.get("workload") or workload
+        if raw_workload is None:
+            raise TaxonomyError(
+                f"episode row {index} ({name}) has no workload, and none was supplied. The "
+                f"grouping key is (workload, scenario): two workloads that happen to share a "
+                f"scenario name would otherwise pool into one summary, doubling k and moving "
+                f"the §9.25 saturation verdict underneath every rate derived from it. A "
+                f"missing workload is a defect in the manifest, not a default to fill in."
+            )
+        key = (WorkloadId(raw_workload), name)
+        grouped.setdefault(key, []).append((int(row["seed"]), TraceClass(row["trace_class"])))
 
     if not grouped:
         raise TaxonomyError(
@@ -554,7 +599,9 @@ def summaries_from_episode_rows(
         )
 
     summaries: list[ScenarioBaselineSummary] = []
-    for name, episodes in sorted(grouped.items()):
+    for (row_workload, name), episodes in sorted(
+        grouped.items(), key=lambda item: (item[0][0].value, item[0][1])
+    ):
         seeds = [seed for seed, _ in episodes]
         if len(set(seeds)) != len(seeds):
             repeated = sorted({s for s in seeds if seeds.count(s) > 1})
@@ -571,7 +618,7 @@ def summaries_from_episode_rows(
                 baseline_agent=baseline_agent,
                 classes=[cls for _, cls in ordered],
                 seeds=[seed for seed, _ in ordered],
-                workload=workload,
+                workload=row_workload,
             )
         )
     return summaries

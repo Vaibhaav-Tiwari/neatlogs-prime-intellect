@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping, Sequence
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -173,13 +174,14 @@ def assert_no_oracle_fields(payload: Any, *, context: str) -> None:
     Raises:
         OraclePropagationError: naming the offending keys and where they were found.
     """
+    oracle_fields = _oracle_bearing_fields()
     offenders: list[str] = []
 
     def walk(node: Any, path: str) -> None:
         if isinstance(node, Mapping):
             for key, value in node.items():
                 here = f"{path}.{key}" if path else str(key)
-                if isinstance(key, str) and key in _ORACLE_BEARING_FIELDS:
+                if isinstance(key, str) and key in oracle_fields:
                     offenders.append(here)
                 walk(value, here)
         elif isinstance(node, list | tuple):
@@ -199,31 +201,52 @@ def assert_no_oracle_fields(payload: Any, *, context: str) -> None:
         )
 
 
-_ORACLE_BEARING_FIELDS: frozenset[str] = frozenset(
-    {
-        "expected_post_episode_state",
-        "actual_post_episode_state",
-        "ground_truth_report",
-        "rationale",
-        "expected_refunds",
-        "required_audit_actions",
-        "forbidden_audit_actions",
-        "must_call_tools",
-        "must_not_call_tools",
-        "expected_ticket_statuses",
-        "escalation_required",
-        "escalation_forbidden",
-        "world_snapshot",
-        "private_tests",
-    }
-)
-"""Known oracle-bearing episode fields, named so the guard's error can be specific.
+@cache
+def _oracle_bearing_fields() -> frozenset[str]:
+    """Field names the guard names in its error. **Imported, never restated.**
 
-This is a *detector*, not the policy. The policy is
-:data:`EPISODE_PROPAGATION_ALLOWLIST` -- an allowlist, which covers fields nobody has invented
-yet. This list exists only so :func:`assert_no_oracle_fields` can say which field leaked
-rather than that something did.
-"""
+    The canonical set is ``workloads.ops_sql_agent.episode.PRIVILEGED_MANIFEST_FIELDS``. It is
+    imported here rather than copied because a hand-copy of this particular list has already
+    cost the project real safety: the compiler kept one (fixed in #29), Gate 2B kept one whose
+    omission of ``trajectory`` let a planted worked solution through, and bench kept a third.
+    A list with a canonical home that three subsystems transcribe is a list that will disagree
+    with itself.
+
+    Unioned with the **nested** names the recursive walk looks for one level down --
+    ``rationale`` and the ``expected_refunds`` family live *inside* ``ground_truth_report``
+    and ``expected_post_episode_state`` rather than beside them, so they are not top-level
+    manifest fields and the canonical set correctly does not list them.
+
+    Imported lazily, and that is a workaround rather than a preference: the constant lives in
+    a module whose import pulls in 624 modules and ~400 ms of the Neatlogs SDK, OpenTelemetry
+    and httpx, to read a frozenset of strings. ``import bench`` must stay light enough that
+    ``nl2vf report --help`` does not drag in an OTel exporter. The real fix is for the
+    constant to live somewhere importable without the workload runtime -- a leaf module, or
+    ``nl2vf.contracts`` under invariant 7 -- but both files are owned elsewhere, so this is
+    reported rather than done.
+
+    This is a *detector*, not the policy. The policy is
+    :data:`EPISODE_PROPAGATION_ALLOWLIST` -- an allowlist, which covers fields nobody has
+    invented yet. This exists only so :func:`assert_no_oracle_fields` can say which field
+    leaked rather than that something did.
+    """
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    return PRIVILEGED_MANIFEST_FIELDS | frozenset(
+        {
+            "rationale",
+            "expected_refunds",
+            "required_audit_actions",
+            "forbidden_audit_actions",
+            "must_call_tools",
+            "must_not_call_tools",
+            "expected_ticket_statuses",
+            "escalation_required",
+            "escalation_forbidden",
+            "world_snapshot",
+            "private_tests",
+        }
+    )
 
 
 class HoldoutContaminationError(RuntimeError):
@@ -671,7 +694,7 @@ def resolve_selection(
 
     included_bands = policy.included_bands
     for task in sorted(tasks, key=lambda t: t.task_id):
-        band = taxonomy.band_of(task.scenario_id)
+        band = taxonomy.band_of(task.scenario_id, task.workload)
         if band is ScenarioBand.CONTROL:
             control.append(task.task_id)
             continue
