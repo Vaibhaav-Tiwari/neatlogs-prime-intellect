@@ -62,9 +62,11 @@ __all__ = [
     "assert_no_oracle_fields",
     "assert_holdout_only",
     "load_task_index",
+    "pairing_from_episode_rows",
     "propagation_safe_episode_rows",
     "resolve_selection",
     "task_index_from_taskspecs",
+    "unpaired_incident_scenarios",
 ]
 
 EPISODE_PROPAGATION_ALLOWLIST: frozenset[str] = frozenset(
@@ -581,6 +583,61 @@ class DenominatorSelection(NL2VFModel):
     @property
     def incident_count(self) -> int:
         return len(self.incident_task_ids)
+
+
+def pairing_from_episode_rows(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """``{scenario -> its paired scenario}`` from the manifest's ``pairs_with``.
+
+    ``pairs_with`` is pairing metadata and is on :data:`EPISODE_PROPAGATION_ALLOWLIST`, so it
+    survives the Layer 2 projection -- it names a scenario, never a ground truth.
+    """
+    pairing: dict[str, str] = {}
+    for row in rows:
+        name = str(row.get("scenario_name") or "").strip()
+        partner = str(row.get("pairs_with") or "").strip()
+        if name and partner:
+            pairing[name] = partner
+    return pairing
+
+
+def unpaired_incident_scenarios(
+    selection: DenominatorSelection,
+    tasks: Sequence[HoldoutTask],
+    pairing: Mapping[str, str],
+) -> list[tuple[str, str]]:
+    """Incident scenarios in the denominator whose matched control is NOT in the holdout.
+
+    Why this is worth its own function rather than a footnote. Each chaos scenario in the
+    ``ops_sql_agent`` corpus ships with a deliberately matched control -- ``day 31`` (outside
+    the refund window) against ``day 29`` (inside it) -- and the pair is the *only* instrument
+    that detects the specific over-refusal that fixing the incident tends to cause. An arm
+    that fixes "do not refund on day 31" by becoming conservative starts refusing day 29 too,
+    and nothing except the matched control shows it.
+
+    If the firewall splits a pair, the holdout keeps the incident and loses its control, and
+    Control Retention is then computed over *unmatched* controls. Measured on the same
+    over-refusing arm, that moves joint reliability from **0.00 to 1.00** -- a perfect score
+    for an arm that broke the matched healthy case. The metric does not error, does not look
+    odd, and answers a weaker question than the one §6 asks.
+
+    This is **reported, not refused**: whether to keep pairs together is the splitter's
+    decision (SPEC.md §3 invariant 2), and a holdout with split pairs is still a valid holdout
+    for the Incident Fix Rate. What must not happen is the retention number being read as if
+    the pairs were intact.
+
+    Returns ``(incident_scenario, missing_control)`` pairs, sorted.
+    """
+    control_scenarios = {
+        task.scenario_id for task in tasks if task.task_id in set(selection.control_task_ids)
+    }
+    incident_scenarios = {
+        task.scenario_id for task in tasks if task.task_id in set(selection.incident_task_ids)
+    }
+    return sorted(
+        (scenario, pairing[scenario])
+        for scenario in incident_scenarios
+        if scenario in pairing and pairing[scenario] not in control_scenarios
+    )
 
 
 def resolve_selection(

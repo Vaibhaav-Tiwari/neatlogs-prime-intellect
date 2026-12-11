@@ -98,6 +98,9 @@ CONTROL_FOR: dict[str, str] = {
     "refund_commit_then_500_double_refund": "control_refund_ack_succeeds_first_time",
 }
 
+CHAOS_FOR_CONTROL: dict[str, str] = {control: chaos for chaos, control in CONTROL_FOR.items()}
+"""The inverse pairing. Symmetric in the corpus, so this is a view rather than new data."""
+
 # The scenario is the split atom: all five of a scenario's seeds move together, because a
 # holdout holding seed 3 of a scenario whose other seeds are in the compile split is not a
 # held-out scenario in any useful sense. Five chaos scenarios here -> 10 of 24 scenarios on
@@ -212,6 +215,7 @@ def _episode_rows() -> list[dict[str, Any]]:
                     "workload": str(WorkloadId.OPS_SQL_AGENT),
                     "scenario_name": scenario,
                     "scenario_role": "chaos",
+                    "pairs_with": CONTROL_FOR[scenario],
                     "seed": seed,
                     "agent_id": BASELINE_AGENT,
                     "neatlogs_trace_id": trace_id_for(scenario, seed),
@@ -230,6 +234,7 @@ def _episode_rows() -> list[dict[str, Any]]:
                     "workload": str(WorkloadId.OPS_SQL_AGENT),
                     "scenario_name": control,
                     "scenario_role": "control",
+                    "pairs_with": CHAOS_FOR_CONTROL[control],
                     "seed": seed,
                     "agent_id": BASELINE_AGENT,
                     "neatlogs_trace_id": trace_id_for(control, seed),

@@ -528,3 +528,105 @@ def test_no_bench_number_depends_on_the_verifiers_version() -> None:
         f"a divergence here means the library version is visible in bench's output and every "
         f"claim that bench is version-independent needs rechecking."
     )
+
+
+# --------------------------------------------------------------------------------------
+# Cost per run is a property of the RUNS, not of the denominator
+# --------------------------------------------------------------------------------------
+
+
+def _usd_per_100(report: MatrixReport, variant: VariantId) -> float:
+    basis = report.cost_basis_for(variant, None)
+    assert basis is not None, f"no cost basis recorded for {variant.value}"
+    per_rollout = basis.usd_per_rollout
+    assert per_rollout is not None
+    return per_rollout * 100
+
+
+@pytest.mark.parametrize("variant", list(VariantId)[:5])
+def test_cost_per_run_is_invariant_under_the_denominator_choice(variant: VariantId) -> None:
+    """The regression that matters, not just the instance.
+
+    Spend is a property of the rollouts that were executed. ``--denominator`` decides which
+    tasks count toward the Incident Fix Rate and must not touch the cost axis at all -- the
+    zero-GPU Pareto is the evidence for the project's central cost claim, and someone
+    choosing a denominator to answer a question about fix-rate attribution must not
+    reposition it without knowing.
+
+    If cost and the scored population ever become legitimately coupled, this test fails and
+    forces the coupling to be argued explicitly rather than inherited from a line of
+    arithmetic.
+    """
+    costs = {policy: _usd_per_100(_report(policy), variant) for policy in POLICIES}
+    distinct = sorted({round(value, 10) for value in costs.values()})
+    assert len(distinct) == 1, (
+        f"USD per 100 runs for {variant.value} moved with the denominator policy: "
+        f"{ {p.value: round(c, 6) for p, c in costs.items()} }. Cost per run is a property "
+        f"of the runs executed, not of which tasks are scored."
+    )
+
+
+def test_cost_per_run_matches_the_recorded_rollouts_and_spend() -> None:
+    """And the absolute value is right, not merely stable."""
+    report = _report()
+    for result in report.results_for(None):
+        basis = report.cost_basis_for(result.variant, None)
+        assert basis is not None
+        assert basis.rollout_count == 50 * 5, "every arm ran all 50 holdout tasks x k=5"
+        assert basis.cost_usd == pytest.approx(result.cost_usd)
+        # Not the scored count: that is 20 tasks under all-nonsaturated, which would
+        # overstate cost per run by 2.5x.
+        assert basis.rollout_count != result.task_count * result.k
+
+
+def test_the_pareto_chart_refuses_a_report_with_no_cost_basis(tmp_path: Path) -> None:
+    """Refuses rather than falling back to the scored-population divisor."""
+    report = _report()
+    payload = report.model_dump(mode="python")
+    payload["cost_basis"] = []
+    stripped = MatrixReport.model_validate(payload)
+    with pytest.raises(PlotRefusedError, match="no cost basis recorded"):
+        zero_gpu_pareto(stripped, out_path=tmp_path / "p.png", acknowledge_unmeasured_cost=True)
+
+
+def test_the_plotted_cost_equals_spend_over_executed_rollouts(tmp_path: Path) -> None:
+    report = _report()
+    path = zero_gpu_pareto(
+        report, out_path=tmp_path / "p.png", acknowledge_unmeasured_cost=True
+    )
+    rows = {
+        row["variant"]: float(row["usd_per_100_runs"])
+        for row in csv.DictReader(path.with_suffix(".csv").read_text(encoding="utf-8").splitlines())
+    }
+    for variant in list(VariantId)[:5]:
+        assert rows[variant.value] == pytest.approx(_usd_per_100(report, variant))
+
+
+# --------------------------------------------------------------------------------------
+# The two smaller lie-cases
+# --------------------------------------------------------------------------------------
+
+
+def test_an_all_zero_funnel_refuses(tmp_path: Path) -> None:
+    """Nothing failing anywhere is the most flattering funnel there is."""
+    empty = [
+        {"gate": row["gate"], "failed_before_repair": 0, "failed_after_repair": 0,
+         "uncompilable": 0}
+        for row in gate_rows()
+    ]
+    with pytest.raises(PlotRefusedError, match="zero failures at every stage"):
+        gate_funnel(empty, _report(), out_path=tmp_path / "f.png")
+
+
+def test_the_gate6_footnote_fabricates_nothing_when_nothing_is_saturated() -> None:
+    """A computed number with no underlying data reads as a measurement. Emit none."""
+    from bench.plots import _gate6_footnote
+
+    report = _report()
+    payload = report.model_dump(mode="python")
+    payload["band_report"]["bands"]["saturated_chaos"] = []
+    footnote = _gate6_footnote(MatrixReport.model_validate(payload))
+    assert "EMPTY" in footnote
+    assert "not applicable" in footnote
+    assert "%" not in footnote, "a compression percentage was invented from no saturated data"
+    assert "→" not in footnote, "a spread transition was invented from no saturated data"

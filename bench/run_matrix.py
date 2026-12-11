@@ -64,8 +64,10 @@ from bench.holdout import (
     assert_holdout_only,
     assert_no_oracle_fields,
     load_task_index,
+    pairing_from_episode_rows,
     propagation_safe_episode_rows,
     resolve_selection,
+    unpaired_incident_scenarios,
 )
 from bench.metrics import (
     DEFAULT_PASS_THRESHOLD,
@@ -74,6 +76,7 @@ from bench.metrics import (
     aggregate_variant,
     arms_present,
     assert_grid_aligned,
+    cost_basis,
     index_rollouts,
     joint_reliability,
     resilience_regressions,
@@ -97,6 +100,7 @@ from nl2vf.contracts import (
 from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH, load_holdout_lock
 
 __all__ = [
+    "CostBasis",
     "DataProvenance",
     "MatrixReport",
     "ProvenanceKind",
@@ -160,6 +164,27 @@ class DataProvenance(NL2VFModel):
         return self.kind is not ProvenanceKind.SYNTHETIC_FIXTURE
 
 
+class CostBasis(NL2VFModel):
+    """Rollouts executed and USD spent, per arm per slice. The cost axis's real divisor.
+
+    Spend is a property of the runs that were executed, so it is recorded against the runs --
+    not reconstructed from the scored task count, which would make "USD per 100 holdout runs"
+    move with the ``--denominator`` choice. ``VariantResult`` has nowhere to carry a rollout
+    count (it is a frozen contract), so the pair lives here.
+    """
+
+    schema_version: str = SCHEMA_VERSION
+    variant: VariantId
+    workload: WorkloadId | None = None
+    rollout_count: int = Field(ge=0)
+    cost_usd: float = Field(ge=0.0)
+
+    @property
+    def usd_per_rollout(self) -> float | None:
+        """``None`` when nothing ran -- never 0.0, which would plot as free."""
+        return self.cost_usd / self.rollout_count if self.rollout_count else None
+
+
 class MissingArm(NL2VFModel):
     """An arm §6 requires that did not run, and why. Never silently omitted."""
 
@@ -187,10 +212,20 @@ class MatrixReport(NL2VFModel):
     band_report: dict[str, Any]
     selection: DenominatorSelection
     arm_results: list[VariantResult] = Field(min_length=1)
+    cost_basis: list[CostBasis] = Field(default_factory=list)
     oracle: OracleCeilingReport | None = None
     chaos_resilience: dict[str, Any] = Field(default_factory=dict)
     arm_provenance: list[ArmProvenance] = Field(default_factory=list)
     missing_arms: list[MissingArm] = Field(default_factory=list)
+    unpaired_incident_scenarios: list[list[str]] = Field(
+        default_factory=list,
+        description=(
+            "[incident_scenario, missing_control] pairs the firewall split across the "
+            "holdout. The matched control is the only instrument that detects the "
+            "over-refusal that fixing the incident tends to cause, so retention measured "
+            "without it answers a weaker question (SPEC.md §6 metric 2)."
+        ),
+    )
     variant_registry: dict[str, Any] = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
 
@@ -216,6 +251,13 @@ class MatrixReport(NL2VFModel):
                 f"(SPEC.md §3 invariant 3, §6)."
             )
         return self
+
+    def cost_basis_for(self, variant: VariantId, workload: WorkloadId | None) -> CostBasis | None:
+        """The recorded cost basis for one arm and slice, or ``None`` if it was not recorded."""
+        for basis in self.cost_basis:
+            if basis.variant is variant and basis.workload == workload:
+                return basis
+        return None
 
     def results_for(self, workload: WorkloadId | None) -> list[VariantResult]:
         """Arm rows for one workload, or the combined rows when ``workload`` is ``None``."""
@@ -291,32 +333,64 @@ def _results_for_population(
     workload: WorkloadId | None,
     k: int,
     allow_thin_k: bool,
-) -> list[VariantResult]:
-    """Aggregate every present arm over one workload slice (or the combined set)."""
+) -> tuple[list[VariantResult], list[CostBasis]]:
+    """Aggregate every present arm over one workload slice (or the combined set).
+
+    The **scored** population and the **cost** population are computed separately and
+    deliberately differ: the scored one is whatever ``--denominator`` admits, the cost one is
+    every task whose rollouts this slice paid for. Keeping them apart is what makes
+    cost-per-run invariant under the denominator choice.
+    """
     if workload is None:
         incident = list(selection.incident_task_ids)
         control = list(selection.control_task_ids)
+        paid_for = sorted(
+            {
+                task
+                for task in (
+                    *selection.incident_task_ids,
+                    *selection.control_task_ids,
+                    *selection.chaos_resilience_task_ids,
+                    *selection.control_regression_task_ids,
+                    *(t for group in selection.excluded.values() for t in group),
+                )
+            }
+        )
     else:
         in_workload = {t.task_id for t in tasks if t.workload is workload}
         incident = [t for t in selection.incident_task_ids if t in in_workload]
         control = [t for t in selection.control_task_ids if t in in_workload]
+        paid_for = sorted(in_workload)
     if not incident or not control:
         # A workload with no incidents or no controls cannot carry the §6 metric pair. Skipped
         # with a note by the caller rather than reported as a partial row, which would plot.
-        return []
+        return [], []
 
-    return [
-        aggregate_variant(
-            index,
-            variant=variant,
-            incident_task_ids=incident,
-            control_task_ids=control,
-            k=k,
-            workload=workload,
-            allow_thin_k=allow_thin_k,
+    results: list[VariantResult] = []
+    bases: list[CostBasis] = []
+    for variant in arms_present(index):
+        results.append(
+            aggregate_variant(
+                index,
+                variant=variant,
+                incident_task_ids=incident,
+                control_task_ids=control,
+                k=k,
+                cost_task_ids=paid_for,
+                workload=workload,
+                allow_thin_k=allow_thin_k,
+            )
         )
-        for variant in arms_present(index)
-    ]
+        rollout_count, spent = cost_basis(index, variant=variant, task_ids=paid_for)
+        bases.append(
+            CostBasis(
+                variant=variant,
+                workload=workload,
+                rollout_count=rollout_count,
+                cost_usd=spent,
+            )
+        )
+    return results, bases
 
 
 def evaluate_matrix(
@@ -390,7 +464,28 @@ def evaluate_matrix(
     assert_grid_aligned(index, task_ids=evaluated)
 
     notes = list(selection.notes)
-    arm_results = _results_for_population(
+
+    pairing = pairing_from_episode_rows(safe_rows)
+    unpaired = unpaired_incident_scenarios(selection, tasks, pairing)
+    if unpaired:
+        detail = ", ".join(f"{incident} (missing {control})" for incident, control in unpaired)
+        notes.append(
+            f"{len(unpaired)} incident scenario(s) in the denominator have NO matched control "
+            f"on this holdout -- {detail}. The paired control is the only instrument that "
+            f"detects the over-refusal that fixing the incident tends to cause (fix 'do not "
+            f"refund on day 31' by becoming conservative and day 29 starts failing too), so "
+            f"Control Retention here is measured over unmatched controls and answers a "
+            f"weaker question than SPEC.md §6 metric 2 asks. Measured on the same "
+            f"over-refusing arm, losing the pair moves joint reliability from 0.00 to 1.00. "
+            f"Reported, not refused: pairing is the splitter's decision (invariant 2)."
+        )
+    elif pairing:
+        notes.append(
+            "every incident scenario in the denominator has its matched control on the same "
+            "side of the firewall, so §6 metric 2 measures the over-refusal it is meant to."
+        )
+
+    arm_results, bases = _results_for_population(
         index,
         tasks=tasks,
         selection=selection,
@@ -399,7 +494,7 @@ def evaluate_matrix(
         allow_thin_k=allow_thin_k,
     )
     for workload in sorted({t.workload for t in tasks}, key=lambda w: w.value):
-        per_workload = _results_for_population(
+        per_workload, per_workload_bases = _results_for_population(
             index,
             tasks=tasks,
             selection=selection,
@@ -409,6 +504,7 @@ def evaluate_matrix(
         )
         if per_workload:
             arm_results.extend(per_workload)
+            bases.extend(per_workload_bases)
         else:
             notes.append(
                 f"workload {workload.value!r} has no complete incident+control pair in the "
@@ -469,12 +565,14 @@ def evaluate_matrix(
         band_report=taxonomy.band_report(),
         selection=selection,
         arm_results=arm_results,
+        cost_basis=bases,
         oracle=oracle,
         chaos_resilience=resilience_regressions(
             index, task_ids=selection.chaos_resilience_task_ids
         ),
         arm_provenance=arm_provenance,
         missing_arms=missing,
+        unpaired_incident_scenarios=[list(pair) for pair in unpaired],
         variant_registry=registry.describe() if registry is not None else {},
         notes=notes,
     )

@@ -387,3 +387,98 @@ def test_a_task_whose_scenario_has_no_baseline_evidence_raises() -> None:
 def test_a_lock_sealed_over_nothing_cannot_be_written(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         write_holdout_lock([], tmp_path / "lock.json")
+
+
+# --------------------------------------------------------------------------------------
+# Chaos/control pairing across the firewall
+# --------------------------------------------------------------------------------------
+
+
+def test_the_fixture_split_keeps_every_pair_together() -> None:
+    from bench.holdout import pairing_from_episode_rows, unpaired_incident_scenarios
+    from tests.bench_fixtures import episode_rows
+
+    pairing = pairing_from_episode_rows(episode_rows())
+    assert pairing["refund_window_boundary_day_31"] == "control_refund_window_boundary_day_29"
+    selection = resolve_selection(task_rows(), taxonomy(), DenominatorPolicy.ALL_NONSATURATED)
+    assert unpaired_incident_scenarios(selection, task_rows(), pairing) == []
+
+
+def test_splitting_a_pair_is_detected_and_named() -> None:
+    """Reported, not refused: pairing is the splitter's decision, but it must be visible."""
+    from bench.holdout import pairing_from_episode_rows, unpaired_incident_scenarios
+    from tests.bench_fixtures import episode_rows
+
+    pairing = pairing_from_episode_rows(episode_rows())
+    # Drop the matched control for one holdout incident, as a split pair would.
+    broken = [
+        t for t in task_rows() if t.scenario_id != "control_refund_window_boundary_day_29"
+    ]
+    selection = resolve_selection(broken, taxonomy(), DenominatorPolicy.ALL_NONSATURATED)
+    unpaired = unpaired_incident_scenarios(selection, broken, pairing)
+    assert unpaired == [
+        ("refund_window_boundary_day_31", "control_refund_window_boundary_day_29")
+    ]
+
+
+def test_losing_the_matched_control_hides_over_refusal_entirely() -> None:
+    """Why the pairing note exists, measured rather than argued.
+
+    The same over-refusing arm -- one that fixes 'do not refund on day 31' by becoming
+    conservative, and so starts failing the matched day-29 control -- scores joint
+    reliability 0.00 when the pair is intact and 1.00 when the firewall split it.
+    """
+    from bench.metrics import aggregate_variant, index_rollouts
+    from bench.taxonomy import summaries_from_episode_rows
+    from tests.bench_fixtures import (
+        chaos_scenario_rows,
+        control_scenario_rows,
+        trials,
+    )
+
+    chaos = "refund_window_boundary_day_31"
+    matched = "control_refund_window_boundary_day_29"
+    unrelated = "control_clean_refund_physical_us"
+
+    rows = (
+        chaos_scenario_rows(chaos, passes=0)
+        + control_scenario_rows(matched)
+        + control_scenario_rows(unrelated)
+    )
+    tax = ScenarioTaxonomy.from_summaries(
+        summaries_from_episode_rows(rows, baseline_agent=BASELINE_AGENT)
+    )
+
+    scores = {}
+    for label, control in (("paired", matched), ("split", unrelated)):
+        tasks = [
+            holdout_task(scenario=chaos, seed=1000 + i, trace_class=TraceClass.INCIDENT)
+            for i in range(5)
+        ] + [
+            holdout_task(scenario=control, seed=1000 + i, trace_class=TraceClass.CONTROL_PASS)
+            for i in range(5)
+        ]
+        rollouts = []
+        for i in range(5):
+            rollouts += trials(
+                variant=VariantId.B3, task_id=f"task.{chaos}.s{1000 + i}", bits=[True] * 5
+            )
+            over_refuses = control == matched
+            rollouts += trials(
+                variant=VariantId.B3,
+                task_id=f"task.{control}.s{1000 + i}",
+                bits=[False] * 5 if over_refuses else [True] * 5,
+            )
+        selection = resolve_selection(tasks, tax, DenominatorPolicy.RELIABLE_ONLY)
+        result = aggregate_variant(
+            index_rollouts(rollouts, k=5),
+            variant=VariantId.B3,
+            incident_task_ids=selection.incident_task_ids,
+            control_task_ids=selection.control_task_ids,
+            k=5,
+            cost_task_ids=[t.task_id for t in tasks],
+        )
+        scores[label] = result.pass_pow_k * (result.control_retention_pass_pow_k or 0.0)
+
+    assert scores["paired"] == 0.0, "the matched control must catch the over-refusal"
+    assert scores["split"] == 1.0, "losing the pair hands the same arm a perfect score"

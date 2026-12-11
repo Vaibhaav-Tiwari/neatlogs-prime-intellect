@@ -63,6 +63,7 @@ __all__ = [
     "aggregate_variant",
     "arms_present",
     "assert_grid_aligned",
+    "cost_basis",
     "index_rollouts",
     "joint_reliability",
     "resilience_regressions",
@@ -360,6 +361,49 @@ def task_metrics(
     )
 
 
+def _cost_and_latency(
+    index: dict[tuple[VariantId, str], TrialSet],
+    *,
+    variant: VariantId,
+    task_ids: Sequence[str] | None,
+) -> tuple[int, float, float, set[int]]:
+    """Rollouts executed, USD spent, mean latency and harness revisions for one arm."""
+    if task_ids is None:
+        own = [trial_set for (arm, _task), trial_set in index.items() if arm is variant]
+    else:
+        own = [index[(variant, task)] for task in task_ids if (variant, task) in index]
+    rollout_count = sum(trial_set.k for trial_set in own)
+    total_cost = sum(trial_set.cost_usd for trial_set in own)
+    mean_latency = (
+        sum(trial_set.latency_ms_total for trial_set in own) / rollout_count
+        if rollout_count
+        else 0.0
+    )
+    harness_versions = {trial.harness_version for trial_set in own for trial in trial_set.trials}
+    return rollout_count, total_cost, mean_latency, harness_versions
+
+
+def cost_basis(
+    index: dict[tuple[VariantId, str], TrialSet],
+    *,
+    variant: VariantId,
+    task_ids: Sequence[str] | None = None,
+) -> tuple[int, float]:
+    """``(rollouts_executed, usd_spent)`` for one arm over ``task_ids``.
+
+    The pair that makes cost-per-run computable **without** reference to the scored
+    population. :class:`nl2vf.contracts.VariantResult` carries the total spend but not the
+    rollout count that produced it, and reconstructing the count from the scored task count
+    is exactly the mistake this function exists to remove: it makes the cost axis move with
+    the ``--denominator`` choice. :class:`bench.run_matrix.MatrixReport` records this pair per
+    arm so :mod:`bench.plots` divides by the right number.
+    """
+    rollout_count, total_cost, _latency, _versions = _cost_and_latency(
+        index, variant=variant, task_ids=task_ids
+    )
+    return rollout_count, total_cost
+
+
 def aggregate_variant(
     index: dict[tuple[VariantId, str], TrialSet],
     *,
@@ -367,16 +411,24 @@ def aggregate_variant(
     incident_task_ids: Sequence[str],
     control_task_ids: Sequence[str],
     k: int,
+    cost_task_ids: Sequence[str] | None = None,
     workload: WorkloadId | None = None,
     allow_thin_k: bool = False,
 ) -> VariantResult:
     """Aggregate one arm into the §6 :class:`nl2vf.contracts.VariantResult` row.
 
-    ``cost_usd`` is the **total** spent on every rollout of this arm that appears in the
-    index -- incidents, controls and resilience checks alike, because that is what the run
-    cost. ``latency_ms`` is the **mean per rollout**, matching the contract's field
-    description. The two have deliberately different shapes and are easy to swap, so they are
-    computed here once rather than at each call site.
+    ``cost_usd`` is the **total** spent on the rollouts named by ``cost_task_ids``, and
+    ``latency_ms`` is their **mean per rollout**. The two have deliberately different shapes
+    and are easy to swap, so they are computed here once rather than at each call site.
+
+    ``cost_task_ids`` is explicit rather than implied, and that is the whole point. Spend is a
+    property of the **runs that were executed** -- it has nothing to do with which tasks count
+    toward the Incident Fix Rate. Deriving the cost basis from the scored population instead
+    (``task_count * k``) couples the zero-GPU cost axis to the ``--denominator`` choice, so a
+    methodology decision about fix-rate attribution would silently reposition the cost Pareto.
+    Pass every task whose rollouts this arm actually paid for -- incidents, controls and
+    resilience checks for the slice being reported. ``None`` means every task of this arm in
+    the index, which is correct only for the combined figure.
 
     ``uses_privileged_ground_truth`` is always ``False``: this function aggregates arms. The
     oracle ceiling is built by :func:`bench.oracle.oracle_ceiling`, which is the only place
@@ -407,15 +459,9 @@ def aggregate_variant(
     )
     control = task_metrics(index, variant=variant, task_ids=control_task_ids, population="control")
 
-    own = [trial_set for (arm, _task), trial_set in index.items() if arm is variant]
-    rollout_count = sum(trial_set.k for trial_set in own)
-    total_cost = sum(trial_set.cost_usd for trial_set in own)
-    mean_latency = (
-        sum(trial_set.latency_ms_total for trial_set in own) / rollout_count
-        if rollout_count
-        else 0.0
+    rollout_count, total_cost, mean_latency, harness_versions = _cost_and_latency(
+        index, variant=variant, task_ids=cost_task_ids
     )
-    harness_versions = {trial.harness_version for trial_set in own for trial in trial_set.trials}
 
     return VariantResult(
         variant=variant,

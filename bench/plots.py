@@ -542,14 +542,37 @@ def _save(
 
 
 def _gate6_footnote(report: MatrixReport) -> str:
-    """Gate 6's saturated bucket, with the arithmetic that justifies the §9.25 exclusion."""
+    """Gate 6's saturated bucket, with the arithmetic that justifies the §9.25 exclusion.
+
+    When nothing is saturated the footnote says so and stops. It does **not** compute the
+    compression figure from a substituted ``saturated=1``: a number with no underlying data
+    is worse than a blank, because a reader has no way to tell it apart from a measurement,
+    and this particular number is the stated justification for a denominator rule.
+    """
     bands = report.band_report.get("bands", {}) if isinstance(report.band_report, dict) else {}
     saturated = bands.get("saturated_chaos", [])
     unstable = bands.get("unstable_discriminator", [])
-    broken = max(len(bands.get("reliable_incident", [])) + len(unstable), 1)
-    rates = [r.pass_pow_k for r in report.results_for(None)] or [0.0, 1.0]
+    broken = len(bands.get("reliable_incident", [])) + len(unstable)
+    rates = [r.pass_pow_k for r in report.results_for(None)]
+
+    if not saturated:
+        return (
+            "Gate 6 saturated bucket: EMPTY — no chaos scenario was passed by the baseline on "
+            "all k seeds, so the SPEC.md §9.25 exclusion applies to nothing on this split and "
+            "the Incident Fix Rate denominator is unaffected. Compression figure not "
+            "applicable: there is nothing to compress."
+        )
+    if broken == 0 or len(rates) < 2:
+        return (
+            f"Gate 6 saturated bucket: {len(saturated)} chaos scenario(s) the baseline passes "
+            f"on all k seeds — excluded from the Incident Fix Rate denominator, kept as "
+            f"chaos-resilience regression checks (SPEC.md §9.25). Compression figure not "
+            f"applicable: it needs a non-empty denominator and at least two arms to compare "
+            f"({broken} non-saturated scenario(s), {len(rates)} arm(s) present)."
+        )
+
     demo = illustrate_saturation_compression(
-        broken=broken, saturated=max(len(saturated), 1), arm_fix_rates=rates
+        broken=broken, saturated=len(saturated), arm_fix_rates=rates
     )
     text = (
         f"Gate 6 saturated bucket: {len(saturated)} chaos scenario(s) the baseline passes on "
@@ -605,6 +628,7 @@ def gate_funnel(
     if unknown:
         raise PlotRefusedError(f"unknown gate id(s) {unknown}; expected {expected}")
 
+
     series = ("failed_before_repair", "failed_after_repair", "uncompilable")
     labels = ("Failed before repair", "Failed after repair", "Genuinely uncompilable")
     for gate in expected:
@@ -616,6 +640,15 @@ def gate_funnel(
                 f"after-repair ⊆ before-repair); a violation means they are not the funnel "
                 f"they are labelled as."
             )
+    if not any(int(by_gate[gate][key]) for gate in expected for key in series):
+        raise PlotRefusedError(
+            "every gate reports zero failures at every stage. A funnel in which nothing "
+            "failed anywhere is the single most flattering artefact this chart can produce, "
+            "and the overwhelmingly likelier cause is that the gauntlet did not run, did not "
+            "discriminate, or was handed an empty taskset -- the same shape as an `audit` "
+            "that exits 0 on an empty directory. If the gates genuinely passed everything, "
+            "that is a finding to state in words, not a chart of seven empty groups."
+        )
 
     theme = ChartTheme.for_mode(mode)
     plt = _pyplot(theme)
@@ -801,8 +834,31 @@ def zero_gpu_pareto(
         )
 
     def usd_per_100(result: VariantResult) -> float:
-        rollouts = result.task_count * result.k
-        return (result.cost_usd / rollouts) * ROLLOUTS_PER_COST_UNIT if rollouts else 0.0
+        """Spend per 100 executed rollouts, from the recorded cost basis.
+
+        Divides by the rollouts that were **actually executed**, never by the scored task
+        count. The scored count depends on ``--denominator``, so using it here would let a
+        methodology decision about fix-rate attribution silently reposition this axis -- and
+        this is the evidence for the project's central zero-GPU cost claim.
+        """
+        basis = report.cost_basis_for(result.variant, workload)
+        if basis is None:
+            raise PlotRefusedError(
+                f"no cost basis recorded for variant {result.variant.value} / workload "
+                f"{workload!r}, so USD per {ROLLOUTS_PER_COST_UNIT} runs cannot be computed "
+                f"from the rollouts that were executed. Refusing to fall back to "
+                f"task_count * k: that divisor is the SCORED population, which moves with "
+                f"the --denominator choice, so the cost axis would silently depend on a "
+                f"decision about fix-rate attribution. Re-run bench.run_matrix to produce a "
+                f"report carrying cost_basis."
+            )
+        per_rollout = basis.usd_per_rollout
+        if per_rollout is None:
+            raise PlotRefusedError(
+                f"variant {result.variant.value} has a cost basis of zero rollouts, so it "
+                f"cannot be placed on the cost axis. An arm at $0 reads as free."
+            )
+        return per_rollout * ROLLOUTS_PER_COST_UNIT
 
     points = [(result, usd_per_100(result), joint_reliability(result)) for result in results]
 
