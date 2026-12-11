@@ -16,12 +16,13 @@ import json
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
-from nl2vf.cli import app
 from nl2vf.harness import dump_harness_spec, load_harness_spec
 
-runner = CliRunner()
+# Invocation goes through the `cli` fixture, which carries both defences from
+# docs/PREFLIGHT.md §12.7b: `NO_COLOR=1` on the runner and a normaliser on the output. CI sets
+# `FORCE_COLOR`, Rich then styles the text, and a substring match against rendered output
+# tests the renderer rather than the behaviour.
 
 
 CLUSTER: tuple[str, ...] = (
@@ -54,15 +55,10 @@ def cli_lock(tmp_path: Path) -> Path:
     return path
 
 
-def _invoke(args: list[str]):
-    return runner.invoke(app, args, catch_exceptions=False)
-
-
-def test_optimize_refuses_the_manual_mode(cli_lock: Path, tmp_path: Path) -> None:
+def test_optimize_refuses_the_manual_mode(cli_lock: Path, tmp_path: Path, cli) -> None:
     """``manual`` is the provenance of a hand edit, not an optimizer that can be run."""
     with pytest.raises(ValueError, match="does not name an optimizer"):
-        runner.invoke(
-            app,
+        cli.invoke(
             [
                 "optimize",
                 "--mode",
@@ -76,10 +72,9 @@ def test_optimize_refuses_the_manual_mode(cli_lock: Path, tmp_path: Path) -> Non
         )
 
 
-def test_optimize_refuses_an_unknown_agent(cli_lock: Path, tmp_path: Path) -> None:
+def test_optimize_refuses_an_unknown_agent(cli_lock: Path, tmp_path: Path, cli) -> None:
     with pytest.raises(ValueError, match="--agent"):
-        runner.invoke(
-            app,
+        cli.invoke(
             [
                 "optimize",
                 "--mode",
@@ -96,7 +91,7 @@ def test_optimize_refuses_an_unknown_agent(cli_lock: Path, tmp_path: Path) -> No
 
 
 def test_b3_through_the_cli_writes_the_harness_and_logs_the_iteration(
-    cli_lock: Path, tmp_path: Path
+    cli_lock: Path, tmp_path: Path, cli
 ) -> None:
     """The end-to-end path: flags in, mutated artifact and a log entry out.
 
@@ -107,7 +102,7 @@ def test_b3_through_the_cli_writes_the_harness_and_logs_the_iteration(
     dump_harness_spec(load_harness_spec(), spec_path)
     log_path = tmp_path / "iterations.jsonl"
 
-    result = _invoke(
+    result = cli.invoke(
         [
             "optimize",
             "--mode",
@@ -131,12 +126,12 @@ def test_b3_through_the_cli_writes_the_harness_and_logs_the_iteration(
             *CLUSTER_FLAGS,
         ]
     )
-    assert result.exit_code == 0, result.output
-    assert "admitted 4 compile-split task(s)" in result.output
-    assert "2 chaos / 2 control" in result.output
-    assert "logged iteration to" in result.output
+    assert result.exit_code == 0, cli.text(result.output)
+    assert "admitted 4 compile-split task(s)" in cli.text(result.output)
+    assert "2 chaos / 2 control" in cli.text(result.output)
+    assert "logged iteration to" in cli.text(result.output)
     # The free path must stay free, so the ceiling is never touched.
-    assert "spend: $0.0000" in result.output
+    assert "spend: $0.0000" in cli.text(result.output)
 
     records = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
     assert len(records) == 1
@@ -150,7 +145,7 @@ def test_b3_through_the_cli_writes_the_harness_and_logs_the_iteration(
 
 
 def test_the_logged_counterevidence_names_a_concrete_failure(
-    cli_lock: Path, tmp_path: Path
+    cli_lock: Path, tmp_path: Path, cli
 ) -> None:
     """§7 rule 3 asks for a concrete failing case, and the contract rejects non-answers.
 
@@ -159,7 +154,7 @@ def test_the_logged_counterevidence_names_a_concrete_failure(
     """
     log_path = tmp_path / "iterations.jsonl"
     spec_path = dump_harness_spec(load_harness_spec(), tmp_path / "spec.yaml")
-    result = _invoke(
+    result = cli.invoke(
         [
             "optimize",
             "--mode",
@@ -179,7 +174,7 @@ def test_the_logged_counterevidence_names_a_concrete_failure(
             *CLUSTER_FLAGS,
         ]
     )
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 0, cli.text(result.output)
     record = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
     counter = record["counterevidence"]
     assert "INSENSITIVE" in counter or "rejected" in counter
@@ -187,14 +182,14 @@ def test_the_logged_counterevidence_names_a_concrete_failure(
 
 
 def test_b4_through_the_cli_states_that_it_writes_no_harness(
-    cli_lock: Path, tmp_path: Path
+    cli_lock: Path, tmp_path: Path, cli
 ) -> None:
     """B4 is test-time scaling: no surface mutates, so there is nothing to serialize.
 
     Said explicitly, because "B4 produced no writeback" would otherwise read as a gap.
     """
     log_path = tmp_path / "iterations.jsonl"
-    result = _invoke(
+    result = cli.invoke(
         [
             "optimize",
             "--mode",
@@ -212,15 +207,15 @@ def test_b4_through_the_cli_states_that_it_writes_no_harness(
             *CLUSTER_FLAGS,
         ]
     )
-    assert result.exit_code == 0, result.output
-    assert "DEGENERATE" in result.output
+    assert result.exit_code == 0, cli.text(result.output)
+    assert "DEGENERATE" in cli.text(result.output)
     record = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
     assert record["details"]["writeback"] is None
     assert "test-time scaling" in record["details"]["writeback_note"]
     assert record["details"]["oracle_uses_privileged_ground_truth"] is True
 
 
-def test_export_rl_through_the_cli(tmp_path: Path) -> None:
+def test_export_rl_through_the_cli(tmp_path: Path, cli) -> None:
     import shutil
 
     template = Path(__file__).resolve().parents[2] / "docs" / "preflight_outputs" / (
@@ -232,28 +227,28 @@ def test_export_rl_through_the_cli(tmp_path: Path) -> None:
     for name in ("__init__.py", "taskset.py"):
         shutil.copy(template / name, module / name)
 
-    result = _invoke(
+    result = cli.invoke(
         ["export-rl", str(package), "--out", str(tmp_path / "rl"), "--package-hub"]
     )
-    assert result.exit_code == 0, result.output
-    assert "nl2vf-preflight-demo: ok" in result.output
+    assert result.exit_code == 0, cli.text(result.output)
+    assert "nl2vf-preflight-demo: ok" in cli.text(result.output)
     assert (tmp_path / "rl" / "rl.toml").is_file()
-    assert "uploaded" in result.output
+    assert "uploaded" in cli.text(result.output)
 
 
-def test_export_rl_exits_nonzero_on_an_invalid_package(tmp_path: Path) -> None:
+def test_export_rl_exits_nonzero_on_an_invalid_package(tmp_path: Path, cli) -> None:
     """A package nothing can load must not be reported as RL-ready."""
     package = tmp_path / "nl2vf-broken"
     (package / "nl2vf_broken").mkdir(parents=True)
     (package / "nl2vf_broken" / "__init__.py").write_text("x = 1\n", encoding="utf-8")
-    result = runner.invoke(
-        app, ["export-rl", str(package), "--out", str(tmp_path / "rl")], catch_exceptions=False
+    result = cli.invoke(
+        ["export-rl", str(package), "--out", str(tmp_path / "rl")], catch_exceptions=False
     )
     assert result.exit_code == 1
-    assert "FAILED" in result.output
+    assert "FAILED" in cli.text(result.output)
 
 
-def test_b1_through_the_command_body_offline(cli_lock: Path, tmp_path: Path) -> None:
+def test_b1_through_the_command_body_offline(cli_lock: Path, tmp_path: Path, cli) -> None:
     """Variant B1's *command path*, with a scripted completer instead of a provider.
 
     Exercised through ``run_optimize`` rather than the Typer app, because the only thing that
@@ -296,7 +291,7 @@ def test_b1_through_the_command_body_offline(cli_lock: Path, tmp_path: Path) -> 
         research_log=log_path,
         completer_factory=lambda: completer,
     )
-    output = "\n".join(lines)
+    output = cli.text("\n".join(lines))
     assert "OUR OWN CONSTRUCTION" in output, output
     assert "B1 patched" in output
     assert completer.calls, "the completer was never called"
@@ -336,10 +331,10 @@ def test_b4_is_probed_for_no_surfaces_because_it_mutates_none() -> None:
     }
 
 
-def test_the_b4_run_says_why_it_probed_nothing(cli_lock: Path, tmp_path: Path) -> None:
+def test_the_b4_run_says_why_it_probed_nothing(cli_lock: Path, tmp_path: Path, cli) -> None:
     """Silence would read as a missing probe rather than an inapplicable one."""
     log_path = tmp_path / "iterations.jsonl"
-    result = _invoke(
+    result = cli.invoke(
         [
             "optimize",
             "--mode",
@@ -353,5 +348,5 @@ def test_the_b4_run_says_why_it_probed_nothing(cli_lock: Path, tmp_path: Path) -
             *CLUSTER_FLAGS,
         ]
     )
-    assert result.exit_code == 0, result.output
-    assert "mutates no harness surface" in result.output
+    assert result.exit_code == 0, cli.text(result.output)
+    assert "mutates no harness surface" in cli.text(result.output)

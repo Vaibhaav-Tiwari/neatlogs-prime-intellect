@@ -463,45 +463,68 @@ def test_manual_is_not_a_runnable_optimizer() -> None:
 # ------------------------------------------------------------------------------------ CLI
 
 
-def test_the_cli_help_surface_stays_callable() -> None:
-    """``nl2vf --help`` must not import the workloads, the SDK or ``verifiers``."""
-    for command in ("optimize", "export-rl"):
+def test_the_cli_help_surface_stays_callable(cli_subprocess_env, normalise_cli) -> None:
+    """``nl2vf <command> --help`` exits 0 without importing the workloads, the SDK or ``verifiers``.
+
+    The **exit code** is the behaviour under test; the normalised text is only there to show
+    the right command answered. The first version asserted ``"--help" in stdout``, which went
+    red in CI while passing locally: GitHub Actions sets ``FORCE_COLOR``, Typer styles option
+    names, and the escapes land *inside* the token between the two hyphens
+    (docs/PREFLIGHT.md §12.7b). Asserting rendered presentation tests the renderer.
+    """
+    for command, expected in (
+        ("optimize", "brief patch"),
+        ("export-rl", "rejection-sampled"),
+    ):
         completed = subprocess.run(
             [sys.executable, "-m", "nl2vf.cli", command, "--help"],
             capture_output=True,
             text=True,
             cwd=REPO_ROOT,
+            env=cli_subprocess_env,
             check=False,
         )
         assert completed.returncode == 0, completed.stderr
-        assert "--help" in completed.stdout
+        assert expected in normalise_cli(completed.stdout)
 
 
-def test_the_optimize_help_names_the_external_package_not_the_binary() -> None:
+def test_the_optimize_help_names_the_external_package_not_the_binary(
+    cli_subprocess_env, normalise_cli
+) -> None:
     completed = subprocess.run(
         [sys.executable, "-m", "nl2vf.cli", "optimize", "--help"],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
+        env=cli_subprocess_env,
         check=False,
     )
+    assert completed.returncode == 0, completed.stderr
+    text = normalise_cli(completed.stdout)
     # The help names the binary in order to say it does not exist, which is the point.
-    assert "GEPA" in completed.stdout
-    assert "does not exist" in completed.stdout
-    assert "uv run vf-gepa" not in completed.stdout
+    assert "GEPA" in text
+    assert "does not exist" in text
+    assert "uv run vf-gepa" not in text
 
 
-def test_the_optimize_default_model_is_the_one_that_works() -> None:
+def test_the_optimize_default_model_is_the_one_that_works(
+    cli_subprocess_env, normalise_cli
+) -> None:
     """Current-generation ids are 429-throttled on this relay, so this is not a cost choice."""
     completed = subprocess.run(
         [sys.executable, "-m", "nl2vf.cli", "optimize", "--help"],
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
+        env=cli_subprocess_env,
         check=False,
     )
-    assert "claude-haiku-4-5" in completed.stdout.replace("\n", "").replace(" ", "")
-    assert "gpt-4o-mini" not in completed.stdout
+    assert completed.returncode == 0, completed.stderr
+    # Rich wraps the default inside a panel, so the model id can be split across lines even
+    # with styling suppressed: match with whitespace removed as well as normalised.
+    text = normalise_cli(completed.stdout).replace(" ", "")
+    assert "claude-haiku-4-5" in text
+    assert "gpt-4o-mini" not in text
 
 
 def test_validation_runs_before_anything_is_created(tmp_path: Path) -> None:
@@ -538,7 +561,7 @@ def test_validation_runs_before_anything_is_created(tmp_path: Path) -> None:
 
 
 def test_the_cli_refuses_an_invalid_package_before_writing_into_the_repo(
-    tmp_path: Path,
+    tmp_path: Path, cli_subprocess_env, normalise_cli
 ) -> None:
     """End to end through the CLI, with ``--out`` inside ``tmp_path``."""
     package = tmp_path / "nl2vf-broken"
@@ -556,10 +579,11 @@ def test_the_cli_refuses_an_invalid_package_before_writing_into_the_repo(
         capture_output=True,
         text=True,
         cwd=REPO_ROOT,
+        env=cli_subprocess_env,
         check=False,
     )
     assert completed.returncode == 1, completed.stdout + completed.stderr
-    assert "FAILED" in completed.stdout
+    assert "FAILED" in normalise_cli(completed.stdout)
     assert not (REPO_ROOT / "compiled_tasksets" / "rl").exists(), (
         "the run wrote into the repository tree despite --out pointing elsewhere"
     )

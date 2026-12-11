@@ -9,8 +9,12 @@ Owner: Agent 5 (Subsystem F).
 
 from __future__ import annotations
 
+import os
+import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -202,3 +206,88 @@ def load_taskset():
 
     for name in loaded:
         sys.modules.pop(name, None)
+
+
+# --------------------------------------------------------------------------------------
+# CLI output normalisation (docs/PREFLIGHT.md §12.7b)
+# --------------------------------------------------------------------------------------
+#
+# GitHub Actions sets `FORCE_COLOR`, so Rich styles output and Typer styles option names --
+# which puts escapes *inside* a token, between the two hyphens of `--help`. A substring match
+# against rendered output therefore tests the renderer, not the behaviour, and passes locally
+# while failing in CI. That is exactly how `test_the_cli_help_surface_stays_callable` went red
+# on this branch's first CI run after a green local suite.
+#
+# The project's rule, from §12.7b: **assert the exit code plus a normalised message, never
+# rendered presentation.** Two independent defences, because either alone can be defeated --
+# `NO_COLOR=1` suppresses styling at the source (it wins even when the environment forces
+# colour), and the normaliser strips what gets through anyway.
+#
+# This mirrors `cli_text()` in tests/ops_sql_agent/test_manifest_and_cli.py, which is where the
+# helper originates. It is a second copy rather than a shared import because `tests/` is not a
+# package, so there is no path between the two test directories; if one is ever made, these
+# should collapse into it.
+
+CLI_ENV: dict[str, str] = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
+"""Environment that suppresses Rich styling and pins width, for CliRunner and subprocesses."""
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
+_BOX_DRAWING = {codepoint: " " for codepoint in range(0x2500, 0x2580)}
+
+
+def cli_text(output: str) -> str:
+    """CLI output reduced to its semantics: no styling, no panel borders, no line wrapping."""
+    return " ".join(_ANSI_RE.sub("", output).translate(_BOX_DRAWING).split())
+
+
+@pytest.fixture(scope="session")
+def normalise_cli():
+    """Callable: raw CLI output -> normalised semantics. See :func:`cli_text`."""
+    return cli_text
+
+
+@pytest.fixture(scope="session")
+def cli_subprocess_env() -> dict[str, str]:
+    """``os.environ`` with colour suppressed and width pinned, for a spawned ``nl2vf``.
+
+    ``FORCE_COLOR`` is removed rather than overridden: it is what CI sets, and leaving it in
+    alongside ``NO_COLOR`` relies on a precedence this suite should not depend on.
+    """
+    env = {key: value for key, value in os.environ.items() if key != "FORCE_COLOR"}
+    env.update(CLI_ENV)
+    return env
+
+
+@dataclass(frozen=True)
+class CliHarness:
+    """A colour-suppressed ``CliRunner`` plus the normaliser, as one fixture.
+
+    One object rather than two fixtures because the runner's ``env`` and the normaliser are
+    the *same* defence against the same problem (docs/PREFLIGHT.md §12.7b), and handing them
+    out separately is how a future test ends up with one and not the other.
+    """
+
+    runner: Any
+
+    def invoke(self, args: Sequence[str], catch_exceptions: bool = False):
+        return self.runner.invoke(list(args), catch_exceptions=catch_exceptions)
+
+    @staticmethod
+    def text(output: str) -> str:
+        return cli_text(output)
+
+
+@pytest.fixture
+def cli():
+    """Invoke ``nl2vf`` in-process with styling suppressed, and normalise its output."""
+    from typer.testing import CliRunner
+
+    from nl2vf.cli import app
+
+    runner = CliRunner(env=CLI_ENV)
+
+    class _Bound:
+        def invoke(self, args, catch_exceptions=False):
+            return runner.invoke(app, list(args), catch_exceptions=catch_exceptions)
+
+    return CliHarness(runner=_Bound())

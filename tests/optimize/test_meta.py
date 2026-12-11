@@ -65,3 +65,65 @@ def test_every_module_defines_at_least_one_test() -> None:
             if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
         ]
         assert tests, f"{path.name} defines no test functions"
+
+
+CLI_OUTPUT_ATTRS = ("output", "stdout", "stderr")
+"""Attributes holding *rendered* CLI text. An assertion on one of these tests the renderer."""
+
+
+def test_no_assertion_matches_raw_cli_output() -> None:
+    """Rendered CLI text must be normalised before it is matched (docs/PREFLIGHT.md §12.7b).
+
+    CI sets ``FORCE_COLOR``; Rich then styles output and Typer styles option names, putting
+    escapes *inside* a token -- so ``assert "--help" in result.output`` passes locally and
+    fails in CI. That is exactly how this branch's first CI run went red after a green local
+    suite, in this very file's neighbour.
+
+    The two defences (``NO_COLOR=1`` on the runner, and ``cli_text()`` on the text) are both
+    conventions a new test can forget, so this sweep is the thing that notices. It allows a
+    raw attribute inside an assertion's *message* -- ``assert x, result.output`` is a failure
+    report, not a check -- and inside a ``normalise``/``cli.text`` call, which is the point.
+    """
+    offenders: list[str] = []
+    for path in _modules():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assert):
+                continue
+            # Only the TEST expression; `msg` is a failure report and may be raw.
+            for inner in ast.walk(node.test):
+                if not isinstance(inner, ast.Attribute):
+                    continue
+                if inner.attr not in CLI_OUTPUT_ATTRS:
+                    continue
+                source = ast.get_source_segment(
+                    path.read_text(encoding="utf-8"), node.test
+                ) or ""
+                if "cli.text(" in source or "normalise" in source or "cli_text(" in source:
+                    continue
+                offenders.append(f"{path.name}:{node.lineno}: {source[:90]}")
+    assert offenders == [], (
+        f"these assertions match RAW CLI output, which is environment-dependent styling and "
+        f"wrapping rather than behaviour: {offenders}. Pass it through the `normalise_cli` / "
+        f"`cli.text` normaliser first, and assert the exit code separately."
+    )
+
+
+def test_the_sweep_would_catch_a_raw_assertion(tmp_path: Path) -> None:
+    """Guard the guard: a sweep with a bug in its matcher silently permits everything."""
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(
+        "def test_x(cli):\n"
+        "    result = cli.invoke(['--help'])\n"
+        "    assert '--help' in result.output\n",
+        encoding="utf-8",
+    )
+    tree = ast.parse(probe.read_text(encoding="utf-8"))
+    found = [
+        inner.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assert)
+        for inner in ast.walk(node.test)
+        if isinstance(inner, ast.Attribute) and inner.attr in CLI_OUTPUT_ATTRS
+    ]
+    assert found == ["output"], found
