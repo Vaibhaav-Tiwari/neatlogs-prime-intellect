@@ -9,6 +9,8 @@ the ``COMMANDS`` tests above already do for every command.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
@@ -24,10 +26,10 @@ COMMANDS = ["extract", "compile", "validate", "optimize", "export-rl", "report"]
 # behaviour is covered by tests/test_bench_matrix_and_plots.py and asserted below.
 INVOCATIONS = [
     (["extract", "--workload", "ops_sql_agent"], "Agent 2"),
-    # `compile` (Agent 3), `validate` (Agent 4) and `report` (Agent 6) are implemented and
-    # so are deliberately absent from this list.
-    (["optimize", "--mode", "b2_vf_gepa"], "Agent 5"),
-    (["export-rl", "compiled_tasksets/inc_0001"], "Agent 5"),
+    # `compile` (Agent 3), `validate` (Agent 4), `report` (Agent 6) and `optimize` /
+    # `export-rl` (Agent 5) are all implemented now, so they are deliberately absent from
+    # this list -- each has its own "is implemented and no longer defers" test below. Only
+    # `extract` still defers to its owner.
 ]
 
 
@@ -97,6 +99,40 @@ def test_report_is_implemented_and_reads_a_matrix_report() -> None:
     result = runner.invoke(app, ["report", "artifacts/report/does-not-exist.json"])
     assert not isinstance(result.exception, NotImplementedError)
     assert isinstance(result.exception, FileNotFoundError)
+
+
+def test_optimize_is_implemented_and_no_longer_defers() -> None:
+    """The `optimize` body exists, so it must not raise NotImplementedError any more.
+
+    It still fails without a `holdout_lock.json`, which is the point: argument parsing runs,
+    and then the holdout firewall fails closed before any input is read (SPEC.md §3
+    invariant 2). "No lock file" never means "no holdout to protect".
+    """
+    from nl2vf.firewall import HoldoutLockMissingError
+
+    result = runner.invoke(app, ["optimize", "--mode", "b2_vf_gepa"])
+    assert result.exit_code != 0
+    assert not isinstance(result.exception, NotImplementedError)
+    assert isinstance(result.exception, HoldoutLockMissingError)
+
+
+def test_export_rl_is_implemented_and_no_longer_defers(tmp_path: Path) -> None:
+    """The `export-rl` body exists, so it must not raise NotImplementedError any more.
+
+    It exits non-zero on a taskset package that nothing could load, which is the point: a
+    package that fails the loader's own rules must not be reported as RL-ready.
+
+    `--out` is pointed at `tmp_path` deliberately. Its default is inside the repository
+    (`compiled_tasksets/rl`), and an argument-parsing test that let the body write there left
+    a stray directory behind that broke two of Subsystem C's tests -- a real failure this
+    comment exists to stop recurring.
+    """
+    result = runner.invoke(
+        app, ["export-rl", "compiled_tasksets/inc_0001", "--out", str(tmp_path / "rl")]
+    )
+    assert result.exit_code != 0
+    assert not isinstance(result.exception, NotImplementedError)
+    assert "FAILED" in result.output
 
 
 def test_unknown_option_is_rejected_before_the_body_runs() -> None:

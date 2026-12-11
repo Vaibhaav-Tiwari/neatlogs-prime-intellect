@@ -29,7 +29,7 @@ from nl2vf.optimize.surfaces import B2_SURFACES, B3_SURFACES, Surface
 
 
 @pytest.fixture(scope="module")
-def careless_sensitivity(request):
+def careless_sensitivity(tmp_path_factory):
     """One probe, shared across this module: it runs real episodes and is the slow part."""
     from nl2vf.firewall import write_holdout_lock
     from nl2vf.harness import load_harness_spec
@@ -43,9 +43,7 @@ def careless_sensitivity(request):
     spec = load_harness_spec()
     backend = Workload1Backend(agent=AgentKind.CARELESS)
     tasks = corpus_tasks(seeds=(1,))
-    directory = request.config.rootpath / ".pytest_cache" / "optimize"
-    directory.mkdir(parents=True, exist_ok=True)
-    lock = directory / "sensitivity_lock.json"
+    lock = tmp_path_factory.mktemp("sensitivity") / "holdout_lock.json"
     write_holdout_lock(
         ["ops_sql_agent:held_back_scenario:seed99"],
         lock,

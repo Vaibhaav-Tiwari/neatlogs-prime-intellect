@@ -20,6 +20,7 @@ What is actually being checked, arm by arm:
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 import json
 from pathlib import Path
 
@@ -718,9 +719,23 @@ def test_the_judge_prompt_carries_arguments_but_no_results() -> None:
 
 # ------------------------------------------------- the real gepa engine, when it is installed
 
-gepa = pytest.importorskip("gepa", reason="B2's engine is an opt-in `uv pip install gepa`")
+HAS_GEPA = importlib.util.find_spec("gepa") is not None
+
+requires_gepa = pytest.mark.skipif(
+    not HAS_GEPA, reason="B2's engine is an opt-in `uv pip install gepa`"
+)
+"""A per-test marker, NOT ``pytest.importorskip`` at module level.
+
+``pytest.importorskip`` raises ``Skipped`` at *import* time, which aborts collection of the
+whole module -- so with ``gepa`` absent (as in CI's default sync) a module-level call here
+would have skipped every test in this file and reported "1 skipped". Verified: a two-test
+module with a mid-file ``importorskip`` of a missing package reports ``1 skipped``, losing the
+test defined *above* the call. ``tests/optimize/test_meta.py`` fails on any module-level
+``importorskip`` in this suite so it cannot come back.
+"""
 
 
+@requires_gepa
 def test_our_duck_typed_evaluation_batch_matches_gepas() -> None:
     """A field the engine reads but the protocol docstring omits must not slip past again.
 
@@ -743,6 +758,7 @@ def test_our_duck_typed_evaluation_batch_matches_gepas() -> None:
     )
 
 
+@requires_gepa
 def test_the_adapter_exposes_the_proposal_hook() -> None:
     """The engine reads ``adapter.propose_new_texts`` with a plain attribute access.
 
@@ -756,6 +772,7 @@ def test_the_adapter_exposes_the_proposal_hook() -> None:
     assert adapter.propose_new_texts is None
 
 
+@requires_gepa
 def test_the_real_gepa_engine_drives_our_adapter(
     careless_backend, small_corpus, harness: HarnessSpec, tmp_path: Path
 ) -> None:
@@ -798,6 +815,7 @@ def test_the_real_gepa_engine_drives_our_adapter(
     assert "unchanged" in result.note
 
 
+@requires_gepa
 def test_b2_is_refused_through_the_sensitivity_probe(
     careless_backend, small_corpus, harness: HarnessSpec
 ) -> None:
@@ -817,3 +835,95 @@ def test_b2_is_refused_through_the_sensitivity_probe(
             out_spec=None,
             sensitivity=sensitivity,
         )
+
+
+# ------------------------------- the compact patch form, and why it exists (measured live)
+
+
+def test_a_name_keyed_patch_changes_only_the_named_field(harness: HarnessSpec) -> None:
+    """The compact form: one field of one entry, with everything else carried through.
+
+    This form exists because of a measured live failure, not a preference. The first version
+    of B1's prompt asked for full list replacements; against
+    ``claude-haiku-4-5-20251001`` on the real harness the reply ran past ``max_tokens`` and
+    came back truncated mid-string (``Unterminated string ... char 15089``), so **every** live
+    B1 attempt was rejected as invalid JSON while every scripted test passed. Six tool schemas
+    and two multi-step exemplars do not fit in a reply budget alongside a one-line change.
+    """
+    reply = json.dumps(
+        {
+            "why": "tighten one guard",
+            "pre_tool_validators": {"refund_requires_policy_read": {"blocking": True}},
+        }
+    )
+    mutation, _why = parse_patch(reply, spec=harness)
+    assert mutation.pre_tool_validators is not None
+    assert len(mutation.pre_tool_validators) == len(harness.pre_tool_validators)
+    patched = {v.name: v for v in mutation.pre_tool_validators}
+    original = {v.name: v for v in harness.pre_tool_validators}
+    assert patched["refund_requires_policy_read"].blocking is True
+    # Every other field of the patched entry, and every other entry, is carried through.
+    assert (
+        patched["refund_requires_policy_read"].on_violation
+        == original["refund_requires_policy_read"].on_violation
+    )
+    for name, validator in original.items():
+        if name != "refund_requires_policy_read":
+            assert patched[name].model_dump() == validator.model_dump()
+
+
+def test_a_name_keyed_patch_can_delete_an_entry(harness: HarnessSpec) -> None:
+    reply = json.dumps({"why": "drop one", "exemplars": {harness.exemplars[0].name: None}})
+    mutation, _why = parse_patch(reply, spec=harness)
+    assert mutation.exemplars is not None
+    assert len(mutation.exemplars) == len(harness.exemplars) - 1
+    assert harness.exemplars[0].name not in {e.name for e in mutation.exemplars}
+
+
+def test_an_unknown_entry_name_is_refused(harness: HarnessSpec) -> None:
+    """Measured live: the model's first attempt invented an exemplar name.
+
+    An entry the harness has never declared is far more likely a hallucinated name than a
+    deliberate addition, and adding one silently is how a validator with no implementation
+    reaches the production agent -- which refuses to start.
+    """
+    reply = json.dumps(
+        {"why": "add one", "exemplars": {"validator_rejection_then_recovery": {"name": "x"}}}
+    )
+    with pytest.raises(PatchRejected, match="does not declare"):
+        parse_patch(reply, spec=harness)
+
+
+def test_the_full_list_form_still_works(harness: HarnessSpec) -> None:
+    """A patch that genuinely rewrites a surface may still send the whole thing."""
+    reply = json.dumps(
+        {
+            "why": "rewrite",
+            "exemplars": [e.model_dump(mode="json") for e in harness.exemplars[:1]],
+        }
+    )
+    mutation, _why = parse_patch(reply, spec=harness)
+    assert mutation.exemplars is not None
+    assert len(mutation.exemplars) == 1
+
+
+def test_the_compact_form_needs_the_parent_harness() -> None:
+    """Resolving a name-keyed patch without the spec would be guessing at the entries."""
+    reply = json.dumps({"why": "x", "tools": {"get_order": {"description": "d"}}})
+    with pytest.raises(PatchRejected, match="needs the parent harness"):
+        parse_patch(reply)
+
+
+def test_a_bad_field_in_a_name_keyed_patch_is_refused(harness: HarnessSpec) -> None:
+    reply = json.dumps({"why": "x", "tools": {"get_order": {"description": ""}}})
+    with pytest.raises(PatchRejected, match="failed contract validation"):
+        parse_patch(reply, spec=harness)
+
+
+def test_the_b1_prompt_warns_that_a_restated_harness_will_be_cut_off() -> None:
+    """The prompt has to say it, because the failure is silent from the model's side."""
+    from nl2vf.optimize.b1 import B1_SYSTEM_PROMPT
+
+    assert "cut off" in B1_SYSTEM_PROMPT
+    assert "mapping" in B1_SYSTEM_PROMPT.lower()
+    assert "full replacement list" not in B1_SYSTEM_PROMPT

@@ -502,3 +502,64 @@ def test_the_optimize_default_model_is_the_one_that_works() -> None:
     )
     assert "claude-haiku-4-5" in completed.stdout.replace("\n", "").replace(" ", "")
     assert "gpt-4o-mini" not in completed.stdout
+
+
+def test_validation_runs_before_anything_is_created(tmp_path: Path) -> None:
+    """The output directory must not be created while a package is still being checked.
+
+    Asserted by observation rather than by reading the code: a ``validate_taskset`` that
+    records the filesystem state at the moment it is called would see the directory already
+    there under the old ordering. The default ``--out`` is inside the repository
+    (``compiled_tasksets/rl``), and a run that created it on the way to failing left a stray
+    directory that broke two of Subsystem C's tests.
+    """
+    import nl2vf.optimize.export_rl as module
+    from nl2vf.harness import load_harness_spec
+
+    package = tmp_path / "nl2vf-broken"
+    (package / "wrong_module").mkdir(parents=True)
+    out = tmp_path / "out-dir"
+    seen: list[bool] = []
+    real = module.validate_taskset
+
+    def spy(package_dir, taskset_id):
+        seen.append(out.exists())
+        return real(package_dir, taskset_id)
+
+    module.validate_taskset = spy
+    try:
+        result = module.export_rl([package], load_harness_spec(), out_dir=out, sft=False)
+    finally:
+        module.validate_taskset = real
+
+    assert seen == [False], "the output directory existed before validation ran"
+    assert not result.ok
+    assert result.validations[0].problems
+
+
+def test_the_cli_refuses_an_invalid_package_before_writing_into_the_repo(
+    tmp_path: Path,
+) -> None:
+    """End to end through the CLI, with ``--out`` inside ``tmp_path``."""
+    package = tmp_path / "nl2vf-broken"
+    (package / "wrong_module").mkdir(parents=True)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "nl2vf.cli",
+            "export-rl",
+            str(package),
+            "--out",
+            str(tmp_path / "rl"),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=REPO_ROOT,
+        check=False,
+    )
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    assert "FAILED" in completed.stdout
+    assert not (REPO_ROOT / "compiled_tasksets" / "rl").exists(), (
+        "the run wrote into the repository tree despite --out pointing elsewhere"
+    )

@@ -540,12 +540,16 @@ def export_rl(
         An :class:`ExportResult`. Validation failures are reported, not raised: a run over
         several packages should tell you about all of them.
     """
-    target = Path(out_dir)
-    target.mkdir(parents=True, exist_ok=True)
-
+    # Validate BEFORE creating anything. An export that is going to be refused should leave no
+    # directory behind: the default ``--out`` is inside the repository
+    # (``compiled_tasksets/rl``), and a run that created it on the way to failing left a stray
+    # directory that broke two of Subsystem C's tests -- the same principle as the staged
+    # harness writeback, one subsystem over.
     validations = tuple(
         validate_taskset(package, Path(package).name) for package in packages
     )
+    target = Path(out_dir)
+    target.mkdir(parents=True, exist_ok=True)
     taskset_ids = [validation.taskset_id for validation in validations]
     notes: list[str] = []
     if any(validation.resolved_by_verifiers is None for validation in validations):

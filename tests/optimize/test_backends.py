@@ -581,27 +581,44 @@ def test_the_latency_clause_no_longer_penalises_the_retry_fix(
     verdict depended on the task mix -- on the 24-task corpus the sleeps were diluted across
     22 fault-free tasks and the same mutation was accepted.
 
-    The gate was **not** relaxed to fix this; the measurement was. The 1.5x cap still stands.
+    Asserted as a **comparison** between the two sleep modes rather than against an absolute
+    millisecond threshold, so the test says what it means and does not become flaky under CI
+    load: the same mutation, the same tasks, the same rule, rejected on latency with sleeps
+    and accepted without. The gate was not relaxed to fix this; the measurement was.
     """
     from nl2vf.contracts import RetryPolicy
     from nl2vf.optimize.metrics import score_candidate
     from nl2vf.optimize.pareto import AcceptanceRule
     from nl2vf.optimize.writeback import SurfaceMutation
 
-    backend = Workload1Backend(agent=AgentKind.CARELESS)
     mutated = SurfaceMutation(
         retry_policy=RetryPolicy.model_validate(
             {**harness.retry_policy.model_dump(mode="python"), "max_attempts": 6}
         )
     ).apply_to(harness)
+    rule = AcceptanceRule()
+    assert rule.max_latency_multiple == 1.5, "the gate itself must not have been relaxed"
 
-    parent = score_candidate(backend.run(harness, transient_corpus, trials=1, candidate_id="A"))
-    candidate = score_candidate(
-        backend.run(mutated, transient_corpus, trials=1, candidate_id="B3")
+    verdicts = {}
+    for sleeps in (True, False):
+        backend = Workload1Backend(agent=AgentKind.CARELESS, sleep_backoff=sleeps)
+        parent = score_candidate(
+            backend.run(harness, transient_corpus, trials=1, candidate_id="A")
+        )
+        candidate = score_candidate(
+            backend.run(mutated, transient_corpus, trials=1, candidate_id="B3")
+        )
+        # The reliability axes are identical either way -- the sleep changes no outcome.
+        assert candidate.incident_fix_rate > parent.incident_fix_rate
+        assert candidate.control_retention == parent.control_retention
+        verdicts[sleeps] = rule.verdict(parent, candidate)
+
+    assert not verdicts[True].accepted, (
+        f"with real backoff sleeps the latency clause should still reject this mutation; if it "
+        f"no longer does, the defect this test documents has changed shape: "
+        f"{verdicts[True].summary}"
     )
-    verdict = AcceptanceRule().verdict(parent, candidate)
+    assert any("latency" in reason and "FAIL" in reason for reason in verdicts[True].reasons)
 
-    assert candidate.incident_fix_rate > parent.incident_fix_rate
-    assert candidate.control_retention == parent.control_retention
-    assert verdict.accepted, verdict.summary
-    assert AcceptanceRule().max_latency_multiple == 1.5
+    assert verdicts[False].accepted, verdicts[False].summary
+    assert not any("FAIL" in reason for reason in verdicts[False].reasons)

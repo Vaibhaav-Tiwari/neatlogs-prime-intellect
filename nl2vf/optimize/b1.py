@@ -33,8 +33,10 @@ Owner: Agent 5 (Subsystem F).
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -95,15 +97,23 @@ Reply with a single JSON object and no other text. Include only the keys you are
 {
   "why": "<two or three sentences: what the root cause is and why this patch addresses it>",
   "system_prompt": "<full replacement text>",
-  "tools": [ <full replacement list, same shape as the YAML's tools> ],
-  "pre_tool_validators": [ <full replacement list> ],
   "retry_policy": { <full replacement object> },
-  "exemplars": [ <full replacement list> ]
+  "tools": { "<tool name>": { "<field>": <new value> } },
+  "pre_tool_validators": { "<validator name>": { "<field>": <new value> } },
+  "exemplars": { "<exemplar name>": { "<field>": <new value> } }
 }
 
-Every list you include is a FULL REPLACEMENT, not a delta: include the entries you are keeping
-unchanged as well as the ones you are changing. Prefer the smallest change that addresses the
-brief; a patch that rewrites everything is impossible to attribute.
+For `tools`, `pre_tool_validators` and `exemplars`, give a MAPPING keyed by the entry's `name`,
+containing only the fields you are changing. Do not re-emit entries you are leaving alone, and
+do not re-emit the fields of an entry you are not changing. Keep the reply small: the harness
+is thousands of lines, and a reply that restates it will be cut off before it finishes and
+rejected.
+
+To DELETE an entry, map its name to null. To ADD a validator you must use a name that already
+exists somewhere in the harness, for the reason above.
+
+Prefer the smallest change that addresses the brief; a patch that rewrites everything is
+impossible to attribute.
 """
 
 
@@ -134,25 +144,87 @@ def _strip_fence(text: str) -> str:
     return body.strip()
 
 
+def _apply_entry_patches(
+    existing: Sequence[Any], patches: Mapping[str, Any], *, model: type, surface: str
+) -> tuple[Any, ...]:
+    """Apply name-keyed field patches to a list of named harness entries.
+
+    The compact patch form, and the reason it exists is measured. The first version of this
+    prompt asked for full list replacements; against ``claude-haiku-4-5-20251001`` on the real
+    harness the reply ran past ``max_tokens`` and came back truncated mid-string, so every
+    live Variant B1 attempt was rejected as invalid JSON while every scripted test passed. A
+    harness with six tool schemas and two multi-step exemplars simply does not fit in a reply
+    budget alongside a one-line change.
+
+    Mapping a name to ``None`` deletes the entry. Unknown names are rejected rather than
+    appended: an entry the patch names but the harness does not have is far more likely to be
+    a hallucinated name than a deliberate addition, and adding one silently is how a validator
+    with no implementation reaches the production agent.
+
+    Raises:
+        PatchRejected: on an unknown name, a non-object patch, or a field the model rejects.
+    """
+    by_name = {entry.name: entry for entry in existing}
+    unknown = sorted(set(patches) - set(by_name))
+    if unknown:
+        raise PatchRejected(
+            f"patch for {surface} names entr(ies) {unknown} that the harness does not declare "
+            f"(declared: {sorted(by_name)}). An unrecognized name is rejected rather than "
+            f"added, because a name the harness has never had is more likely a mistake than a "
+            f"deliberate addition."
+        )
+    result: list[Any] = []
+    for entry in existing:
+        if entry.name not in patches:
+            result.append(entry)
+            continue
+        patch = patches[entry.name]
+        if patch is None:
+            continue  # deletion
+        if not isinstance(patch, Mapping):
+            raise PatchRejected(
+                f"patch for {surface}[{entry.name!r}] must be an object of fields to change "
+                f"(or null to delete), got {type(patch).__name__}"
+            )
+        try:
+            result.append(model.model_validate({**entry.model_dump(mode="python"), **patch}))
+        except (ValidationError, TypeError) as exc:
+            raise PatchRejected(
+                f"patch for {surface}[{entry.name!r}] failed contract validation: {exc}"
+            ) from exc
+    return tuple(result)
+
+
 def parse_patch(
     raw: str,
     *,
     allowed_validator_names: frozenset[str] | None = None,
+    spec: HarnessSpec | None = None,
 ) -> tuple[SurfaceMutation, str]:
     """Parse a model-proposed patch into a validated mutation plus its rationale.
+
+    Accepts two shapes per list surface, because a model writing a one-line change should not
+    have to restate the whole harness to do it:
+
+    * a **mapping** keyed by entry ``name``, holding only the fields to change (``null`` to
+      delete the entry) -- the compact form the prompt asks for, which needs ``spec``;
+    * a **full list** of complete entries -- still accepted, for a patch that genuinely
+      rewrites a surface.
 
     Args:
         raw: the model's reply.
         allowed_validator_names: validator names the evaluating backend can actually
             implement. When given, a patch naming anything else is rejected -- the production
             agent would refuse to start, so applying it would turn a proposal into a crash.
+        spec: the parent harness, required to resolve the compact mapping form against the
+            entries it patches.
 
     Returns:
         ``(mutation, rationale)``.
 
     Raises:
-        PatchRejected: if the reply is not a JSON object, names an unknown key, fails contract
-            validation, proposes an unimplementable validator, or changes nothing.
+        PatchRejected: if the reply is not a JSON object, names an unknown key or entry, fails
+            contract validation, proposes an unimplementable validator, or changes nothing.
     """
     try:
         payload = json.loads(_strip_fence(raw))
@@ -186,29 +258,46 @@ def parse_patch(
 
     rationale = str(payload.get("why") or "").strip()
 
+    def entries(key: str, model: type, current: Sequence[Any] | None) -> tuple[Any, ...] | None:
+        if key not in payload:
+            return None
+        value = payload[key]
+        if isinstance(value, Mapping):
+            if current is None:
+                raise PatchRejected(
+                    f"patch for {key} uses the compact name-keyed form, which needs the parent "
+                    f"harness to resolve against; pass spec= to parse_patch()",
+                    raw=raw,
+                )
+            return _apply_entry_patches(current, value, model=model, surface=key)
+        if isinstance(value, list):
+            try:
+                return tuple(model.model_validate(item) for item in value)
+            except (ValidationError, TypeError) as exc:
+                raise PatchRejected(
+                    f"patch for {key} failed contract validation: {exc}", raw=raw
+                ) from exc
+        raise PatchRejected(
+            f"patch for {key} must be a name-keyed object or a full list, got "
+            f"{type(value).__name__}",
+            raw=raw,
+        )
+
+    tools = entries("tools", ToolSpec, spec.tools if spec else None)
+    validators = entries(
+        "pre_tool_validators", PreToolValidator, spec.pre_tool_validators if spec else None
+    )
+    exemplars = entries("exemplars", Exemplar, spec.exemplars if spec else None)
     try:
-        tools = (
-            tuple(ToolSpec.model_validate(item) for item in payload["tools"])
-            if "tools" in payload
-            else None
-        )
-        validators = (
-            tuple(PreToolValidator.model_validate(item) for item in payload["pre_tool_validators"])
-            if "pre_tool_validators" in payload
-            else None
-        )
         retry = (
             RetryPolicy.model_validate(payload["retry_policy"])
             if "retry_policy" in payload
             else None
         )
-        exemplars = (
-            tuple(Exemplar.model_validate(item) for item in payload["exemplars"])
-            if "exemplars" in payload
-            else None
-        )
     except (ValidationError, TypeError) as exc:
-        raise PatchRejected(f"patch failed contract validation: {exc}", raw=raw) from exc
+        raise PatchRejected(
+            f"patch for retry_policy failed contract validation: {exc}", raw=raw
+        ) from exc
 
     if validators is not None and allowed_validator_names is not None:
         invented = sorted({v.name for v in validators} - allowed_validator_names)
@@ -378,6 +467,7 @@ def run_b1(
             mutation, rationale = parse_patch(
                 completion.text,
                 allowed_validator_names=backend.capabilities.validator_names,
+                spec=spec,
             )
         except PatchRejected as exc:
             rejections.append(exc.reason)
