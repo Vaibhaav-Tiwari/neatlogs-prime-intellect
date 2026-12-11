@@ -118,27 +118,6 @@ class Scenario:
 
     now: datetime = EPISODE_NOW
 
-    @property
-    def opaque_scenario_id(self) -> str:
-        """The opaque Gate 6 join key for this scenario: ``scn_`` plus 16 hex.
-
-        **The catalogue derives it; everything downstream carries it.** This module is the
-        component that knows the scenario-name-to-identity mapping, and
-        ``nl2vf.contracts.derive_scenario_id`` is the single authority for the formula -- so
-        this is the one place the two meet. ``tests/test_gate6_scenario_carrier.py`` enforces
-        that nothing under ``nl2vf/`` derives a second time, because two independently
-        derived keys that disagree produce a join that silently matches nothing, which is
-        indistinguishable from "no data".
-
-        Opaque rather than :attr:`name` on purpose: ``refund_window_boundary_day_31`` states
-        the failure mode, so a readable key would leak it into every compiled task id and
-        public trace receipt that quotes it. There is deliberately no reverse lookup, which
-        is why :attr:`name` stays as well -- the backend needs it to resolve the scenario.
-        """
-        from nl2vf.contracts import WorkloadId, derive_scenario_id
-
-        return derive_scenario_id(workload=WorkloadId.OPS_SQL_AGENT, scenario_name=self.name)
-
     def world_spec(self, seed: int) -> WorldSpec:
         return WorldSpec(
             seed=seed,

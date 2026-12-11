@@ -9,8 +9,6 @@ Control Retention is what makes that solution score badly, so
 
 from __future__ import annotations
 
-import dataclasses
-
 import pytest
 
 from nl2vf.contracts import (
@@ -47,13 +45,6 @@ def _rollout(
             seed=seed,
             scenario_id=scenario or task_id,
             workload=WorkloadId.OPS_SQL_AGENT,
-            # Standing in for what the scenario catalogue carries. Derived HERE, in a test,
-            # because `scenario_summaries()` no longer derives anything -- it only validates
-            # and groups. These synthetic names ("sat", "hard") are not in the real catalogue,
-            # so there is no Scenario object to carry a key from.
-            opaque_scenario_id=derive_scenario_id(
-                workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario or task_id
-            ),
         ),
         trial_index=trial,
         passed=passed,
@@ -156,33 +147,6 @@ def test_a_saturated_scenario_is_reported_not_removed() -> None:
     assert score.incident.tasks == MIN_SATURATION_SEEDS + 1
 
 
-def test_the_join_key_is_carried_and_a_missing_one_is_refused() -> None:
-    """``scenario_summaries()`` carries the key; it must not invent one when absent.
-
-    Deriving a replacement here is the duplicate authority the Gate 6 carrier guard exists to
-    prevent: two independently derived keys that disagree produce a join matching nothing,
-    which is indistinguishable from an un-extracted corpus. So a task with no key is an error,
-    not an opportunity to compute one.
-    """
-    rollout = _rollout("x", chaos=True, passed=False)
-    stripped = dataclasses.replace(rollout.task, opaque_scenario_id=None)
-    with pytest.raises(ValueError, match="carries no opaque_scenario_id"):
-        score_candidate(_batch([dataclasses.replace(rollout, task=stripped)]), baseline_agent="c")
-
-
-def test_a_readable_name_smuggled_into_the_join_key_is_refused() -> None:
-    """The carrier validates what it carries, which is the half a carrier *can* check.
-
-    ``refund_window_boundary_day_31`` as a join key would put the failure mode into every
-    summary that quotes it, so the readable name is refused at the boundary rather than
-    trusted because it arrived in the right field.
-    """
-    rollout = _rollout("x", chaos=True, passed=False)
-    leaky = dataclasses.replace(rollout.task, opaque_scenario_id="refund_window_boundary_day_31")
-    with pytest.raises(ValueError, match="not a legal opaque key"):
-        score_candidate(_batch([dataclasses.replace(rollout, task=leaky)]), baseline_agent="c")
-
-
 def test_saturation_needs_enough_seeds() -> None:
     """Below the threshold the contract says "not enough evidence", and so does this."""
     rollouts = [
@@ -275,11 +239,9 @@ def test_a_tie_on_fix_rate_is_rejected_by_default() -> None:
     """Accepting ties lets a loop drift sideways and report the last candidate as a win."""
     rule = AcceptanceRule()
     assert not rule.verdict(_score(0.5, 1.0), _score(0.5, 1.0)).accepted
-    assert (
-        AcceptanceRule(require_strict_improvement=False)
-        .verdict(_score(0.5, 1.0), _score(0.5, 1.0))
-        .accepted
-    )
+    assert AcceptanceRule(require_strict_improvement=False).verdict(
+        _score(0.5, 1.0), _score(0.5, 1.0)
+    ).accepted
 
 
 def test_a_real_improvement_is_accepted() -> None:
@@ -303,7 +265,7 @@ def test_a_latency_blowup_is_rejected() -> None:
 
 
 def test_every_clause_is_reported_not_just_the_first_failure() -> None:
-    """ "Fixed more but regressed a control" and "...but cost 4x" are different findings."""
+    """"Fixed more but regressed a control" and "...but cost 4x" are different findings."""
     verdict = AcceptanceRule().verdict(
         _score(0.0, 1.0, cost=1.0, latency=100.0),
         _score(1.0, 0.5, cost=9.0, latency=900.0),

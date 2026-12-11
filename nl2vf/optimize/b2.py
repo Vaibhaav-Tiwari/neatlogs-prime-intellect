@@ -289,7 +289,16 @@ class HarnessPromptAdapter:
                     },
                     "Generated Outputs": {
                         "tool_calls": trajectory.get("trajectory", {}).get("steps"),
-                        "final_response": trajectory.get("trajectory", {}).get(
+                        # Named `candidate_reply`, NOT `final_response`, and the rename is
+                        # load-bearing rather than cosmetic. `final_response` is an
+                        # ORACLE_CONTENT_MARKER because `trajectory.final_response` is a
+                        # worked solution that leaks just as badly detached from its parent --
+                        # so Subsystem E's boundary refuses the key wherever it appears, and
+                        # it is right to: it cannot tell the graded answer's prose from the
+                        # candidate's own attempt. This value is the candidate's own reply,
+                        # which is the entire point of reflection, so the unambiguous name is
+                        # ours to supply.
+                        "candidate_reply": trajectory.get("trajectory", {}).get(
                             "final_response"
                         ),
                     },

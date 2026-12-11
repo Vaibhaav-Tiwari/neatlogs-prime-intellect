@@ -313,6 +313,14 @@ def test_malformed_json_is_a_recorded_rejection_not_a_crash(
         trials=1,
         attempts=2,
         out_spec=None,
+        # The brief here is the OPT-IN leaky one, so Subsystem E's boundary refuses it --
+        # correctly. This test is about how a malformed patch is recorded, not about label
+        # hygiene, so the check is disabled explicitly rather than the arm being allowed to
+        # crash. `label_boundary_verified` comes back False, which is the honest state.
+        check_label_boundary=False,
+    )
+    assert result.label_boundary_verified is False, (
+        "an upper-bound B1 on a deliberately leaky brief must not claim a verified boundary"
     )
     assert result.candidate is None
     assert len(result.rejections) == 2
@@ -374,7 +382,11 @@ def test_b1_writes_its_accepted_patch_into_the_artifact(
         ScriptedCompleter(replies=[json.dumps({"why": "r", "retry_policy": {"max_attempts": 6}})]),
         trials=1,
         out_spec=target,
+        # Opt-in leaky brief again: the boundary refuses it on purpose. Disabled explicitly so
+        # the test measures write-back, and asserted below to still report UNVERIFIED.
+        check_label_boundary=False,
     )
+    assert result.label_boundary_verified is False
     assert result.receipt is not None
     reloaded = load_harness_spec(target)
     assert reloaded.retry_policy.max_attempts == 6

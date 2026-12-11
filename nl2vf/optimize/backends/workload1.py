@@ -221,9 +221,6 @@ def corpus_tasks(
             scenario_id=scenario.name,
             seed=seed,
             workload=WorkloadId.OPS_SQL_AGENT,
-            # Carried from the catalogue, never derived here: the scenario catalogue owns the
-            # name-to-identity mapping, and nothing under nl2vf/ may compute a second key.
-            opaque_scenario_id=scenario.opaque_scenario_id,
         )
         for scenario in scenarios
         for seed in seeds
