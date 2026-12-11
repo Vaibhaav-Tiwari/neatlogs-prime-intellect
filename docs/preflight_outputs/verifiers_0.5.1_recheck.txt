@@ -352,3 +352,52 @@ $ pytest -q tests/test_backend.py tests/test_harness_prompt_fidelity.py
 $ PYTHONPATH=/tmp/novf pytest -q tests/test_backend.py    # verifiers hidden
   SKIPPED [1] tests/test_backend.py:45: needs `verifiers` installed: uv sync --locked
   => the guards still fire correctly when verifiers really is absent.
+
+== 16. anchoring every count to a SHA, and what that caught ==
+Adopting the project's reporting norm (a count is quoted with the SHA it was measured
+at) found three wrong lines in PREFLIGHT itself.
+
+$ git rev-parse --short HEAD
+947247b
+
+$ .venv/bin/python -m pytest -q
+1573 passed, 4 skipped, 3 warnings in 296.44s        @ 947247b
+$ PATH=/workspace/.ao/home/.local/bin:$PATH .venv/bin/python -m pytest -q tests/test_wheel_packaging.py
+3 passed in 0.95s                                    @ 947247b
+  => 1576 passed, 1 skipped @ 947247b with uv on PATH.
+
+the earlier in-situ figure, for comparison:
+  1570 passed, 4 skipped @ 1fde821   (1573 passed, 1 skipped with uv on PATH)
+
+-- why they differ: the suite GREW by 3 between the two SHAs
+$ git log --oneline 1fde821..947247b
+  947247b  §12's "Unverified in CI" markers were stale (#30)
+  7bdd54c  Make the TaskData field set a boundary, not a convention (#29)
+  d195bfb  Record the lockfile trap, and de-stale §1.1 (#28)
+$ pytest --collect-only          1fde821: 1574 tests    947247b: 1577 tests
+$ pytest --collect-only tests/test_withheld_placement.py
+  1fde821=24   947247b=27        <- #29 added these 3
+$ pytest --collect-only tests/test_environment.py
+  1fde821=5    947247b=5         <- unchanged
+
+-- the collision that makes the norm necessary
+  "1573 passed, 1 skipped @ 1fde821"   (wheel tests ran)
+  "1573 passed, 4 skipped @ 947247b"   (wheel tests skipped)
+  Two different trees, two different measurements, same leading number.
+
+-- and a subtler one: a CI head SHA does not pin what executed
+$ gh api .../actions/runs/48740235367 --jq '{event, head_sha, created_at}'
+  {"event":"push","head_sha":"b4c0e55","created_at":"2026-12-11T07:54:49Z"}
+$ git log -1 --format=%cI 7bdd54c          # when #29 landed
+  2026-12-11T08:00:47+00:00                # six minutes AFTER that run started
+  => CI measured 1545 passed, 29 skipped @ b4c0e55 (collected 1574, pre-#29), while
+     947247b collects 1577. 947247b is NOT "b4c0e55 squashed" -- it is b4c0e55's work
+     squashed onto a main that had gained #29. The figures reconcile exactly:
+       1576 - 1545 = 31 = 28 isolation tests + 3 from #29
+       29 - 1 = 28 skips
+     Quoted bare, that 31 would read as a 31-test isolation gap rather than 28.
+
+-- three PREFLIGHT lines corrected by this pass
+  1. "`1545` ... `1570` ... for the same commit"  -> they were c8cee1a and 1fde821
+  2. "15 passed, 22 skipped" (test_sandbox.py simulated) -> 14 passed, 24 skipped @ 947247b
+  3. "947247b (b4c0e55 squashed)"                 -> different trees, differ by #29's 3
