@@ -38,6 +38,7 @@ from nl2vf.contracts import (
     VariantId,
     VariantResult,
     WorkloadId,
+    derive_scenario_id,
 )
 from nl2vf.optimize.backends.base import Rollout, RolloutBatch
 
@@ -115,7 +116,13 @@ class CandidateScore:
     mean_latency_ms: float
     observably_clean_rate: float
     saturated_scenarios: tuple[str, ...] = ()
-    """Chaos scenarios passed on every seed: no optimization signal, reported not removed."""
+    """Chaos scenarios passed on every seed: no optimization signal, reported not removed.
+
+    **Opaque join keys**, not readable names: ``scn_<16 hex>`` from
+    ``nl2vf.contracts.derive_scenario_id``. Less legible in a report, deliberately -- a
+    readable key states the failure mode, and there is no reverse lookup outside the privileged
+    episode manifest.
+    """
 
     errored_rollouts: int = 0
 
@@ -184,11 +191,31 @@ def scenario_summaries(
     agent-relative, so the same scenario saturates against a strong reference agent and
     discriminates sharply against the cheap model the experiment actually measures. A
     saturation verdict with no named baseline is the mislabelling that model exists to prevent.
+
+    The summary's ``scenario_id`` is the **opaque** join key from
+    ``nl2vf.contracts.derive_scenario_id``, never the readable scenario name. The contract
+    rejects a readable key outright, and for the right reason: ``refund_window_boundary_day_31``
+    tells a solver the failure mode. Imported rather than re-derived -- the formula is the one
+    thing #31 asks callers never to restate, because two derivations would join to nothing
+    while looking like they worked.
+
+    Raises:
+        ValueError: if a rollout's task carries no ``workload`` or no ``scenario_id``, both of
+            which the derivation needs. Guessing either would produce a key that joins to
+            nothing.
     """
     by_scenario: dict[str, list[Rollout]] = {}
     for rollout in rollouts:
-        scenario_id = rollout.task.scenario_id or rollout.task.task_id
-        by_scenario.setdefault(scenario_id, []).append(rollout)
+        task = rollout.task
+        if task.workload is None or task.scenario_id is None:
+            raise ValueError(
+                f"task {task.task_id!r} carries workload={task.workload!r} and "
+                f"scenario_id={task.scenario_id!r}; both are needed to derive the opaque join "
+                f"key via nl2vf.contracts.derive_scenario_id. Build tasks with corpus_tasks(), "
+                f"which sets them."
+            )
+        key = derive_scenario_id(workload=task.workload, scenario_name=task.scenario_id)
+        by_scenario.setdefault(key, []).append(rollout)
 
     summaries: list[ScenarioBaselineSummary] = []
     for scenario_id, group in sorted(by_scenario.items()):

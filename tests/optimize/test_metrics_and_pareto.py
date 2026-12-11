@@ -11,7 +11,13 @@ from __future__ import annotations
 
 import pytest
 
-from nl2vf.contracts import MIN_SATURATION_SEEDS, SplitName, VariantId
+from nl2vf.contracts import (
+    MIN_SATURATION_SEEDS,
+    SplitName,
+    VariantId,
+    WorkloadId,
+    derive_scenario_id,
+)
 from nl2vf.optimize.admission import OptimizationTask
 from nl2vf.optimize.backends.base import ObservableSignals, Rollout, RolloutBatch, TrajectoryView
 from nl2vf.optimize.metrics import (
@@ -34,7 +40,11 @@ def _rollout(
 ) -> Rollout:
     return Rollout(
         task=OptimizationTask(
-            task_id=task_id, chaos=chaos, seed=seed, scenario_id=scenario or task_id
+            task_id=task_id,
+            chaos=chaos,
+            seed=seed,
+            scenario_id=scenario or task_id,
+            workload=WorkloadId.OPS_SQL_AGENT,
         ),
         trial_index=trial,
         passed=passed,
@@ -124,7 +134,15 @@ def test_a_saturated_scenario_is_reported_not_removed() -> None:
     ]
     rollouts += [_rollout("hard:seed1", chaos=True, passed=False, scenario="hard")]
     score = score_candidate(_batch(rollouts), baseline_agent="careless")
-    assert "sat" in score.saturated_scenarios
+    # The OPAQUE key, not the readable name: a readable key states the failure mode, and #31's
+    # contract rejects one outright. Derived through the same single function the summary uses,
+    # never re-spelled here -- two derivations would join to nothing while looking like they
+    # worked.
+    expected = derive_scenario_id(workload=WorkloadId.OPS_SQL_AGENT, scenario_name="sat")
+    assert score.saturated_scenarios == (expected,)
+    assert not any(s.startswith("sat") for s in score.saturated_scenarios), (
+        "a readable scenario name reached saturated_scenarios"
+    )
     # Still in the denominator: 6 tasks, not 1.
     assert score.incident.tasks == MIN_SATURATION_SEEDS + 1
 
