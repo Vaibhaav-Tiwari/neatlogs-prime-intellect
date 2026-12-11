@@ -30,6 +30,9 @@ happens to contain these names — put the marker comment on the assignment's fi
 from __future__ import annotations
 
 import ast
+import json
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -327,3 +330,105 @@ def test_recorded_restatements_still_exist() -> None:
         "KNOWN_RESTATEMENTS so the list cannot go stale:\n"
         + "\n".join(f"  - {name}: {KNOWN_RESTATEMENTS[name]}" for name in fixed)
     )
+
+
+# --------------------------------------------------------------------------------------
+# Importing the set must stay cheap, because this guard makes the import mandatory
+# --------------------------------------------------------------------------------------
+
+MAX_MODULES_TO_IMPORT_THE_SET = 350
+"""Ceiling on modules pulled in by importing the privileged set on a cold interpreter.
+
+Measured at **208** when the set moved into `nl2vf.contracts` (pydantic alone is 70 of
+those). The ceiling leaves headroom for pydantic version drift while still catching anything
+genuinely heavy.
+
+Why this is pinned at all. The set used to live in `workloads/ops_sql_agent/episode.py`, next
+to the workload runtime, where importing it cost **832 modules, ~560ms, and dragged in
+`neatlogs`, `opentelemetry`, `httpx` and `google`** — to read a frozenset of strings. Bench
+worked around that with a lazy import so `nl2vf report --help` would not construct an OTel
+exporter, and four other subsystems retyped the names instead. That cost *was* the incentive
+to hand-copy.
+
+So the move only helps while this stays cheap, and the AST guard above makes the import
+**mandatory**. A heavy dependency added to `nl2vf.contracts` would therefore not just restore
+the old penalty, it would force every subsystem through it — a worse outcome than the copies,
+because it is enforced. Hence a test rather than a hope.
+"""
+
+HEAVY_PACKAGES = frozenset(
+    {"neatlogs", "opentelemetry", "httpx", "httpcore", "google", "grpc", "anthropic"}
+)
+"""Packages that must not be reachable from the privileged set's import.
+
+Named explicitly as well as counted: the count is a canary for weight nobody predicted, but
+these are the specific ones whose presence caused the original problem, and a named assertion
+says *which* dependency broke the property rather than just that something did.
+"""
+
+
+def _measure_import(statement: str) -> dict[str, object]:
+    """Run ``statement`` on a cold interpreter and report what it pulled in.
+
+    A subprocess is essential: this test process has already imported half the repo, so an
+    in-process measurement would report nothing and pass vacuously.
+    """
+    probe = (
+        "import sys, json\n"
+        "baseline = set(sys.modules)\n"
+        f"{statement}\n"
+        "added = set(sys.modules) - baseline\n"
+        "print(json.dumps({'count': len(added), "
+        "'roots': sorted({m.split('.')[0] for m in added})}))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+    )
+    return json.loads(result.stdout)
+
+
+def test_importing_the_privileged_set_pulls_no_heavy_dependency() -> None:
+    """The property that makes the canonical home the right one."""
+    measured = _measure_import("from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS")
+    offenders = sorted(HEAVY_PACKAGES & set(measured["roots"]))
+    assert not offenders, (
+        f"importing the privileged set now pulls {offenders}. It lives in nl2vf.contracts "
+        f"precisely so a subsystem can read a frozenset of strings without constructing an "
+        f"SDK client or an OTel exporter — and the AST guard above makes that import "
+        f"mandatory, so this cost would be forced on every caller. Either drop the "
+        f"dependency from nl2vf.contracts, or move the set to a dedicated leaf module."
+    )
+
+
+def test_importing_the_privileged_set_stays_cheap() -> None:
+    """Canary for weight that HEAVY_PACKAGES does not name."""
+    measured = _measure_import("from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS")
+    count = measured["count"]
+    assert isinstance(count, int)
+    assert count <= MAX_MODULES_TO_IMPORT_THE_SET, (
+        f"importing the privileged set now costs {count} modules, over the "
+        f"{MAX_MODULES_TO_IMPORT_THE_SET} ceiling. See MAX_MODULES_TO_IMPORT_THE_SET: the "
+        f"old home cost 832 and that expense is what made four subsystems retype the names. "
+        f"Raising the ceiling is the wrong fix unless the weight is genuinely needed by the "
+        f"contract surface."
+    )
+
+
+def test_an_existing_contracts_consumer_pays_nothing_extra() -> None:
+    """The first caller doing it right must not be punished for it.
+
+    Bench deleted its own `_ORACLE_BEARING_FIELDS` and imports the canonical set. Anything
+    that already touches the contract surface — `nl2vf.cli` does — gets the privileged set
+    for free, which is the property that makes importing strictly better than copying.
+    """
+    probe = (
+        "import sys, json\n"
+        "import nl2vf.cli\n"
+        "before = set(sys.modules)\n"
+        "from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS\n"
+        "print(json.dumps({'extra': len(set(sys.modules) - before)}))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+    )
+    assert json.loads(result.stdout)["extra"] == 0
