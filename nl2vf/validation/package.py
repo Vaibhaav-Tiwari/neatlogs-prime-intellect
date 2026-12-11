@@ -203,6 +203,23 @@ def load_package(
             f"on disk; the package is inconsistent with its own manifest"
         )
 
+    # Gate 6's join key exists in two places -- `PackagePlan.scenario_ids`, so a joiner need
+    # not load a plan, and `TaskPlan.scenario_id` per task. Two sources of one truth, so they
+    # are checked against each other here. A stale manifest would otherwise let Gate 6 join
+    # on a key no task carries (a confident band verdict about the wrong scenario) or report
+    # inert while the plans do carry keys (seven gates silently becoming six). Neither #36's
+    # tests nor this subsystem's checked the agreement: #36 validates each published id is
+    # well formed, which is a different claim from matching the plans.
+    published = list(manifest.scenario_ids)
+    from_plans = sorted({task.plan.scenario_id for task in tasks if task.plan.scenario_id})
+    if published != from_plans:
+        raise PackageLayoutError(
+            f"manifest publishes scenario_ids {published} but the plans carry {from_plans}. "
+            f"These are two sources of Gate 6's join key and they must agree: a stale "
+            f"manifest makes Gate 6 either join on a key no task carries, or report inert "
+            f"while the plans do carry keys. Recompile rather than editing either by hand."
+        )
+
     return CompiledPackage(
         root=root,
         module_dir=module_dir,

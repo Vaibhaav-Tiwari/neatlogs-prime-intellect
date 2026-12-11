@@ -846,22 +846,27 @@ def test_the_real_run_reports_the_population_rate_on_the_result(tmp_path: Path, 
 # ======================================================================================
 
 
-def test_a_task_with_no_carrier_yields_no_join_key(tmp_path: Path) -> None:
-    """Today `TaskPlan` has no `scenario_id` at all, so the resolution must be None.
+def test_the_carrier_exists_and_is_null_on_the_committed_plans(tmp_path: Path) -> None:
+    """#36 has landed: `TaskPlan.scenario_id` exists and is null until re-extraction.
 
-    Read with `getattr`, so this holds both before and after Agent 3's #36 lands. The two
-    PRs have to meet exactly at this line and neither can see the other.
+    This test previously asserted the attribute was ABSENT, with a note that the assertion
+    would flip when #36 landed and that the behavioural assertion below was what kept the
+    code correct either way. It flipped, the behaviour did not, and the `getattr` read in
+    `scenario_id_for_task` is why -- the two PRs met at that line with no change to it.
+
+    What is pinned now is the post-#36 state: the field is declared, every committed plan
+    carries `None`, and the resolution is therefore `None` rather than something invented.
     """
+    from nl2vf.compiler.plan import TaskPlan
     from nl2vf.validation import load_package
     from nl2vf.validation.gauntlet import scenario_id_for_task
 
+    assert "scenario_id" in TaskPlan.model_fields
+
     package = load_package(PACKAGE_DIR, lock_path=FIXTURE_LOCK)
-    task = package.incidents()[0]
-    assert not hasattr(task.plan, "scenario_id"), (
-        "once #36 lands this assertion flips -- and the NEXT one is what keeps the behaviour "
-        "correct either way"
-    )
-    assert scenario_id_for_task(task) is None
+    for task in package.tasks:
+        assert task.plan.scenario_id is None, task.task_id
+        assert scenario_id_for_task(task) is None, task.task_id
 
 
 def test_a_null_carrier_stays_inert_rather_than_mis_joining() -> None:
@@ -948,3 +953,38 @@ def test_gate6_reads_inert_on_the_committed_package(tmp_path: Path, bundle) -> N
     # for the §9.25 record.
     assert taxonomy.exists()
     assert "Gate 6 saturated" in taxonomy.read_text(encoding="utf-8")
+
+
+def test_the_manifest_and_the_plans_must_agree_on_the_join_key(tmp_path: Path) -> None:
+    """RED: a stale manifest is refused rather than silently changing Gate 6's verdict.
+
+    #36 publishes Gate 6's join key in two places -- `PackagePlan.scenario_ids` so a joiner
+    need not load a plan, and `TaskPlan.scenario_id` per task. Two sources of one truth. #36
+    validates that each published id is well formed; that is a different claim from the
+    published list matching the plans.
+
+    If they drift, Gate 6 either joins on a key no task carries (a confident band verdict
+    about the wrong scenario) or reports inert while the plans do carry keys (seven gates
+    silently becoming six). Both are the silent-mis-join shape, so the loader refuses.
+    """
+    import json
+    import shutil
+
+    from nl2vf.validation.corpus import scenario_id_for
+    from nl2vf.validation.package import PackageLayoutError, load_package
+
+    copy = tmp_path / "pkg"
+    shutil.copytree(PACKAGE_DIR, copy)
+    module = next(p for p in copy.iterdir() if (p / "nl2vf_manifest.json").is_file())
+    manifest_path = module / "nl2vf_manifest.json"
+
+    # Baseline: the committed package agrees (both empty, pre-re-extraction).
+    assert load_package(copy, lock_path=FIXTURE_LOCK).manifest.scenario_ids == []
+
+    # Now publish a key no plan carries.
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["scenario_ids"] = [scenario_id_for("disputed_order_refund_attempt")]
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
+
+    with pytest.raises(PackageLayoutError, match="two sources of Gate 6's join key"):
+        load_package(copy, lock_path=FIXTURE_LOCK)
