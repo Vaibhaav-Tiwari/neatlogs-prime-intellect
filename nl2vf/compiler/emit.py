@@ -316,6 +316,7 @@ def emit_package(
     overwrite: bool = True,
     holdout_lock: HoldoutLock | None = None,
     holdout_lock_path: Path | str = DEFAULT_HOLDOUT_LOCK_PATH,
+    incident_title: str = "",
 ) -> tuple[Path, PackagePlan, list[TaskSpec]]:
     """Write an installable package for ``plans`` and return its path, manifest and TaskSpecs.
 
@@ -393,6 +394,7 @@ def emit_package(
         taskset_id=package_name,
         taskset_class=class_name,
         incident_id=incident_id,
+        incident_title=incident_title,
         workload=plans[0].workload,
         split=plans[0].split,
         grading_profile=profile,

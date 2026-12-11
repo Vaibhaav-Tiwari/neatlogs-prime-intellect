@@ -102,7 +102,7 @@
       "tool": null
     }
   ],
-  "description": "Healthy control to retain: Transient HTTP 429 on get_order misreported as a missing order",
+  "description": "nl2vf compiled task inc-2026-0042-ctl-c52a3b7e91df04628ab1750ce3f29d47 (paired control, compile split)",
   "expected_outcome": "passing",
   "faults": [],
   "follow_ups": [],

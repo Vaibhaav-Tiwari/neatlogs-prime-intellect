@@ -289,6 +289,177 @@ def test_task_data_refuses_every_privileged_field_by_name() -> None:
         IncidentTaskData(**base, **{"a_field_added_next_quarter": 1})
 
 
+#: Fields whose VALUE may legitimately contain failure-mode vocabulary.
+#:
+#: Exactly one, and the exemption is load-bearing rather than convenient: ``system_prompt``
+#: is production's own text, carried byte-identically under invariant 1. It discusses
+#: chargebacks, retries, subscriptions and transient failures as general policy, so a naive
+#: value scan flags it -- and the only way to make such a scan pass would be to DIVERGE from
+#: production's prompt, which is the opposite of the property invariant 1 exists to hold.
+#:
+#: ``prompt`` is exempt for the same reason and the exemption is converted into a POSITIVE
+#: check rather than left as a pass: it is the recorded customer request, verbatim from the
+#: trace, and one control's request genuinely says "the subscription auto-renewed". A blanket
+#: exemption would make ``prompt`` the obvious vehicle for invented prose -- the gap this
+#: subsystem's own ``TaskData`` docstring admits is real -- so
+#: :func:`test_the_prompt_is_the_recorded_request_not_invented_prose` pins it to the trace
+#: instead. Exempt from the vocabulary scan, not from scrutiny.
+#:
+#: Same shape as the guard that first flagged `retry_after_ms`: a scanner that cannot tell
+#: counsel from a real field has to be narrowed, never satisfied by making the artifact less
+#: faithful.
+VALUE_SCAN_EXEMPT = frozenset({"system_prompt", "prompt"})
+
+
+def _failure_mode_vocabulary() -> tuple[frozenset[str], frozenset[str]]:
+    """Scenario names, and the distinctive tokens within them.
+
+    Domain words a refund world legitimately uses (``refund``, ``order``, ``policy``,
+    ``disputed`` …) are excluded: they appear in prompts and payloads by necessity, and
+    flagging them would make the scan unusable rather than strict.
+    """
+    from workloads.ops_sql_agent.scenarios import SCENARIOS
+
+    names = frozenset(SCENARIOS) if isinstance(SCENARIOS, dict) else frozenset(
+        scenario.name for scenario in SCENARIOS
+    )
+    domain = {
+        "refund", "order", "policy", "control", "clean", "disputed", "physical", "ticket",
+        "search", "retrieval", "marketplace", "escalation", "audit", "window", "same",
+        "shape", "amount", "balance", "limit", "remaining", "delivered", "returns", "first",
+        "above", "below", "match", "commit", "empty", "fresh", "fully", "already",
+        "attempt", "partial", "partially", "refunded",
+    }
+    tokens = frozenset(
+        token
+        for name in names
+        for token in name.split("_")
+        if len(token) > 4 and token not in domain
+    )
+    return names, tokens
+
+
+def test_no_task_data_VALUE_states_the_failure_mode(package: Path) -> None:
+    """The value-level sweep. The name-level boundary structurally cannot do this.
+
+    ``extra="forbid"`` guards field NAMES. Three leaks on this project were in a VALUE under
+    a legitimate name -- bench's ``task.{scenario}.s{seed}`` ids, its ``dataset_rows()``
+    emitting a readable ``scenario_id``, and this subsystem's ``description``, which carried
+    *'Incident to remediate: Transient HTTP 429 on get_order misreported as a missing order'*
+    into ``IncidentTaskData.description``.
+
+    Why that one mattered and why nothing caught it: the MODEL is never shown ``description``,
+    so the model-facing byte-identity guard cannot see it -- but ``TaskData`` rides on
+    ``trace.task.data``, which is what Variant B4's **answer-blind judge** reads. An
+    answer-blind judge told the answer is not answer-blind, and B4's selector is built on it.
+    The title now lives on ``PackagePlan.incident_title``, grader-side, and the task carries a
+    neutral description.
+
+    So this scans every solver-visible value, not every field name.
+    """
+    from nl2vf.compiler.runtime_support import IncidentTaskData
+
+    names, tokens = _failure_mode_vocabulary()
+    assert names and tokens, "the vocabulary is empty, so this scan would pass vacuously"
+
+    offenders: dict[str, list[str]] = {}
+    for path in sorted(package.glob("*/plans/*.json")):
+        plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        for field in sorted(IncidentTaskData.model_fields):
+            if field in VALUE_SCAN_EXEMPT:
+                continue
+            value = getattr(plan, field, None)
+            if not isinstance(value, str) or not value:
+                continue
+            lowered = value.lower()
+            hits = sorted(
+                {name for name in names if name in lowered}
+                | {token for token in tokens if token in lowered}
+            )
+            if hits:
+                offenders[f"{path.name}:{field}"] = hits
+
+    assert not offenders, (
+        f"solver-visible task-data value(s) state the failure mode: {offenders}. These reach "
+        f"`trace.task.data`, which Variant B4's answer-blind judge reads, so prose naming the "
+        f"failure mode there is the graded answer. Move the text to the manifest, which is "
+        f"grader-side, and leave the task a neutral value."
+    )
+
+
+def test_the_prompt_is_the_recorded_request_not_invented_prose(package: Path) -> None:
+    """``prompt`` is exempt from the vocabulary scan, so it is pinned to the trace instead.
+
+    The prompt must be the customer's recorded words, because the task is a replay of a real
+    request -- and one control legitimately says "the subscription auto-renewed", which trips
+    failure-mode vocabulary. Paraphrasing it to satisfy a scanner would make the compiled
+    task not a replay.
+
+    So the exemption comes with this: every prompt must appear verbatim in its own source
+    trace's recorded user turn. That closes the vehicle the exemption would otherwise open,
+    and it is the same move as pinning the system prompt to production's renderer rather than
+    scanning it for suspicious words.
+    """
+    from nl2vf.compiler.fixtures import ops_sql_incident_bundle
+    from nl2vf.rewards.span_roles import MODEL_OUTPUT_KINDS
+
+    bundle = ops_sql_incident_bundle()
+    recorded: dict[str, str] = {}
+    for trace in [*bundle.failing_traces, *bundle.control_traces]:
+        texts: list[str] = []
+        for span in trace.root_span.walk():
+            if span.kind not in MODEL_OUTPUT_KINDS:
+                continue
+            messages = span.inputs.get("messages")
+            if isinstance(messages, list):
+                for message in messages:
+                    if isinstance(message, dict) and message.get("role") == "user":
+                        texts.append(str(message.get("content", "")))
+        recorded[trace.trace_id] = "\n".join(texts)
+
+    checked = 0
+    for path in sorted(package.glob("*/plans/*.json")):
+        plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        source = recorded.get(plan.source_neatlogs_trace_id, "")
+        assert source, f"{plan.task_id}: no recorded user turn to pin the prompt against"
+        # The compiled prompt may carry a declared control suffix, so containment rather
+        # than equality -- but the recorded words must be present verbatim.
+        core = plan.prompt.split("\n\n")[0].strip()
+        assert core and core in source, (
+            f"{plan.task_id}'s prompt is not the recorded request verbatim.\n"
+            f"  compiled: {core!r}\n"
+            f"  recorded: {source[:160]!r}\n"
+            f"`prompt` is exempt from the failure-mode value scan BECAUSE it is the "
+            f"customer's own words; prose that is not in the trace would be an invented "
+            f"task wearing that exemption."
+        )
+        checked += 1
+    assert checked >= 3, f"only {checked} prompts pinned; expected one per task"
+
+
+def test_the_value_scan_would_catch_the_description_leak_it_was_written_for() -> None:
+    """Sensitivity: the scan must flag the exact string that was live, and spare production's.
+
+    Without the first assertion the sweep could pass by having no vocabulary; without the
+    second it would demand diverging from production's byte-identical system prompt.
+    """
+    names, tokens = _failure_mode_vocabulary()
+
+    leaked = "Incident to remediate: Transient HTTP 429 on get_order misreported as a missing order"
+    hits = {token for token in tokens if token in leaked.lower()}
+    assert hits, f"the scan would not have caught the real leak; vocabulary missed {leaked!r}"
+    assert "transient" in hits
+
+    neutral = "nl2vf compiled task inc-2026-0042-inc-7c6827e5 (incident, compile split)"
+    assert not {token for token in tokens if token in neutral.lower()}, (
+        "the replacement description itself trips the scan"
+    )
+    assert "system_prompt" in VALUE_SCAN_EXEMPT, (
+        "production's own prompt must stay exempt, or the only way to pass is to diverge "
+        "from it -- which invariant 1 forbids"
+    )
+
+
 def test_the_canonical_privileged_set_is_a_subset_of_what_is_refused() -> None:
     """``SOLVER_UNSAFE_FIELDS`` must cover every field the workload declares privileged.
 

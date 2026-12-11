@@ -1,6 +1,6 @@
 {
   "compile_attempt": 1,
-  "created_at": "2026-12-11T09:36:44.815106+00:00",
+  "created_at": "2026-12-11T09:58:06.694131+00:00",
   "degradations": [
     {
       "evidence": "nl2vf/compiler/guardrails.py module docstring; the incident trace's single erroring get_order span (nl2vf/compiler/fixtures/incident_INC-2026-0042.json); tests/test_invariant1_enforced.py::test_the_fault_still_reaches_the_model_so_the_incident_survives",
@@ -24,11 +24,12 @@
       "tier_or_layer": "Tier 4"
     }
   ],
-  "engine_digest": "82175ce35d9847a83ad5119ae1f8d7a33dcb54641e52b44898909e25029fb23a",
+  "engine_digest": "41895aacdeef237a826f2ca922fcda17a34ecb1781ce1a90efd5ce46ba5fdf29",
   "grading_profile": "shared_workspace",
   "harness_spec_digest": "31f80d4b00f51a91030dd9ee0a005adfd49ad4d9ebe0f9425fcad52fa4c14e52",
   "harness_version": 3,
   "incident_id": "INC-2026-0042",
+  "incident_title": "Transient HTTP 429 on get_order misreported as a missing order",
   "module_name": "nl2vf_inc_2026_0042",
   "nl2vf_version": "0.1.0",
   "package_name": "nl2vf-inc-2026-0042",

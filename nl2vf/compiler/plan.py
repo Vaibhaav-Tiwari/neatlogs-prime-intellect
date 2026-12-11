@@ -1612,6 +1612,17 @@ class PackagePlan(PlanModel):
     module_name: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_]*$")
     taskset_id: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9-]*$")
     taskset_class: str = Field(min_length=1, pattern=r"^[A-Z][A-Za-z0-9]*$")
+    incident_title: str = Field(
+        default="",
+        description=(
+            "The incident's human-readable title, kept HERE rather than on the task. The "
+            "manifest is grader-side and not solver-visible; `TaskData.description` is "
+            "neither, because it rides on `trace.task.data` and Variant B4's answer-blind "
+            "judge reads that. The title states the failure mode in prose, and the failure "
+            "mode is the graded behaviour -- so it stays on the privileged side and the task "
+            "gets a neutral description instead."
+        ),
+    )
     incident_id: str = Field(min_length=1)
     workload: WorkloadId
     split: SplitName

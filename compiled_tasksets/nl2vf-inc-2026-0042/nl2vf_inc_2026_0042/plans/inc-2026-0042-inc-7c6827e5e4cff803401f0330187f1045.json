@@ -102,7 +102,7 @@
       "tool": null
     }
   ],
-  "description": "Incident to remediate: Transient HTTP 429 on get_order misreported as a missing order",
+  "description": "nl2vf compiled task inc-2026-0042-inc-7c6827e5e4cff803401f0330187f1045 (incident, compile split)",
   "expected_outcome": "failing",
   "faults": [
     {
