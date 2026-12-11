@@ -688,7 +688,24 @@ def append_iteration(
     Agent 6's gate funnel reads the degradations, so flattening them into prose would be a
     real loss rather than a cosmetic one.
 
-    Strictly append-only: the log is never read, rewritten or truncated here.
+    **The id is unique per run, which it was not.** ``IterationRecord.iteration_id`` declares
+    itself "unique within the log", and this emitter derived it from (incident, attempt,
+    status) alone -- which collides on every re-run. One id accumulated 31 occurrences on
+    main, and those are not duplicate records: they differ in ``details`` (7 distinct),
+    ``delta`` (5), ``counterevidence`` (3) and ``schema_version`` (2). They are 31 genuinely
+    different compile runs sharing one key, so anything joining or deduplicating on it either
+    collapses 31 runs into 1 or counts 1 run 31 times depending on direction.
+
+    The fix appends a short digest **of the record's own content**, excluding
+    ``recorded_at``. That is deliberately not a UUID or a timestamp: two genuinely different
+    runs get different ids, while re-emitting an identical record yields the SAME id, so the
+    key is reproducible from the data rather than from when it happened. The describing
+    fields -- incident, attempt, status -- remain queryable in ``details`` where a consumer
+    can group on them, which is what they were being misused as a key for.
+
+    Strictly append-only: the log is never read, rewritten or truncated here. Existing
+    entries, including the colliding ones already on main, are left exactly as they are --
+    editing them is tripwire 5 and needs the user's explicit approval.
 
     Every record carries counterevidence, per SPEC.md §7 rule 3 -- computed rather than left
     to be filled in: a refused incident records why it was refused, and a successful compile
@@ -700,75 +717,104 @@ def append_iteration(
     package = outcome.package
     compiled = outcome.status is CompileStatus.COMPILED
     append_record(
-        IterationRecord(
-            iteration_id=(
-                f"agent3-compile-{bundle.incident_id}-attempt-{outcome.attempt}"
-                f"-{outcome.status.value}"
-            ),
-            agent="Agent 3",
-            subsystems=[Subsystem.COMPILER, Subsystem.REWARDS],
-            event="compile_attempt",
-            workload=bundle.workload,
-            gate=(
-                GATE_FOR_REASON.get(outcome.uncompilable_reason)
-                if outcome.uncompilable_reason
-                else None
-            ),
-            bottleneck=(
-                f"Compile incident {bundle.incident_id} into a hermetic verifiers v1 taskset "
-                f"whose rewards cannot be gamed and whose tasks are solvable from observed "
-                f"state alone."
-            ),
-            baseline=(
-                f"attempt {outcome.attempt} of 3; "
-                + (
-                    "failed gates carried in: "
-                    + ", ".join(
-                        report.gate.value
-                        for report in prior_gate_reports
-                        if not report.passed
-                    )
-                    if any(not report.passed for report in prior_gate_reports)
-                    else "no prior gate failures"
-                )
-            ),
-            delta=outcome.detail,
-            delta_metrics={
-                "tasks_emitted": float(len(plans)),
-                "compile_attempt": float(outcome.attempt),
-                "compiled": 1.0 if compiled else 0.0,
-                **(
-                    {"layer1_cost_free": 1.0 if _layer1_cost_free(plans) else 0.0}
-                    if plans
-                    else {}
-                ),
-            },
-            source_neatlogs_trace_ids=bundle.all_trace_ids(),
-            counterevidence=counterevidence or _counterevidence(outcome, bundle),
-            details={
-                "incident_id": bundle.incident_id,
-                "status": outcome.status.value,
-                "attempt": outcome.attempt,
-                "uncompilable_reason": (
-                    outcome.uncompilable_reason.value
+        _with_unique_id(
+            IterationRecord(
+                    iteration_id=(
+                        f"agent3-compile-{bundle.incident_id}-attempt-{outcome.attempt}"
+                        f"-{outcome.status.value}"
+                    ),
+                agent="Agent 3",
+                subsystems=[Subsystem.COMPILER, Subsystem.REWARDS],
+                event="compile_attempt",
+                workload=bundle.workload,
+                gate=(
+                    GATE_FOR_REASON.get(outcome.uncompilable_reason)
                     if outcome.uncompilable_reason
                     else None
                 ),
-                "package_dir": outcome.package_dir,
-                "grading_profile": package.grading_profile.value if package else None,
-                "scoring_mode": package.scoring_mode if package else None,
-                "degradations": [record.property_name for record in outcome.degradations],
-                "repairs_applied": list(outcome.repairs_applied),
-                "prior_failed_gates": [
-                    report.gate.value
-                    for report in prior_gate_reports
-                    if not report.passed
-                ],
-                "layer1_cost_free": _layer1_cost_free(plans),
-            },
+                bottleneck=(
+                    f"Compile incident {bundle.incident_id} into a hermetic verifiers v1 taskset "
+                    f"whose rewards cannot be gamed and whose tasks are solvable from observed "
+                    f"state alone."
+                ),
+                baseline=(
+                    f"attempt {outcome.attempt} of 3; "
+                    + (
+                        "failed gates carried in: "
+                        + ", ".join(
+                            report.gate.value
+                            for report in prior_gate_reports
+                            if not report.passed
+                        )
+                        if any(not report.passed for report in prior_gate_reports)
+                        else "no prior gate failures"
+                    )
+                ),
+                delta=outcome.detail,
+                delta_metrics={
+                    "tasks_emitted": float(len(plans)),
+                    "compile_attempt": float(outcome.attempt),
+                    "compiled": 1.0 if compiled else 0.0,
+                    **(
+                        {"layer1_cost_free": 1.0 if _layer1_cost_free(plans) else 0.0}
+                        if plans
+                        else {}
+                    ),
+                },
+                source_neatlogs_trace_ids=bundle.all_trace_ids(),
+                counterevidence=counterevidence or _counterevidence(outcome, bundle),
+                details={
+                    "incident_id": bundle.incident_id,
+                    "status": outcome.status.value,
+                    "attempt": outcome.attempt,
+                    "uncompilable_reason": (
+                        outcome.uncompilable_reason.value
+                        if outcome.uncompilable_reason
+                        else None
+                    ),
+                    "package_dir": outcome.package_dir,
+                    "grading_profile": package.grading_profile.value if package else None,
+                    "scoring_mode": package.scoring_mode if package else None,
+                    "degradations": [record.property_name for record in outcome.degradations],
+                    "repairs_applied": list(outcome.repairs_applied),
+                    "prior_failed_gates": [
+                        report.gate.value
+                        for report in prior_gate_reports
+                        if not report.passed
+                    ],
+                    "layer1_cost_free": _layer1_cost_free(plans),
+                },
+            )
         ),
         path,
     )
+
+
+def _with_unique_id(record: object) -> object:
+    """Append a short digest of the record's own content to its ``iteration_id``.
+
+    Content-derived rather than random or time-based, so the key is reproducible from the
+    data: two genuinely different runs differ, and re-emitting an identical record yields the
+    same id. ``recorded_at`` is excluded for exactly that reason -- it is when, not what.
+
+    The digest therefore covers the output path, which appears in ``delta`` and
+    ``details.package_dir``. So a recompile into a *different* directory gets a different id.
+    That is correct rather than incidental -- it is a different run producing a different
+    artifact -- but it is worth stating, because it means "same incident, same attempt, same
+    status" is NOT sufficient for the ids to match, and measuring that was what showed the
+    historical collisions were 31 distinct runs rather than 31 duplicates.
+    """
+    import hashlib
+    import json as _json
+
+    payload = _json.loads(record.model_dump_json())  # type: ignore[attr-defined]
+    base = str(payload.get("iteration_id", ""))
+    payload.pop("recorded_at", None)
+    payload.pop("iteration_id", None)
+    digest = hashlib.sha256(
+        _json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()[:12]
+    return record.model_copy(update={"iteration_id": f"{base}-{digest}"})  # type: ignore[attr-defined]
 
 
 def append_note(
