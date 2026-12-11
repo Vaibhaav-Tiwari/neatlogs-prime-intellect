@@ -88,8 +88,25 @@ class OptimizationTask:
     chaos: bool
     source_trace_ids: tuple[str, ...] = ()
     scenario_id: str | None = None
+    """The **readable** scenario name, e.g. ``refund_window_boundary_day_31``.
+
+    Stays readable because the backend resolves the scenario with it
+    (``get_scenario(task.scenario_id)``) and the opaque key has deliberately no reverse
+    lookup. Never use it as a join key or put it on an optimizer-visible surface -- it states
+    the failure mode. :attr:`opaque_scenario_id` is the key.
+    """
+
     seed: int | None = None
     workload: WorkloadId | None = None
+    opaque_scenario_id: str | None = None
+    """The opaque Gate 6 join key, **carried rather than derived**.
+
+    Derived once by the component that owns the scenario-name mapping -- the workload's own
+    catalogue, via ``Scenario.opaque_scenario_id`` -- and carried from there. Nothing under
+    ``nl2vf/`` derives it: ``tests/test_gate6_scenario_carrier.py`` enforces that, because a
+    second derivation that disagreed with the first would produce a join matching nothing
+    while looking exactly like an un-extracted corpus.
+    """
 
     def __post_init__(self) -> None:
         problem = trace_id_violation(self.task_id)

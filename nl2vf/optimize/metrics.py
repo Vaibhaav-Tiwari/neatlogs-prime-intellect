@@ -38,7 +38,7 @@ from nl2vf.contracts import (
     VariantId,
     VariantResult,
     WorkloadId,
-    derive_scenario_id,
+    scenario_id_violation,
 )
 from nl2vf.optimize.backends.base import Rollout, RolloutBatch
 
@@ -118,9 +118,9 @@ class CandidateScore:
     saturated_scenarios: tuple[str, ...] = ()
     """Chaos scenarios passed on every seed: no optimization signal, reported not removed.
 
-    **Opaque join keys**, not readable names: ``scn_<16 hex>`` from
-    ``nl2vf.contracts.derive_scenario_id``. Less legible in a report, deliberately -- a
-    readable key states the failure mode, and there is no reverse lookup outside the privileged
+    **Opaque join keys**, not readable names: ``scn_<16 hex>``, carried from the scenario
+    catalogue rather than derived here. Less legible in a report, deliberately -- a readable
+    key states the failure mode, and there is no reverse lookup outside the privileged
     episode manifest.
     """
 
@@ -192,29 +192,42 @@ def scenario_summaries(
     discriminates sharply against the cheap model the experiment actually measures. A
     saturation verdict with no named baseline is the mislabelling that model exists to prevent.
 
-    The summary's ``scenario_id`` is the **opaque** join key from
-    ``nl2vf.contracts.derive_scenario_id``, never the readable scenario name. The contract
-    rejects a readable key outright, and for the right reason: ``refund_window_boundary_day_31``
-    tells a solver the failure mode. Imported rather than re-derived -- the formula is the one
-    thing #31 asks callers never to restate, because two derivations would join to nothing
-    while looking like they worked.
+    The summary's ``scenario_id`` is the **opaque** join key -- ``scn_`` plus 16 hex, never the
+    readable scenario name, which states the failure mode outright. The contract rejects a
+    readable key for exactly that reason.
+
+    **Carried, not derived.** The key arrives on
+    :attr:`~nl2vf.optimize.admission.OptimizationTask.opaque_scenario_id`, derived once by the
+    component that owns the scenario-name mapping (the workload's own catalogue) and passed
+    along. This function deliberately does *not* call ``derive_scenario_id``: there is one
+    authority for the formula, and a second derivation that disagreed with the first would
+    produce a join matching nothing while looking exactly like an un-extracted corpus. The key
+    is *validated* here with ``scenario_id_violation`` instead, which is the part a carrier
+    can check without restating anything.
 
     Raises:
-        ValueError: if a rollout's task carries no ``workload`` or no ``scenario_id``, both of
-            which the derivation needs. Guessing either would produce a key that joins to
-            nothing.
+        ValueError: if a rollout's task carries no ``opaque_scenario_id``, or carries one that
+            is not a legal opaque key. Both are refused rather than worked around -- deriving
+            a replacement here is the duplicate authority this design exists to avoid.
     """
     by_scenario: dict[str, list[Rollout]] = {}
     for rollout in rollouts:
         task = rollout.task
-        if task.workload is None or task.scenario_id is None:
+        key = task.opaque_scenario_id
+        if key is None:
             raise ValueError(
-                f"task {task.task_id!r} carries workload={task.workload!r} and "
-                f"scenario_id={task.scenario_id!r}; both are needed to derive the opaque join "
-                f"key via nl2vf.contracts.derive_scenario_id. Build tasks with corpus_tasks(), "
-                f"which sets them."
+                f"task {task.task_id!r} carries no opaque_scenario_id, so there is no Gate 6 "
+                f"join key to group it by. It is carried from the scenario catalogue "
+                f"(Scenario.opaque_scenario_id), not derived here -- build tasks with "
+                f"corpus_tasks(), which sets it."
             )
-        key = derive_scenario_id(workload=task.workload, scenario_name=task.scenario_id)
+        problem = scenario_id_violation(key)
+        if problem:
+            raise ValueError(
+                f"task {task.task_id!r} carries opaque_scenario_id={key!r}, which is not a "
+                f"legal opaque key: {problem}. A readable name as a join key would leak the "
+                f"failure mode into every summary that quotes it."
+            )
         by_scenario.setdefault(key, []).append(rollout)
 
     summaries: list[ScenarioBaselineSummary] = []
@@ -247,9 +260,7 @@ def scenario_summaries(
     return tuple(summaries)
 
 
-def score_candidate(
-    batch: RolloutBatch, *, baseline_agent: str = "unspecified"
-) -> CandidateScore:
+def score_candidate(batch: RolloutBatch, *, baseline_agent: str = "unspecified") -> CandidateScore:
     """Score one candidate's rollouts.
 
     ``baseline_agent`` is only used for the saturation report; it does not affect any rate.
@@ -274,9 +285,7 @@ def score_candidate(
         control=PassRates.over(controls),
         cost_usd=batch.cost_usd,
         mean_latency_ms=(sum(latencies) / len(latencies)) if latencies else 0.0,
-        observably_clean_rate=_rate(
-            sum(1 for r in rollouts if r.observable.clean), len(rollouts)
-        ),
+        observably_clean_rate=_rate(sum(1 for r in rollouts if r.observable.clean), len(rollouts)),
         saturated_scenarios=tuple(saturated),
         errored_rollouts=sum(1 for r in rollouts if r.error is not None),
     )
@@ -319,9 +328,7 @@ def variant_result(
         pass_at_1=score.incident.pass_at_1,
         pass_at_k=score.incident.pass_at_k,
         pass_pow_k=score.incident.pass_pow_k,
-        control_retention_pass_pow_k=(
-            score.control_retention if score.control.tasks else None
-        ),
+        control_retention_pass_pow_k=(score.control_retention if score.control.tasks else None),
         cost_usd=score.cost_usd,
         latency_ms=score.mean_latency_ms,
         harness_version=max(1, score.harness_version),
