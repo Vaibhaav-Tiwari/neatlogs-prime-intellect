@@ -836,25 +836,32 @@ def append_note(
     environment fact, a boundary the compiler hit. ``counterevidence``, ``bottleneck`` and
     ``baseline`` are all **required** -- the schema requires the first and SPEC.md §7 rules 1
     and 2 require the others, and a field that can be omitted gets omitted.
-    """
-    import uuid
 
+    The id is content-addressed by :func:`_with_unique_id`, as the compile record's now is.
+    It used to carry a ``uuid4`` suffix, which is unique but not *reproducible*: appending the
+    same observation twice -- a script re-run, a retried invocation -- produced two records
+    that no consumer could tell were one note. Content-addressing makes a genuine duplicate
+    collapse to one id while two different notes still differ, without the append path ever
+    reading the log, which is what would risk tripwire 5.
+    """
     from nl2vf.contracts import IterationRecord, Subsystem
     from nl2vf.research_log import append_iteration as append_record
 
     append_record(
-        IterationRecord(
-            iteration_id=f"agent3-{event}-{uuid.uuid4().hex[:8]}",
-            agent="Agent 3",
-            subsystems=[Subsystem.COMPILER, Subsystem.REWARDS],
-            event=event,
-            workload=workload,  # type: ignore[arg-type]
-            bottleneck=bottleneck,
-            baseline=baseline,
-            delta=detail,
-            delta_metrics=dict(measurements or {}),
-            counterevidence=counterevidence,
-            details={"incident_id": incident_id, **(details or {})},
+        _with_unique_id(
+            IterationRecord(
+                iteration_id=f"agent3-{event}",
+                agent="Agent 3",
+                subsystems=[Subsystem.COMPILER, Subsystem.REWARDS],
+                event=event,
+                workload=workload,  # type: ignore[arg-type]
+                bottleneck=bottleneck,
+                baseline=baseline,
+                delta=detail,
+                delta_metrics=dict(measurements or {}),
+                counterevidence=counterevidence,
+                details={"incident_id": incident_id, **(details or {})},
+            )
         ),
         path,
     )
