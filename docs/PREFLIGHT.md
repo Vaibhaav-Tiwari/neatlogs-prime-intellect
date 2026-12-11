@@ -143,12 +143,17 @@ commit. It found none.
 `0.5.0`, so its chain was re-walked against `0.5.1`. Every link holds, read from the
 installed distributions' own metadata:
 
-```console
-$ verifiers 0.5.1       requires  ['prime-sandboxes>=0.5.20']
-$ prime-sandboxes 0.5.25 requires ['protobuf>=6.31.1']
-$ autogen-core 0.7.5     requires ['protobuf~=5.29.3']     # i.e. >=5.29.3,<5.30
-$ resolved protobuf                6.33.6
+```text
+verifiers        0.5.1   requires  prime-sandboxes>=0.5.20
+prime-sandboxes  0.5.25  requires  protobuf>=6.31.1          <- the floor
+autogen-core     0.7.5   requires  protobuf~=5.29.3          <- the cap (>=5.29.3,<5.30)
+resolved                           protobuf 6.33.6
 ```
+
+Note the lock cannot answer this question: it was resolved *with*
+`override-dependencies` in force, so it reports every `protobuf` constraint as
+unconstrained. The numbers above come from `importlib.metadata.requires` on the
+installed distributions.
 
 So the floor still arrives via `prime-sandboxes` (not from `verifiers` directly — §12.8
 never claimed otherwise), the cap still arrives via `autogen-core` behind a neatlogs
