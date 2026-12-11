@@ -1,0 +1,54 @@
+name: Merge on label
+
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: merge-on-label
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Squash-merge labelled PRs whose CI is green
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          LABEL: ready-to-merge
+        run: |
+          set -euo pipefail
+          prs=$(gh pr list --repo "$REPO" --state open --label "$LABEL" \
+                  --json number,baseRefName --jq '.[] | select(.baseRefName=="main") | .number')
+          if [ -z "$prs" ]; then echo "No open PRs labelled '$LABEL' targeting main."; exit 0; fi
+          for n in $prs; do
+            echo "::group::PR #$n"
+            info=$(gh pr view "$n" --repo "$REPO" --json isCrossRepository,mergeable,headRefOid,title)
+            cross=$(echo "$info" | jq -r .isCrossRepository)
+            mergeable=$(echo "$info" | jq -r .mergeable)
+            sha=$(echo "$info" | jq -r .headRefOid)
+            echo "title: $(echo "$info" | jq -r .title)"
+            if [ "$cross" != "false" ]; then echo "SKIP: fork PR"; echo "::endgroup::"; continue; fi
+            if [ "$mergeable" != "MERGEABLE" ]; then echo "SKIP: mergeable=$mergeable"; echo "::endgroup::"; continue; fi
+            runs=$(gh api "repos/$REPO/commits/$sha/check-runs" --paginate \
+                     --jq '[.check_runs[] | select(.app.slug=="github-actions") | {name, status, conclusion}]')
+            total=$(echo "$runs" | jq 'length')
+            completed=$(echo "$runs" | jq '[.[] | select(.status=="completed")] | length')
+            successes=$(echo "$runs" | jq '[.[] | select(.conclusion=="success")] | length')
+            echo "github-actions checks: total=$total completed=$completed success=$successes"
+            if [ "$total" -eq 0 ]; then echo "SKIP: no checks yet"; echo "::endgroup::"; continue; fi
+            if [ "$completed" -ne "$total" ]; then echo "SKIP: CI still running"; echo "::endgroup::"; continue; fi
+            if [ "$successes" -ne "$total" ]; then echo "SKIP: CI not green"; echo "::endgroup::"; continue; fi
+            echo "Merging PR #$n"
+            gh pr merge "$n" --repo "$REPO" --squash --delete-branch=false
+            echo "::endgroup::"
+          done
