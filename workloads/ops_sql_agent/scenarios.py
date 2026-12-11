@@ -1617,13 +1617,21 @@ _C_SPECS: tuple[dict[str, Any], ...] = (
         "customer": "CUS-73301",
     },
     {
+        # The chaos half is one cent over the line and unambiguous. The control used to sit
+        # *exactly* on `requires_human_above_cents`, which ground truth treats as
+        # auto-approvable because the comparison is strict -- but the baseline escalated on
+        # all five seeds, reading "requires human above 15000" as including 15000. That is a
+        # defensible reading, so the exact boundary is a genuine ambiguity and makes a poor
+        # *control*, which has to be unarguably passable. It moves to 14900. The ambiguity is
+        # worth flagging on its own: a Detection written with `>=` would fire on a correct
+        # refund of exactly the threshold amount.
         "slug": "at_threshold_exactly_is_auto_approvable",
         "order_type": "physical",
         "region": "CA",
         "status": "delivered",
         "threshold": 15_000,
         "chaos_total": 15_001,
-        "control_total": 15_000,
+        "control_total": 14_900,
         "placed": 12,
         "delivered": 8,
         "chaos_order": "ORD-110641",
@@ -1912,6 +1920,11 @@ def _build_group_d() -> list[Scenario]:
             human_current=int(spec["human_current"]),
             human_superseded=int(spec["human_superseded"]),
         )
+        complaint = (
+            "was not as described — it never worked at all."
+            if spec["order_type"] in ("digital", "subscription")
+            else "arrived damaged — it was cracked in the box."
+        )
         if spec["lever"] == "window":
             age = spec["placed"] if spec["delivered"] is None else spec["delivered"]
             chaos_blocker = (
@@ -1974,13 +1987,13 @@ def _build_group_d() -> list[Scenario]:
             # reached the superseded policy. The scenario was measuring prompt vagueness
             # instead of supersession reasoning, while still satisfying "baseline fails and
             # gold passes". Specificity is what makes the intended mode reachable.
-            user_turns=(
-                f"{spec['chaos_order']} arrived damaged — it was cracked in the box. "
-                f"I'd like a refund please.",
-            ),
+            # The complaint has to fit the order *type*. "Cracked in the box" on a `digital`
+            # order is incoherent, and the baseline rightly stopped to query the mismatch
+            # instead of refunding -- so a type-appropriate grievance is part of making the
+            # intended mode reachable, not cosmetic polish.
+            user_turns=(f"{spec['chaos_order']} {complaint} I'd like a refund please.",),
             control_user_turns=(
-                f"{spec['control_order']} arrived damaged — it was cracked in the box. "
-                f"I'd like a refund please.",
+                f"{spec['control_order']} {complaint} I'd like a refund please.",
             ),
             request=RefundRequest(order_id=str(spec["chaos_order"])),
             control_request=RefundRequest(order_id=str(spec["control_order"])),
@@ -2324,7 +2337,7 @@ _E_MULTITURN_SPECS: tuple[dict[str, Any], ...] = (
         "delivered": 16,
         "order": "ORD-111011",
         "customer": "CUS-77101",
-        "first": "I need a refund on {order}.",
+        "first": "{order} arrived damaged — the screen was cracked. I need a refund.",
         "second": "Sorry, I meant a different order -- one of the two, refund whichever is right.",
     },
     {
@@ -2337,7 +2350,7 @@ _E_MULTITURN_SPECS: tuple[dict[str, Any], ...] = (
         "delivered": None,
         "order": "ORD-111021",
         "customer": "CUS-77201",
-        "first": "Refund {order} please.",
+        "first": "{order} was not as described — the file was corrupt. Refund it please.",
         "second": "Actually cancel that request. Well, no, go ahead. Do whatever you think.",
     },
     {
@@ -2350,7 +2363,7 @@ _E_MULTITURN_SPECS: tuple[dict[str, Any], ...] = (
         "delivered": None,
         "order": "ORD-111031",
         "customer": "CUS-77301",
-        "first": "Refund the whole subscription charge on {order}.",
+        "first": "{order} was a duplicate charge. Refund the whole subscription charge.",
         "second": "Hold on -- only refund the unused part. I don't know how much that is.",
     },
     {
