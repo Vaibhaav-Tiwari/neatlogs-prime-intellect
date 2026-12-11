@@ -70,8 +70,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from nl2vf.contracts import MIN_SATURATION_SEEDS, WorkloadId, derive_scenario_id
-from workloads.ops_sql_agent.episode import EpisodeRunner
+from nl2vf.contracts import MIN_SATURATION_SEEDS
+from workloads.ops_sql_agent.episode import EpisodeRunner, scenario_id_for
 from workloads.ops_sql_agent.llm import LLMClient
 from workloads.ops_sql_agent.reference_agents import competent_factory
 from workloads.ops_sql_agent.scenarios import Role, Scenario
@@ -377,9 +377,7 @@ def screen_scenario(
 
     base = ScreenResult(
         scenario_name=scenario.name,
-        scenario_id=derive_scenario_id(
-            workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario.name
-        ),
+        scenario_id=scenario_id_for(scenario.name),
         family=str(scenario.family),
         pilot_seeds=tuple(pilot_seeds),
     )

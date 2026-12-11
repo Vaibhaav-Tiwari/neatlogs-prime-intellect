@@ -27,6 +27,7 @@ from workloads.ops_sql_agent.episode import (
     assert_pair_clock_coverage,
     preflight_clock_observable,
     read_manifest,
+    scenario_id_for,
 )
 from workloads.ops_sql_agent.instrumentation import (
     CLOCK_FIELD,
@@ -675,6 +676,34 @@ def band_inputs(
     for entry in scenarios.values():
         entry["seeds_passed"] = sum(entry["per_seed_passed"].values())
         entry["seeds_run"] = len(entry["per_seed_passed"])
+        entry["emitted"] = True
+
+    # Describe the scenarios that were screened but NOT emitted, too.
+    #
+    # The gauntlet's `assert_scenarios_match_workload()` validates its classification against
+    # the whole **catalogue**, not against the emitted corpus -- an unclassified scenario
+    # "drops out of every band and out of the Incident Fix Rate denominator without any number
+    # changing name", which is precisely what it guards. A summary covering only emitted
+    # scenarios therefore leaves a hole exactly the size of the rejected candidates, and the
+    # consumer would have to come back and ask. They carry no emission-seed measurement
+    # because they were never run on those seeds, and saying so explicitly is the point:
+    # `emitted: false` with an empty `per_seed_passed` is a fact, whereas omitting them is a
+    # gap that looks like an oversight.
+    for scenario in SCENARIOS:
+        if scenario.name in scenarios:
+            continue
+        scenarios[scenario.name] = {
+            "role": str(scenario.role),
+            "family": str(scenario.family),
+            "scenario_id": scenario_id_for(scenario.name),
+            "pairs_with": scenario.pairs_with,
+            "screen_verdict": verdicts.get(scenario.name),
+            "per_seed_passed": {},
+            "trace_classes": {},
+            "seeds_passed": 0,
+            "seeds_run": 0,
+            "emitted": False,
+        }
 
     reliable = sorted(n for n in total if passed[n] == 0)
     saturated = sorted(n for n in total if passed[n] == total[n])
@@ -684,6 +713,7 @@ def band_inputs(
         "corpus": sorted({row["workflow_name"] for row in rows}),
         "manifest": str(manifest),
         "manifest_rows": len(rows),
+        "catalogue_scenarios": len(SCENARIOS),
         # Authoritative. A consumer must read these rather than keep its own copy.
         "baseline_agent": agents[0],
         "emission_seeds": list(EMISSION_SEEDS),

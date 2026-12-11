@@ -167,8 +167,15 @@ def test_every_scenario_records_its_outcome_on_exactly_the_emission_seeds(
     """
     expected = {str(seed) for seed in EMISSION_SEEDS}
     for name, entry in summary["scenarios"].items():
+        if not entry["emitted"]:
+            # Screened and rejected, so never run on these seeds. An empty measurement is a
+            # fact; inventing one would be the hazard this whole file guards against.
+            assert entry["per_seed_passed"] == {}, name
+            assert entry["seeds_run"] == 0, name
+            continue
         assert set(entry["per_seed_passed"]) == expected, name
-        assert entry["seeds_run"] == summary["k"] == len(EMISSION_SEEDS), name
+        assert entry["seeds_run"] == len(EMISSION_SEEDS), name
+    assert summary["k"] == len(EMISSION_SEEDS)
 
 
 def test_seeds_passed_agrees_with_the_per_seed_outcomes(summary: dict) -> None:
@@ -187,7 +194,7 @@ def test_the_band_lists_agree_with_the_per_scenario_detail(summary: dict) -> Non
     chaos = {
         name: entry["seeds_passed"]
         for name, entry in summary["scenarios"].items()
-        if entry["role"] == "chaos"
+        if entry["role"] == "chaos" and entry["emitted"]
     }
     assert sorted(n for n, p in chaos.items() if p == 0) == sorted(
         summary["RELIABLE_INCIDENT_SCENARIOS"]
@@ -214,13 +221,20 @@ def test_only_chaos_scenarios_carry_a_screen_verdict(summary: dict) -> None:
             assert entry["screen_verdict"] is None, name
 
 
-def test_every_kept_chaos_scenario_is_in_the_corpus(summary: dict) -> None:
-    """Only kept candidates are emitted, so a rejected one appearing here is a leak."""
+def test_emission_follows_the_screening_verdict_exactly(summary: dict) -> None:
+    """A chaos scenario is emitted if and only if the screen kept it.
+
+    Both directions matter. A rejected candidate in the corpus would put a scenario with no
+    optimization signal into the denominator; a kept candidate missing from it would silently
+    shrink the denominator instead. Stated as a biconditional so neither can pass alone.
+    """
     for name, entry in summary["scenarios"].items():
-        if entry["role"] == "chaos":
-            assert entry["screen_verdict"].startswith("kept_"), (
-                f"{name} was {entry['screen_verdict']} yet appears in the emitted corpus"
-            )
+        if entry["role"] != "chaos":
+            continue
+        kept = entry["screen_verdict"].startswith("kept_")
+        assert kept == entry["emitted"], (
+            f"{name}: verdict={entry['screen_verdict']} but emitted={entry['emitted']}"
+        )
 
 
 def test_the_trace_classes_match_the_per_seed_outcomes(summary: dict) -> None:
@@ -247,3 +261,30 @@ def test_the_control_regression_list_is_exactly_the_controls_that_failed(
         if entry["role"] == "control" and entry["seeds_passed"] < entry["seeds_run"]
     )
     assert derived == sorted(summary["control_regressions"])
+
+
+def test_the_summary_describes_the_whole_catalogue(summary: dict) -> None:
+    """Every catalogue scenario must appear, emitted or not.
+
+    The gauntlet validates its classification against the **catalogue**, not the emitted
+    corpus: an unclassified scenario "drops out of every band and out of the Incident Fix Rate
+    denominator without any number changing name". A summary covering only emitted scenarios
+    leaves a hole exactly the size of the rejected candidates -- 14 here, the 7 saturated chaos
+    scenarios and their control twins -- and the consumer would have to come back and ask.
+    """
+    described = set(summary["scenarios"])
+    missing = sorted(set(SCENARIOS_BY_NAME) - described)
+    assert not missing, f"not described: {missing}. Re-run `band-inputs`."
+    assert summary["catalogue_scenarios"] == len(SCENARIOS_BY_NAME) == len(described)
+
+
+def test_a_control_twin_is_emitted_exactly_when_its_chaos_scenario_is(summary: dict) -> None:
+    """Pairs are atomic: the split is scenario-atomic and a half-pair cannot be compiled."""
+    for name, entry in summary["scenarios"].items():
+        if entry["role"] != "control":
+            continue
+        twin = summary["scenarios"][entry["pairs_with"]]
+        assert entry["emitted"] == twin["emitted"], (
+            f"{name} emitted={entry['emitted']} but its twin {entry['pairs_with']} "
+            f"emitted={twin['emitted']}"
+        )

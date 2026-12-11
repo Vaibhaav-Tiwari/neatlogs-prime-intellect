@@ -259,8 +259,18 @@ def test_a_zero_target_retains_no_regression_checks() -> None:
 
 
 def test_the_regression_set_spreads_across_families() -> None:
-    """A regression set drawn from one family would miss a regression in any other."""
-    candidates = list(chaos_scenarios())
+    """A regression set drawn from one family would miss a regression in any other.
+
+    Screens three candidates per family rather than all 45. The property under test is the
+    round-robin *selection*, which needs only enough candidates per family to choose between;
+    screening the whole catalogue to prove it cost ~58s of CI and exercised the same code path
+    forty times over.
+    """
+    per_family: dict[str, list] = {}
+    for scenario in chaos_scenarios():
+        per_family.setdefault(str(scenario.family), []).append(scenario)
+    candidates = [s for group in per_family.values() for s in group[:3]]
+    assert len(per_family) >= 3, "the fixture needs several families to spread across"
     results = screen_catalogue(
         candidates,
         llm_factory=competent_factory,

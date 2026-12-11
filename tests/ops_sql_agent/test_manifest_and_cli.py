@@ -231,24 +231,41 @@ def test_verbose_listing_explains_what_each_scenario_proves() -> None:
 
 
 def test_run_offline_with_the_reference_agent(tmp_path) -> None:
-    """The whole catalogue, no inference, no Neatlogs — the hermetic smoke test."""
+    """The hermetic smoke test: no inference, no Neatlogs, one scenario per family.
+
+    This ran `--all` and took ~64s, which bought nothing: what is under test is the CLI path
+    end to end -- argument parsing, selection, pair inclusion, the manifest write, the summary
+    line and the exit code -- and none of that is per-scenario. That every scenario *passes*
+    under the gold agent is asserted directly by
+    `test_episodes.py::test_competent_agent_passes_every_episode`, over the shared fixtures.
+
+    One chaos scenario per family still exercises every selection branch, and `--with-pairs`
+    (on by default) pulls in each control, so the pairing path is covered too.
+    """
     path = tmp_path / "episodes.jsonl"
-    result = runner.invoke(
-        app,
-        [
-            "run",
-            "--all",
-            "--agent",
-            "competent",
-            "--no-trace",
-            "--manifest",
-            str(path),
-        ],
-    )
+    by_family: dict[str, str] = {}
+    for scenario in SCENARIOS:
+        if scenario.role is Role.CHAOS:
+            by_family.setdefault(str(scenario.family), scenario.name)
+    selected = sorted(by_family.values())
+    assert len(selected) >= 3, "the smoke test should span several families"
+
+    args = ["run"]
+    for name in selected:
+        args += ["--scenario", name]
+    args += ["--agent", "competent", "--no-trace", "--manifest", str(path)]
+
+    result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
-    total = len(SCENARIOS)
-    assert f"{total}/{total} episode(s) matched ground truth" in cli_text(result)
-    assert len(read_manifest(path)) == len(SCENARIOS)
+    expected = 2 * len(selected)  # each chaos scenario brings its control twin
+    assert f"{expected}/{expected} episode(s) matched ground truth" in cli_text(result)
+    rows = read_manifest(path)
+    assert len(rows) == expected
+    # The pairing path specifically: every selected chaos scenario's control is present.
+    emitted = {row["scenario_name"] for row in rows}
+    for name in selected:
+        assert name in emitted
+        assert get_scenario(name).pairs_with in emitted
 
 
 def test_run_fails_loudly_when_a_control_regresses(tmp_path) -> None:
