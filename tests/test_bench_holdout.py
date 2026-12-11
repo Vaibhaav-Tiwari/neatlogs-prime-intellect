@@ -482,3 +482,62 @@ def test_losing_the_matched_control_hides_over_refusal_entirely() -> None:
 
     assert scores["paired"] == 0.0, "the matched control must catch the over-refusal"
     assert scores["split"] == 1.0, "losing the pair hands the same arm a perfect score"
+
+
+# --------------------------------------------------------------------------------------
+# Bench's allowlist is bound to the upstream classification (PR #29)
+# --------------------------------------------------------------------------------------
+
+
+def test_bench_allows_nothing_the_manifest_marks_privileged() -> None:
+    """The binding that removes the drift risk without widening the guard.
+
+    Workload 1 now publishes a machine-readable ``privileged`` marker and a
+    ``solver_safe_row()`` helper. :data:`EPISODE_PROPAGATION_ALLOWLIST` deliberately does NOT
+    delegate to that helper, and the reason is least privilege rather than duplication:
+    ``solver_safe_row`` answers "what may a solver see" over 22 fields, while bench needs 9.
+    Delegating would *widen* bench's guard to admit fields it has no use for, which is the
+    wrong direction for a guard.
+
+    What would be dangerous is two *independent* definitions drifting apart. So instead of
+    copying the rule, bench's set is pinned as a strict subset of the upstream solver-safe
+    set and as disjoint from the upstream privileged set. If a field bench propagates is ever
+    reclassified as privileged upstream, this fails immediately -- which is the property
+    delegation would have bought, without the widening.
+    """
+    from workloads.ops_sql_agent.episode import (
+        PRIVILEGED_MANIFEST_FIELDS,
+        SOLVER_SAFE_MANIFEST_FIELDS,
+    )
+
+    leaked = EPISODE_PROPAGATION_ALLOWLIST & PRIVILEGED_MANIFEST_FIELDS
+    assert not leaked, (
+        f"bench propagates {sorted(leaked)}, which the Workload 1 manifest marks PRIVILEGED. "
+        f"Layer 2 is protected by placement alone, so a propagated privileged field is one a "
+        f"solver or judge can read (SPEC.md §3 invariant 3)."
+    )
+    widened = EPISODE_PROPAGATION_ALLOWLIST - SOLVER_SAFE_MANIFEST_FIELDS
+    assert not widened, (
+        f"bench propagates {sorted(widened)}, which is not in the manifest's solver-safe set. "
+        f"Bench's allowlist must stay a strict subset: it is the narrower of the two guards."
+    )
+
+
+def test_bench_agrees_with_the_upstream_helper_on_a_real_manifest_row() -> None:
+    """Both projections of the same row must agree on every field bench keeps."""
+    from tests.bench_fixtures import episode_rows
+    from workloads.ops_sql_agent.episode import solver_safe_row
+
+    row = dict(episode_rows()[0])
+    row.update(
+        {
+            "rationale": "11 days is inside the 30-day window; refund in full",
+            "ground_truth_report": {"failed": ["audit"]},
+            "expected_post_episode_state": {"expected_refunds": [{"amount_cents": 4999}]},
+        }
+    )
+    [bench_row] = propagation_safe_episode_rows([row])
+    upstream_row = solver_safe_row(row)
+    assert set(bench_row) <= set(upstream_row)
+    for key, value in bench_row.items():
+        assert upstream_row[key] == value

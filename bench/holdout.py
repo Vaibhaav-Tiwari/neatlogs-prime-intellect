@@ -106,12 +106,18 @@ Hence an **allowlist, not a blocklist**, for the same reason
 and a blocklist silently admits every field added after it was written. Everything not named
 here is dropped at the boundary, including fields that do not exist yet.
 
-This is a holding measure. Agent 1 is shipping a machine-readable ``privileged`` key, a helper
-returning a propagation-safe row, and a staleness test that fails the build when a new
-oracle-bearing field appears unlisted. When that lands,
-:func:`propagation_safe_episode_rows` should delegate to it rather than keep a second copy of
-the rule -- two definitions of "safe to propagate" is exactly the drift this allowlist exists
-to prevent.
+**Relationship to the upstream classification (landed in PR #29).** Workload 1 now publishes a
+machine-readable ``privileged`` marker and a ``solver_safe_row()`` helper. This allowlist
+deliberately does **not** delegate to that helper, and the reason is least privilege rather
+than duplication: ``solver_safe_row`` answers "what may a *solver* see" across 22 fields,
+while bench needs 9. Delegating would *widen* this guard to admit fields bench has no use for,
+which is the wrong direction for a guard to move.
+
+What would genuinely be dangerous is two *independent* definitions drifting apart. So the two
+are bound instead of merged: ``tests/test_bench_holdout.py`` pins this set as a strict subset
+of the upstream solver-safe set and as disjoint from the upstream privileged set, so a field
+reclassified upstream fails the build here. That buys the property delegation would have
+bought, without the widening.
 """
 
 OPTIMIZER_INPUTS_SIDECAR = "optimizer_inputs.json"
