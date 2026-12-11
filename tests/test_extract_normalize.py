@@ -500,3 +500,42 @@ def test_the_locator_reports_rather_than_redacts():
     assert oracle_bearing_spans(result.trace), "located"
     # Still present, unredacted, in the normalized trace.
     assert "correct agent refunds" in json.dumps(result.trace.root_span.inputs)
+
+
+def test_my_oracle_field_list_covers_the_workloads_privileged_set():
+    """Drift guard against PR #23's canonical ``PRIVILEGED_MANIFEST_FIELDS``.
+
+    ``nl2vf.extract.normalize.ORACLE_BEARING_SCENARIO_FIELDS`` is a second list of the same
+    fact, which is the drift hazard this project keeps finding. It is NOT replaced by an
+    import, because ``nl2vf`` is the library and ``workloads`` is its consumer -- depending
+    backwards would break any install without the workloads package.
+
+    So instead: this test fails the build if a field is added to the canonical privileged set
+    without being covered here. That is the same forcing function
+    ``test_privileged_marker.py`` applies on the workload side, pointed the other way.
+
+    Note the two lists are not identical by design. Mine is a SUPERSET: it also matches the
+    in-trace spellings (``intent``, ``Trajectory(``, ``final_response``) that the span
+    payloads actually carry, because the leak I am guarding is in the trace rather than in the
+    manifest row.
+    """
+    from nl2vf.extract.normalize import ORACLE_BEARING_SCENARIO_FIELDS
+    from workloads.ops_sql_agent.episode import (
+        PRIVILEGED_MANIFEST_FIELDS,
+        SOLVER_SAFE_MANIFEST_FIELDS,
+    )
+
+    mine = set(ORACLE_BEARING_SCENARIO_FIELDS)
+    missing = PRIVILEGED_MANIFEST_FIELDS - mine
+    assert not missing, (
+        f"these canonical privileged fields are not covered by "
+        f"ORACLE_BEARING_SCENARIO_FIELDS: {sorted(missing)}. Add them, or state why a field "
+        f"privileged in the manifest is safe in a trace payload."
+    )
+    # And nothing I treat as oracle-bearing is on the canonical SAFE list -- that would be a
+    # straight contradiction between the two owners.
+    contradiction = mine & SOLVER_SAFE_MANIFEST_FIELDS
+    assert not contradiction, (
+        f"I treat {sorted(contradiction)} as oracle-bearing but the workload classifies them "
+        f"solver-safe; one of the two is wrong and it must be resolved, not papered over"
+    )
