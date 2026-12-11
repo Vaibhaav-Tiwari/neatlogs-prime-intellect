@@ -258,6 +258,8 @@ def label_trace(
             ),
             fired_detection_ids=fired,
             matched_incident_detection_ids=matched,
+            agent_id=agent_id,
+            seed=seed,
         )
 
     if provenance is not None and provenance.role in (EpisodeRole.CHAOS, EpisodeRole.CONTROL):
@@ -284,6 +286,8 @@ def label_trace(
             ),
             fired_detection_ids=fired,
             matched_incident_detection_ids=(),
+            agent_id=agent_id,
+            seed=seed,
         )
 
     return TraceLabel(
@@ -296,4 +300,6 @@ def label_trace(
         ),
         fired_detection_ids=fired,
         matched_incident_detection_ids=(),
+        agent_id=agent_id,
+        seed=seed,
     )

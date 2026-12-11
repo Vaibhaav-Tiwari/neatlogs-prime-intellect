@@ -724,3 +724,31 @@ def test_the_outcome_a_trace_class_implies_satisfies_the_contract():
             root_span=SpanNode(span_id="s", kind=SpanKind.WORKFLOW, name="root"),
         )
         assert trace.trace_class is cls
+
+
+def test_seed_and_agent_id_survive_every_label_branch():
+    """They are facts about the EPISODE, not about which rule decided the outcome.
+
+    Regression test: they were attached only on the ``trace_class`` branch, so a run that fell
+    through to ``episode_role`` or to a cited Detection produced ``seed=None`` and
+    ``agent_id=None``. ``ScenarioBaselineSummary`` keys on a NAMED baseline over k DISTINCT
+    seeds, so that did not merely break the Gate 6 join -- it made the aggregate unformable.
+    """
+    prov = EpisodeProvenance(scenario="s", role="chaos")
+    branches = {
+        LabelSource.TRACE_CLASS: label_trace(
+            trace_class=TraceClass.INCIDENT, agent_id="agent-x", seed=7
+        ),
+        LabelSource.INCIDENT_DETECTIONS: label_trace(
+            fired_detection_ids=["d1"], incident_detection_ids=["d1"],
+            agent_id="agent-x", seed=7,
+        ),
+        LabelSource.EPISODE_ROLE: label_trace(
+            provenance=prov, agent_id="agent-x", seed=7
+        ),
+        LabelSource.UNLABELLED: label_trace(agent_id="agent-x", seed=7),
+    }
+    for expected_source, label in branches.items():
+        assert label.source == expected_source
+        assert label.agent_id == "agent-x", f"{expected_source} dropped agent_id"
+        assert label.seed == 7, f"{expected_source} dropped seed"

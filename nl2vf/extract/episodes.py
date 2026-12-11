@@ -104,6 +104,14 @@ class EpisodeProvenance:
     order_status: str | None = None
     total_cents: int | None = None
     seed: str | None = None
+    agent_id: str | None = None
+    """The model that ran the episode, recovered from the trace's LLM span name(s).
+
+    ``neatlogs.wrap`` names an LLM span after the model, so a trace carries its own agent
+    identity even with no manifest. Only set when the trace used exactly ONE model: a mixed
+    trace has no single agent, and ``TraceClass`` is relative to a named agent, so guessing
+    which of several produced the episode would be worse than leaving it unset.
+    """
     sources: list[str] = field(default_factory=list)
     """Which sources contributed, in the order they were consulted."""
     parse_warnings: list[str] = field(default_factory=list)
@@ -239,6 +247,15 @@ def parse_episode_provenance(payload: Mapping[str, object]) -> EpisodeProvenance
     """
     prov = EpisodeProvenance()
     spans = _iter_spans(payload)
+    models = sorted(
+        {
+            str(span.get("name"))
+            for span in spans
+            if (str(span.get("type") or "")).lower() == "llm" and span.get("name")
+        }
+    )
+    if len(models) == 1:
+        prov.agent_id = models[0]
     if _from_log_spans(spans, prov):
         prov.sources.append("log_span")
     if _from_workflow_span(spans, prov):
