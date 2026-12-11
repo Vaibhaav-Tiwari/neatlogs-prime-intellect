@@ -1,4 +1,10 @@
-"""CLI surface tests: help works everywhere, and unimplemented bodies name their owner."""
+"""CLI surface tests: help works everywhere, and unimplemented bodies name their owner.
+
+``compile`` is no longer in ``INVOCATIONS``: Agent 3 implemented it, so it has a body and no
+longer raises. Its behaviour is covered by ``tests/test_compiler_pipeline.py``; what is
+checked here is that it still parses its arguments and that its help text works, which the
+``COMMANDS`` tests above already do for every command.
+"""
 
 from __future__ import annotations
 
@@ -15,7 +21,7 @@ COMMANDS = ["extract", "compile", "validate", "optimize", "export-rl", "report"]
 # One minimal, real invocation per command, plus the agent that owns the body.
 INVOCATIONS = [
     (["extract", "--workload", "ops_sql_agent"], "Agent 2"),
-    (["compile", "artifacts/incidents/INC-0001.json"], "Agent 3"),
+    # `compile` is implemented (Agent 3) and so is deliberately absent from this list.
     (["validate", "compiled_tasksets/inc_0001"], "Agent 4"),
     (["optimize", "--mode", "b2_vf_gepa"], "Agent 5"),
     (["export-rl", "compiled_tasksets/inc_0001"], "Agent 5"),
@@ -55,6 +61,17 @@ def test_command_parses_its_arguments_then_defers_to_its_owner(argv: list[str], 
     message = str(result.exception)
     assert owner in message
     assert "SPEC.md" in message
+
+
+def test_compile_is_implemented_and_no_longer_defers() -> None:
+    """The `compile` body exists, so it must not raise NotImplementedError any more.
+
+    It still fails on a nonexistent bundle path -- which is the point: argument parsing and
+    the holdout firewall both run before anything is compiled.
+    """
+    result = runner.invoke(app, ["compile", "artifacts/incidents/does-not-exist.json"])
+    assert result.exit_code != 0
+    assert not isinstance(result.exception, NotImplementedError)
 
 
 def test_unknown_option_is_rejected_before_the_body_runs() -> None:

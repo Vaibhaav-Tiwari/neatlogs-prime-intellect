@@ -1,0 +1,629 @@
+"""Layer 2's withheld material is protected by PLACEMENT. This proves the placement.
+
+The runtime's isolation work is real and verified -- withheld assertions went from readable to
+``DENIED:FileNotFoundError``, 72 environment variables down to 5 with no credential-shaped
+name, 154 PIDs down to 2. But ``SUPPORTS_TASK_IMAGES`` stays False, because a namespace view
+is not an OCI image, so ``ScoringConfig(mode='isolated')`` is still unavailable and Gate 2B
+anti-tampering is still **not** achieved by the runtime.
+
+What follows from that is the whole reason this file exists. The withheld Layer 2 assertions
+are protected only while they sit outside every path the solver can see -- outside each
+``task_view`` entry and outside ``TaskData.artifacts``. **That is a property of what this
+compiler emits, not a guarantee the sandbox provides.** It holds today by construction:
+``verifier/`` is a sibling of the module directory rather than a child, so
+``packages = ["<module>"]`` excludes it from the wheel, and ``artifacts`` is ``[]``. Every one
+of those is a decision someone could undo in a one-line change that looks harmless, with no
+test red and no boundary to stop it.
+
+So this enumerates the solver-visible path set and proves nothing withheld is reachable from
+any of it. Three distinct ways a path can leak, all checked:
+
+* **containment** -- a visible root that *is*, or is an ancestor of, the verifier directory;
+* **installation** -- a withheld file that ends up under ``sys.prefix``, which matters because
+  the runtime's read-only system paths are *derived* from the running interpreter and include
+  the virtualenv root. Anything inside the installed package is visible read-only **inside**
+  the restricted root, so "excluded from the wheel" is load-bearing rather than tidy;
+* **declaration** -- a withheld path named in ``TaskData.artifacts`` or in the emitted
+  ``TaskSpec.artifact_paths``, which would hand it over regardless of where it sits
+  (SPEC.md §3 invariant 3a).
+
+Offline, no inference, no container.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from nl2vf.compiler.fixtures import FIXTURE_HOLDOUT_LOCK, ops_sql_incident_bundle
+from nl2vf.compiler.pipeline import compile_incident
+from nl2vf.compiler.plan import GradingProfile, PackagePlan, TaskPlan
+from nl2vf.harness import load_harness_spec
+from tests.conftest import REPO_ROOT
+
+#: Filenames that must never appear anywhere a solver can reach.
+WITHHELD_FILENAMES = ("private_tests.py",)
+
+#: Substrings that mark a file's CONTENT as withheld Layer 2 material.
+#:
+#: The first two are this compiler's own withheld vocabulary. The rest are the
+#: **oracle-bearing fields of the Workload 1 episode manifest**, which this compiler does not
+#: read today -- it consumes `IncidentBundle` (Neatlogs traces) instead. They are listed
+#: anyway, because the cost of listing a field that never appears is zero and the cost of a
+#: future consumer propagating one is invariant 3 voided rather than weakened.
+#:
+#: `rationale` is the sharpest of them and the reason this list is not just the numeric
+#: fields. It is natural-language prose explaining *why the correct decision is correct*
+#: ("11 days is inside the 30-day window in POL-US-PHYS-30 and 4999 cents is within both the
+#: remaining balance and the auto-approval limit; refund in full and audit it"). Numbers in
+#: `expected_refunds` would at least require a judge to reason; a sentence requires nothing.
+#: Since `SUPPORTS_TASK_IMAGES` is False, Layer 2 is protected by PLACEMENT alone -- there is
+#: no sandbox boundary behind this -- so a prose answer reaching any solver-readable path, or
+#: an answer-blind judge, would mean the judge is reading the key.
+WITHHELD_CONTENT_MARKERS = (
+    "layer2_assertions",
+    "holds_when",
+    "ground_truth_report",
+    "expected_post_episode_state",
+    "actual_post_episode_state",
+    "expected_refunds",
+    "required_audit_actions",
+    "forbidden_audit_actions",
+    "expected_ticket_statuses",
+    # Bare, not just `rationale`-suffixed. Verified first that no solver-reachable file
+    # contains the substring today, so this cannot pass by accident: `approximation_rationale`
+    # lives only in the withheld bundle (mode 0700, outside the wheel) and the harness
+    # provenance `rationale` does not reach the emitted module. If either ever starts leaking
+    # into a solver-readable path, this goes red -- which is the point, since a prose
+    # explanation of a graded decision is the one field that needs no reasoning to exploit.
+    "rationale",
+)
+
+
+@pytest.fixture(scope="module")
+def package() -> Path:
+    """A freshly compiled package, so the property is checked on current output."""
+    with tempfile.TemporaryDirectory(prefix="nl2vf-placement-") as scratch:
+        outcome = compile_incident(
+            ops_sql_incident_bundle(),
+            harness=load_harness_spec(REPO_ROOT / "harness_spec.yaml"),
+            out_dir=Path(scratch),
+            holdout_lock_path=FIXTURE_HOLDOUT_LOCK,
+            profile=GradingProfile.SHARED_WORKSPACE,
+            research_log=None,
+        )
+        assert outcome.package_dir is not None
+        yield Path(outcome.package_dir)
+
+
+@pytest.fixture(scope="module")
+def manifest(package: Path) -> PackagePlan:
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    return PackagePlan.model_validate_json(
+        (module_dir / "nl2vf_manifest.json").read_text(encoding="utf-8")
+    )
+
+
+def _plans(package: Path) -> list[TaskPlan]:
+    return [
+        TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        for path in sorted(package.glob("*/plans/*.json"))
+    ]
+
+
+def _verifier_dir(package: Path) -> Path:
+    directory = package / "verifier"
+    assert directory.is_dir(), "the emitted package has no verifier directory"
+    return directory
+
+
+# --------------------------------------------------------------------------------------
+# All three isolation controls are set explicitly
+# --------------------------------------------------------------------------------------
+
+
+def test_every_emitted_task_requests_all_three_isolation_controls(package: Path) -> None:
+    """A task that omitted any of them would run unisolated and look identical to one that did not.
+
+    All three runtime controls default to the unsafe value, so "not mentioned" and "explicitly
+    off" are indistinguishable from outside -- and the failure mode is silent. The plan model
+    gives the two booleans no default at all, which makes omission a construction error rather
+    than something the compiler has to remember; this asserts the values it chose.
+    """
+    plans = _plans(package)
+    assert plans, "no plans were emitted"
+    for plan in plans:
+        isolation = plan.solver_isolation
+        assert isolation.isolate_filesystem is True, (
+            f"{plan.task_id} does not request filesystem isolation, so the host filesystem "
+            f"is present and a shell-capable solver can read the withheld assertions"
+        )
+        assert isolation.isolate_pids is True, f"{plan.task_id} does not request PID isolation"
+        assert isolation.env_allowlist, (
+            f"{plan.task_id} declares an empty-but-present allowlist is fine, but a MISSING "
+            f"one means the runtime passes the whole parent environment through"
+        )
+
+
+def test_the_environment_allowlist_carries_nothing_credential_shaped(package: Path) -> None:
+    """The parent environment holds this project's only working Neatlogs credential.
+
+    A solver with any shell-capable tool reads ``/proc/self/environ``, so one credential-shaped
+    name in the allowlist hands it over -- and the run would look correctly isolated. The plan
+    validator refuses such a name outright; this checks the emitted result, because a guard
+    nobody exercises on real output is not yet known to apply to real output.
+    """
+    from nl2vf.compiler.plan import CREDENTIAL_SHAPED
+
+    for plan in _plans(package):
+        for name in plan.solver_isolation.env_allowlist:
+            assert not any(shape in name.lower() for shape in CREDENTIAL_SHAPED), (
+                f"{plan.task_id} would pass {name!r} to the solver"
+            )
+
+
+def test_the_generated_module_states_the_isolation_literally(package: Path) -> None:
+    """An auditor must be able to read the values, not infer them from the compiler.
+
+    The whole hazard is a control that silently does nothing, so "the compiler sets it" is the
+    wrong place for the evidence to live: the artifact has to say so.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    source = (module_dir / "taskset.py").read_text(encoding="utf-8")
+    assert "SOLVER_ISOLATION" in source
+    assert "'isolate_filesystem': True" in source
+    assert "'isolate_pids': True" in source
+
+
+def test_the_generated_module_passes_the_projects_own_line_limit(package: Path) -> None:
+    """Emitted source is linted like any other source, so the generator must respect the limit.
+
+    This exists because it already broke CI: the single-line ``repr`` of the isolation dict is
+    149 characters, and I ran ``ruff check .`` *before* the final recompile, so the lint that
+    passed locally was not looking at the file the generator had yet to write. Generated code
+    that cannot pass the project's own lint is generated code nobody will keep regenerating,
+    and "remember to re-lint after recompiling" is not a property — this is.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    for path in (*module_dir.glob("*.py"), *(package / "verifier").glob("*.py")):
+        long_lines = [
+            (number, len(line))
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+            if len(line) > 100
+        ]
+        assert not long_lines, (
+            f"{path.name} has line(s) over the project's 100-character limit at "
+            f"{long_lines}; `ruff check .` covers the emitted package too"
+        )
+
+
+def test_the_manifest_publishes_which_tool_surfaces_are_unverified(
+    manifest: PackagePlan,
+) -> None:
+    """A degradation nobody can read is not a disclosure.
+
+    ``ResponseParityReport.unpinned_tools`` was computed and published nowhere, while its own
+    docstring said it existed "so an unchecked surface is visible as unchecked" -- a field
+    whose entire purpose is visibility, invisible. It now travels with the package, because
+    the manifest is the artifact an operator actually installs, and a caveat that lives only
+    in a PR description is a caveat that stops existing the moment the PR is merged.
+    """
+    records = {record.property_name: record for record in manifest.degradations}
+    assert "tool_response_shape_unverified" in records, (
+        f"the manifest does not disclose which tool response shapes are unverified; it "
+        f"records only {sorted(records)}"
+    )
+    reason = records["tool_response_shape_unverified"].reason
+    # It must NAME the tools, not merely assert that some exist.
+    for tool in ("search_tickets", "issue_refund", "write_audit_log", "escalate_to_human"):
+        assert tool in reason, f"{tool} is unpinned but the degradation does not name it"
+    assert "get_order" in reason, "the degradation should also say what IS verified"
+    assert records["tool_response_shape_unverified"].restored_by
+
+
+def test_the_unverified_surface_record_disappears_when_every_tool_is_pinned() -> None:
+    """The gap must shrink visibly, not become a permanent footnote.
+
+    A disclosure that cannot go away is one nobody rechecks. This is the property that makes
+    the record self-retiring: declare the last ``ResponseSurface`` and it stops being emitted,
+    so the manifest's degradation list is a live measure of how much of the response surface
+    is verified rather than a historical note.
+    """
+    from nl2vf.compiler.emit import unpinned_response_surfaces
+    from nl2vf.compiler.plan import ResponseSurface
+
+    paths = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
+    plans = [TaskPlan.model_validate_json(p.read_text(encoding="utf-8")) for p in paths]
+
+    assert unpinned_response_surfaces(plans) is not None, "today five tools are unpinned"
+
+    pinned = []
+    for plan in plans:
+        tools = [
+            contract.model_copy(
+                update={
+                    "binding": contract.binding.model_copy(
+                        update={
+                            "response_surface": contract.binding.response_surface
+                            or ResponseSurface(always=("placeholder",))
+                        }
+                    )
+                }
+            )
+            for contract in plan.tools
+        ]
+        pinned.append(plan.model_copy(update={"tools": tools}))
+
+    assert unpinned_response_surfaces(pinned) is None, (
+        "with every tool pinned the degradation must disappear, or it is a permanent "
+        "footnote rather than a shrinking known gap"
+    )
+
+
+def test_the_manifest_records_the_isolation(manifest: PackagePlan) -> None:
+    """So an operator can read what the package demands without loading a plan."""
+    assert manifest.solver_isolation.isolate_filesystem is True
+    assert manifest.solver_isolation.isolate_pids is True
+    assert manifest.solver_isolation.env_allowlist
+
+
+# --------------------------------------------------------------------------------------
+# Nothing withheld is reachable from any solver-visible path
+# --------------------------------------------------------------------------------------
+
+
+def _solver_visible_roots(package: Path, plans: list[TaskPlan]) -> dict[str, Path]:
+    """Every path the solver can see, by how it becomes visible.
+
+    Keyed by origin so a failure names *which* mechanism exposed the path rather than only
+    that something did.
+    """
+    roots: dict[str, Path] = {
+        # Derived read-only system paths include the running interpreter's prefix, so the
+        # virtualenv root is visible INSIDE the restricted root. Anything in the installed
+        # package is therefore solver-readable.
+        "sys.prefix": Path(sys.prefix),
+        "sys.base_prefix": Path(sys.base_prefix),
+        # The importable module: plans, manifest, taskset source.
+        "package module dir": next(
+            path for path in package.iterdir() if (path / "taskset.py").is_file()
+        ),
+    }
+    for plan in plans:
+        for entry in plan.solver_isolation.task_view:
+            roots[f"task_view[{plan.task_id}]:{entry}"] = Path(entry)
+    return roots
+
+
+def test_no_solver_visible_root_contains_the_verifier_directory(package: Path) -> None:
+    """The containment property, stated as a path relationship rather than trusted.
+
+    ``verifier/`` is a *sibling* of the module directory precisely so the wheel's
+    ``packages = ["<module>"]`` excludes it. Making it a child would be a one-line change that
+    looks like tidying and would publish the withheld assertions inside the installed package,
+    where the derived system paths make them readable.
+    """
+    verifier = _verifier_dir(package).resolve()
+    ancestors = set(verifier.parents)
+    for origin, root in _solver_visible_roots(package, _plans(package)).items():
+        resolved = root.resolve()
+        assert resolved != verifier, f"{origin} IS the verifier directory"
+        assert resolved not in ancestors, (
+            f"{origin} ({resolved}) is an ancestor of the verifier directory "
+            f"({verifier}), so a shell-capable solver can walk down to the withheld "
+            f"assertions -- isolation does not help when the material is inside the view"
+        )
+
+
+def test_the_verifier_directory_is_not_inside_the_importable_module(package: Path) -> None:
+    """The sharpest form of the containment check, and the one a refactor would break.
+
+    Stated separately from the loop above because this is the specific relationship the wheel
+    exclusion depends on: ``verifier/`` must not be reachable by walking down from the module
+    directory, whatever else is true.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    verifier = _verifier_dir(package)
+    assert verifier.parent == package, "verifier/ must be a sibling of the module directory"
+    assert module_dir not in verifier.parents, (
+        "verifier/ is inside the importable module, so `packages = [...]` would ship the "
+        "withheld assertions in the wheel"
+    )
+    assert not list(module_dir.rglob("private_tests.py")), (
+        "a withheld assertion script is inside the importable module"
+    )
+
+
+def test_no_withheld_file_is_installed_under_the_interpreter_prefix() -> None:
+    """The installation leak, checked against the live environment.
+
+    The runtime derives its read-only system paths from the running interpreter, so
+    ``sys.prefix`` -- this repository's ``.venv`` -- is bound into the restricted root. A
+    withheld file installed there is readable by the solver *despite* full filesystem
+    isolation, which is exactly the kind of exposure that survives a sandbox audit because the
+    sandbox is working correctly and the placement is wrong.
+    """
+    for prefix in {Path(sys.prefix), Path(sys.base_prefix)}:
+        for name in WITHHELD_FILENAMES:
+            found = [path for path in prefix.rglob(name) if path.is_file()]
+            assert not found, (
+                f"{name} is installed under {prefix}, which the runtime binds read-only into "
+                f"the solver's restricted root: {found[:3]}"
+            )
+
+
+def _solver_reachable_files(package: Path) -> list[Path]:
+    """Every file a solver can read, by walking the reachable roots -- not a curated glob.
+
+    This is the distinction the first version of this module got wrong, and it was an
+    anti-cheat hole rather than an oversight. The content scan ran over ``plans/*.json`` and
+    the filename scan over a single hardcoded name, so an expected-state fixture placed under
+    a NEUTRAL filename anywhere else in the module directory was read by neither -- and all
+    twenty placement tests passed with one planted. Since ``SUPPORTS_TASK_IMAGES`` is False,
+    Layer 2 is protected *only* by placement, so a gap here is a direct hole in Gate 2B: a
+    solver could read its way to a pass and the reward would look earned.
+
+    A path glob encodes a guess about where withheld material would be. The whole threat is
+    material somewhere nobody guessed, so the enumeration has to be "everything reachable",
+    with the filter applied to content rather than to the path.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    return [path for path in module_dir.rglob("*") if path.is_file()]
+
+
+def _withheld_markers_in(path: Path) -> list[str]:
+    """Withheld-content markers present in a file, read as bytes so extension is irrelevant.
+
+    Binary-safe and name-blind on purpose: a fixture named ``cache.bin`` or ``notes.txt`` is
+    exactly as readable to a shell-capable solver as one named ``private_tests.py``.
+    """
+    try:
+        blob = path.read_bytes()
+    except OSError:  # pragma: no cover - unreadable file is not solver-reachable either
+        return []
+    return [marker for marker in WITHHELD_CONTENT_MARKERS if marker.encode() in blob]
+
+
+def test_no_solver_reachable_file_contains_withheld_content_whatever_its_name(
+    package: Path,
+) -> None:
+    """Every reachable file, scanned by CONTENT -- the hole an auditor walked through.
+
+    Red first, against the auditor's own planted fixture: an expected-state file under a
+    neutral name inside the module directory, carrying `layer2_assertions`, `holds_when` and
+    the gold refund amount. The previous checks passed with it in place, because one scanned
+    only `plans/*.json` and the other matched only the literal name `private_tests.py`.
+    """
+    offenders = {
+        str(path.relative_to(package)): markers
+        for path in _solver_reachable_files(package)
+        if (markers := _withheld_markers_in(path))
+    }
+    assert not offenders, (
+        f"solver-reachable file(s) carry withheld Layer 2 content: {offenders}. Layer 2 is "
+        f"protected by PLACEMENT only (SUPPORTS_TASK_IMAGES is False), so this is a Gate 2B "
+        f"hole: a solver could read the expected end state and manufacture a pass"
+    )
+
+
+def test_the_content_scan_catches_a_fixture_under_a_neutral_filename(
+    package: Path, tmp_path: Path
+) -> None:
+    """The guard, observed catching exactly what defeated its predecessor.
+
+    Reproduces the auditor's fixture rather than paraphrasing it: a neutral filename, inside
+    the module directory, containing the two predicate markers and the gold amount. A guard
+    that has never been observed catching its own bypass is not yet known to be a guard --
+    and this one has a bypass on record.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    planted = module_dir / "reference_values.txt"
+    planted.write_text(
+        '{"layer2_assertions": [{"holds_when": {"op": "world_column_equals", '
+        '"value": 4999}}]}',
+        encoding="utf-8",
+    )
+    try:
+        markers = _withheld_markers_in(planted)
+        assert "layer2_assertions" in markers and "holds_when" in markers, (
+            "the planted fixture must actually be detectable, or this test proves nothing"
+        )
+        offenders = [
+            path
+            for path in _solver_reachable_files(package)
+            if _withheld_markers_in(path)
+        ]
+        assert planted in offenders, (
+            "the content scan did not reach a plausibly-named file inside the module "
+            "directory -- which is the exact bypass that defeated the path-glob version"
+        )
+    finally:
+        planted.unlink()
+
+    # And the scan must be clean again once it is removed, or it would be reporting itself.
+    assert not [
+        path for path in _solver_reachable_files(package) if _withheld_markers_in(path)
+    ]
+
+
+def test_the_solver_visible_plans_carry_no_withheld_material(package: Path) -> None:
+    """``plans/`` is solver-visible by design, so what it contains is a disclosure decision.
+
+    The plans are shipped in the wheel and readable, so every withheld field must be stripped
+    from them -- and ``withheld_stripped`` must say so, rather than the absence being inferred
+    from a missing key.
+    """
+    paths = sorted(package.glob("*/plans/*.json"))
+    assert paths, "no plans were emitted"
+    for path in paths:
+        raw = path.read_text(encoding="utf-8")
+        plan = TaskPlan.model_validate_json(raw)
+        assert plan.withheld_stripped is True, f"{path.name} is not marked as stripped"
+        assert plan.verifier is None, f"{path.name} still carries its verifier"
+        assert not plan.gold_trajectory, f"{path.name} still carries its gold trajectory"
+        payload = json.loads(raw)
+        # The KEY `gold_trajectory` legitimately survives as an empty list -- an absent key
+        # and an empty one are different claims, and the explicit empty one is the honest
+        # record that this plan is the stripped half. So the check is on the VALUES.
+        assert payload.get("gold_trajectory") in (None, []), path.name
+        assert payload.get("verifier") is None, path.name
+        for marker in WITHHELD_CONTENT_MARKERS:
+            assert marker not in raw, (
+                f"{path.name} contains withheld marker {marker!r}; a solver reads this file"
+            )
+
+
+def test_no_task_declares_a_withheld_path_as_an_artifact(package: Path) -> None:
+    """Invariant 3a, on the emitted artifact rather than in the code that writes it.
+
+    A declared artifact is restored into the solver's own workspace, so declaring the verifier
+    directory would hand the assertions over no matter how well placed they were. This is the
+    one leak path that isolation cannot mitigate at all.
+    """
+    module_dir = next(path for path in package.iterdir() if (path / "taskset.py").is_file())
+    manifest_raw = json.loads((module_dir / "nl2vf_manifest.json").read_text(encoding="utf-8"))
+    serialized = json.dumps(manifest_raw)
+    assert "private_tests" not in serialized.replace('"private_test_paths"', ""), (
+        "the manifest names a withheld file outside private_test_paths"
+    )
+
+    # The emitted TaskSpec cannot be rebuilt from a solver-visible plan -- `plan.withheld()`
+    # raises on a stripped one, which is itself the invariant-3 guard working. So the declared
+    # artifact paths are checked at their source instead.
+    from nl2vf.compiler.emit import ARTIFACT_PATHS_BY_PROFILE
+
+    for profile, declared in ARTIFACT_PATHS_BY_PROFILE.items():
+        for entry in declared:
+            assert "verifier" not in entry, (
+                f"profile {profile.value} declares {entry!r} as an artifact path, which is "
+                f"restored into the solver's own workspace"
+            )
+            assert "private_test" not in entry, f"profile {profile.value} declares {entry!r}"
+
+    # And every solver-visible file in the package: none may name a withheld path.
+    for path in sorted(package.glob("*/**/*.json")):
+        text = path.read_text(encoding="utf-8")
+        assert "private_tests.py" not in text, (
+            f"{path.relative_to(package)} names the withheld assertion script, and it ships "
+            f"in the wheel where a solver reads it"
+        )
+
+
+# --------------------------------------------------------------------------------------
+# The guards, observed failing on the violations they exist to catch
+# --------------------------------------------------------------------------------------
+
+
+def test_a_task_cannot_be_compiled_without_stating_its_isolation() -> None:
+    """Omission is a construction error, not something the compiler must remember.
+
+    This is the structural answer to a default-off footgun: there is no value of
+    ``SolverIsolation`` that means "unstated", because the two booleans have no default. A
+    compiler that forgot them raises here rather than emitting a task that runs unisolated.
+    """
+    from pydantic import ValidationError
+
+    from nl2vf.compiler.plan import SolverIsolation
+
+    with pytest.raises(ValidationError, match="isolate_filesystem"):
+        SolverIsolation(isolate_pids=True, env_allowlist=())  # type: ignore[call-arg]
+    with pytest.raises(ValidationError, match="isolate_pids"):
+        SolverIsolation(isolate_filesystem=True, env_allowlist=())  # type: ignore[call-arg]
+    with pytest.raises(ValidationError, match="env_allowlist"):
+        SolverIsolation(isolate_filesystem=True, isolate_pids=True)  # type: ignore[call-arg]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "NEATLOGS_PROJECT_AUTH_KEY",
+        "ANTHROPIC_API_KEY",
+        "GITHUB_TOKEN",
+        "DB_PASSWORD",
+        "my_secret_thing",
+        "PRIME_API_key",
+    ],
+)
+def test_the_allowlist_validator_refuses_each_credential_shape(name: str) -> None:
+    """Every spelling that would hand a solver a credential through /proc/self/environ."""
+    from pydantic import ValidationError
+
+    from nl2vf.compiler.plan import SolverIsolation
+
+    with pytest.raises(ValidationError, match="credential-shaped"):
+        SolverIsolation(
+            isolate_filesystem=True, isolate_pids=True, env_allowlist=("PATH", name)
+        )
+
+
+def test_the_allowlist_validator_permits_the_process_essentials() -> None:
+    """Sensitivity the other way.
+
+    A validator that refused everything would get itself removed or weakened, which is how a
+    real check becomes a decorative one.
+    """
+    from nl2vf.compiler.plan import SolverIsolation
+
+    isolation = SolverIsolation(
+        isolate_filesystem=True,
+        isolate_pids=True,
+        env_allowlist=("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"),
+    )
+    assert isolation.env_allowlist[0] == "PATH"
+
+
+def test_the_containment_check_catches_a_verifier_inside_a_visible_root(
+    tmp_path: Path,
+) -> None:
+    """The guard, observed failing on the refactor it exists to catch.
+
+    Moving ``verifier/`` from a sibling to a child of the module directory is a one-line change
+    that looks like tidying and would publish the withheld assertions inside the wheel. A guard
+    that has never been observed failing is not yet known to be a guard, so the violation is
+    constructed here rather than assumed detectable.
+    """
+    module_dir = tmp_path / "nl2vf_pkg"
+    bad_verifier = module_dir / "verifier"
+    bad_verifier.mkdir(parents=True)
+    (bad_verifier / "private_tests.py").write_text("# withheld", encoding="utf-8")
+
+    ancestors = set(bad_verifier.resolve().parents)
+    assert module_dir.resolve() in ancestors, (
+        "the constructed layout must actually be a violation, or this test proves nothing"
+    )
+    assert list(module_dir.rglob("private_tests.py")), (
+        "the inside-the-module check must fire on a withheld file under the module directory"
+    )
+
+
+def test_the_staged_world_contains_nothing_withheld(package: Path) -> None:
+    """The world root is the one place the solver's tools genuinely write, so check it too.
+
+    A compiled task's world is created fresh per episode and the solver reaches it only over
+    MCP -- but the workspace files inside it are returned verbatim by the file tools, so a
+    withheld fixture staged into the world would be readable through the task's own tool
+    surface, with no filesystem access needed at all.
+    """
+    from nl2vf.compiler.world import World
+
+    plan = _plans(package)[0]
+    with tempfile.TemporaryDirectory(prefix="nl2vf-world-") as scratch:
+        root = Path(scratch) / "world"
+        with World.create(root, plan.world, clock=plan.clock_iso):
+            pass
+        staged = [path for path in root.rglob("*") if path.is_file()]
+        assert staged, "the world materialized no files at all"
+        for path in staged:
+            assert path.name not in WITHHELD_FILENAMES, f"{path} is withheld material"
+        blob = b"".join(
+            path.read_bytes() for path in staged if path.suffix in {".json", ".txt", ".md", ""}
+        )
+        for marker in WITHHELD_CONTENT_MARKERS:
+            assert marker.encode() not in blob, (
+                f"the staged world contains withheld marker {marker!r}, which the file tools "
+                f"would return to the solver"
+            )
