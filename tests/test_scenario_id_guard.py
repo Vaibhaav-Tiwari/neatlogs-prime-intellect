@@ -22,6 +22,34 @@ Same shape as `tests/test_privileged_field_guard.py` against a different target.
 scanners share an idiom and could be factored into one helper once both have landed; that is
 a follow-up, not a blocker, and duplicating ~30 lines of AST walking is cheaper than coupling
 two in-flight branches.
+
+What this scanner does NOT catch, chosen rather than overlooked
+--------------------------------------------------------------
+
+Five phrasings build an ``scn_`` value and pass this scan:
+
+1. ``"".join(["scn_", digest])``
+2. ``"scn_%s" % digest``
+3. ``"scn_{}".format(digest)``
+4. ``b"scn_" + digest`` -- bytes rather than str
+5. ``PREFIX + digest`` where a *variable* holds ``"scn_"``, as this module's own ``PREFIX``
+   does
+
+All five are a direct consequence of the bare-``"scn_"`` exemption, and that exemption is
+what buys **zero false positives across 69 real source files**: without it, every
+``value.startswith("scn_")`` and ``len("scn_")`` in the repo would be flagged, and a guard
+that cries wolf on correct code gets deleted. Chasing these five would mean tracking string
+values through variables -- dataflow analysis, in a test -- for phrasings nobody has written.
+
+The trade is safe because **the defences cover each other**, which is the whole reason there
+are two. Every one of these five produces an id the *checksum* rejects, because none of them
+reproduces the format-tagged identity digest plus its separately-tagged check. So a phrasing
+this scan misses fails loudly at validation instead of joining to nothing; and conversely, a
+correctly-checksummed value minted by someone who read this module passes validation and is
+caught here. Neither defence is complete alone, and the gaps do not overlap.
+
+If one of these five ever appears in real code, the fix is to add it here, not to widen the
+bare-prefix rule.
 """
 
 from __future__ import annotations
