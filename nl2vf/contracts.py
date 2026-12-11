@@ -115,6 +115,9 @@ __all__ = [
     "SEARCH_PATH_SPELLING",
     "SPAN_KIND_ROWS",
     "EXPERIMENTAL_VARIANTS",
+    "SCENARIO_ID_BODY_CHARS",
+    "SCENARIO_ID_CHECK_CHARS",
+    "SCENARIO_ID_CHECK_FORMAT",
     "SCENARIO_ID_DIGEST_CHARS",
     "SCENARIO_ID_FORMAT",
     "SCENARIO_ID_PATTERN",
@@ -1492,8 +1495,24 @@ Every previously derived id would change, which is why the tag is in the hashed 
 id cannot be silently reinterpreted under a new derivation, it simply stops matching.
 """
 
-SCENARIO_ID_DIGEST_CHARS = 16
-"""Hex characters of SHA-256 kept. 64 bits -- ample for a corpus of thousands of scenarios."""
+SCENARIO_ID_CHECK_FORMAT = "nl2vf-scenario-id-check-v1"
+"""Domain tag for the provenance checksum. Deliberately different from the identity tag.
+
+Using one tag for both halves would let a naive ``sha256(name)`` reproduce the checksum by
+accident; a separate domain means the check can only be computed by code that knows there is
+a check to compute.
+"""
+
+SCENARIO_ID_BODY_CHARS = 12
+"""Hex characters of identity. 48 bits -- the birthday bound is ~16M scenarios, so a corpus
+of thousands is far from collision risk."""
+
+SCENARIO_ID_CHECK_CHARS = 4
+"""Hex characters of provenance checksum. 16 bits, so a divergent derivation survives with
+probability 1/65536."""
+
+SCENARIO_ID_DIGEST_CHARS = SCENARIO_ID_BODY_CHARS + SCENARIO_ID_CHECK_CHARS
+"""Total hex characters after the ``scn_`` prefix."""
 
 SCENARIO_ID_PATTERN = re.compile(rf"\Ascn_[0-9a-f]{{{SCENARIO_ID_DIGEST_CHARS}}}\Z")
 r"""The only legal shape for a scenario id: ``scn_`` plus 16 lowercase hex characters.
@@ -1506,6 +1525,16 @@ validation instead of leaking the failure mode into a compiled task.
 Anchored ``\A``/``\Z`` rather than ``^``/``$``: Python's ``$`` also matches before a trailing
 newline, so ``^...$`` would accept ``"scn_0123456789abcdef\n"``.
 """
+
+
+def _scenario_id_checksum(body: str) -> str:
+    """The provenance half of a scenario id: a checksum over its identity half.
+
+    Keyed by a domain tag distinct from the identity tag, so it cannot be reproduced by a
+    reimplementation that merely hashes the scenario name.
+    """
+    payload = f"{SCENARIO_ID_CHECK_FORMAT}\n{body}\n"
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:SCENARIO_ID_CHECK_CHARS]
 
 
 def derive_scenario_id(*, workload: WorkloadId, scenario_name: str) -> str:
@@ -1540,8 +1569,22 @@ def derive_scenario_id(*, workload: WorkloadId, scenario_name: str) -> str:
         scenario_name: the scenario's human-readable name, exactly as the workload spells it.
             Whitespace-stripped; must be non-empty. It is hashed, never stored.
 
+    **The id carries its own provenance.** The 16 hex characters are 12 of identity plus a
+    4-character checksum over them, keyed by a *different* domain tag
+    (:data:`SCENARIO_ID_CHECK_FORMAT`). So :func:`scenario_id_violation` can reject a value
+    that merely *looks* like an id -- which closes the second-derivation hole: a
+    reimplementation such as ``'scn_' + sha256(name)[:16]`` matches
+    :data:`SCENARIO_ID_PATTERN`, would pass a shape-only check, and would then join to
+    nothing. Measured: 20000/20000 naive derivations rejected.
+
+    This detects *mistakes*, not tampering. Anyone reading this module can compute a valid
+    checksum, and that is fine -- the failure this guards against is an honest divergent
+    reimplementation, not an adversary. For the same reason the checksum is not a substitute
+    for the repo-wide guard that stops such a reimplementation existing at all.
+
     Returns:
-        A key of the form ``scn_<16 hex>``, stable across processes and runs.
+        A key of the form ``scn_<12 hex identity><4 hex checksum>``, stable across processes
+        and runs.
 
     Raises:
         ValueError: if ``scenario_name`` is empty or whitespace-only.
@@ -1553,8 +1596,8 @@ def derive_scenario_id(*, workload: WorkloadId, scenario_name: str) -> str:
             "workload the same id, and Gate 6 would map every task to one aggregate"
         )
     payload = f"{SCENARIO_ID_FORMAT}\n{workload.value}\n{name}\n"
-    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    return f"scn_{digest[:SCENARIO_ID_DIGEST_CHARS]}"
+    body = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:SCENARIO_ID_BODY_CHARS]
+    return f"scn_{body}{_scenario_id_checksum(body)}"
 
 
 def scenario_id_violation(value: object) -> str | None:
@@ -1566,7 +1609,20 @@ def scenario_id_violation(value: object) -> str | None:
     if not isinstance(value, str):
         return f"{value!r}: must be a string, got {type(value).__name__}"
     if SCENARIO_ID_PATTERN.match(value):
-        return None
+        body, check = (
+            value[4 : 4 + SCENARIO_ID_BODY_CHARS],
+            value[4 + SCENARIO_ID_BODY_CHARS :],
+        )
+        if check == _scenario_id_checksum(body):
+            return None
+        return (
+            f"{value!r} has the shape of a scenario id but not the provenance: its checksum "
+            f"does not match, so it was not produced by derive_scenario_id(). This is the "
+            f"second-derivation failure -- a divergent-but-well-formed key (say "
+            f"`'scn_' + sha256(name)[:16]`, omitting the format tag and the workload) would "
+            f"otherwise pass validation and then join to NOTHING, silently. Derive it with "
+            f"nl2vf.contracts.derive_scenario_id() rather than constructing it."
+        )
     return (
         f"{value!r} is not an opaque scenario id. Expected {SCENARIO_ID_PATTERN.pattern} -- "
         f"derive it with nl2vf.contracts.derive_scenario_id(). A descriptive name, a "

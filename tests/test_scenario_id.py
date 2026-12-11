@@ -21,6 +21,9 @@ import pytest
 from pydantic import ValidationError
 
 from nl2vf.contracts import (
+    SCENARIO_ID_BODY_CHARS,
+    SCENARIO_ID_CHECK_CHARS,
+    SCENARIO_ID_CHECK_FORMAT,
     SCENARIO_ID_DIGEST_CHARS,
     SCENARIO_ID_FORMAT,
     SCENARIO_ID_PATTERN,
@@ -61,10 +64,18 @@ def test_the_same_scenario_derives_the_same_id() -> None:
 
 
 def test_the_digest_matches_the_documented_canonicalization() -> None:
-    """Pinned independently, from the docstring rather than the code path."""
-    payload = f"{SCENARIO_ID_FORMAT}\nops_sql_agent\n{NAME}\n"
-    expected = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:SCENARIO_ID_DIGEST_CHARS]
-    assert SID == f"scn_{expected}"
+    """Pinned independently, from the docstrings rather than the code path.
+
+    Both halves: 12 hex of identity over the format-tagged payload, then 4 hex of checksum
+    over that identity under a *separate* domain tag. The separate tag is what stops a naive
+    `sha256(name)` reproducing the checksum by accident.
+    """
+    identity_payload = f"{SCENARIO_ID_FORMAT}\nops_sql_agent\n{NAME}\n"
+    body = hashlib.sha256(identity_payload.encode("utf-8")).hexdigest()[:SCENARIO_ID_BODY_CHARS]
+    check_payload = f"{SCENARIO_ID_CHECK_FORMAT}\n{body}\n"
+    check = hashlib.sha256(check_payload.encode("utf-8")).hexdigest()[:SCENARIO_ID_CHECK_CHARS]
+    assert SID == f"scn_{body}{check}"
+    assert len(SID) == len("scn_") + SCENARIO_ID_DIGEST_CHARS
 
 
 def test_the_workload_namespaces_the_key() -> None:
