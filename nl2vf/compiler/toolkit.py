@@ -424,7 +424,9 @@ def _search(binding: ToolBinding, arguments: dict[str, Any], world: World) -> di
         like=dict.fromkeys(binding.search_columns, query) if query else None,
     )
     payload: dict[str, JsonValue] = {
-        binding.search_results_key: [_jsonable(row) for row in rows],
+        binding.search_results_key: [
+            _jsonable(_project_element(binding, row)) for row in rows
+        ],
         binding.search_returned_key: len(rows),
         binding.search_total_matched_key: len(matched),
         binding.search_truncated_key: len(rows) < len(matched),
@@ -433,6 +435,19 @@ def _search(binding: ToolBinding, arguments: dict[str, Any], world: World) -> di
     # its own input back is a field its production counterpart never sees.
     _attach_clock(binding, arguments, payload, world)
     return payload
+
+
+def _project_element(binding: ToolBinding, row: dict[str, Any]) -> dict[str, Any]:
+    """Restrict one result row to the keys production's element carries.
+
+    Searching ON a column and RETURNING it are different decisions, and conflating them is
+    how the ticket `body` leaked: production matches relevance against subject and body, then
+    returns five keys without the body. The compiled tool must do both halves the same way.
+    """
+    if not binding.element_projection:
+        return dict(row)
+    allowed = set(binding.element_projection)
+    return {key: value for key, value in row.items() if key in allowed}
 
 
 def _attach_clock(

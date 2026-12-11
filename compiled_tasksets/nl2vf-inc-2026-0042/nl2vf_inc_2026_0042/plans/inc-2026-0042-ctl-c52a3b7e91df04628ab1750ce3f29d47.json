@@ -224,6 +224,7 @@
           }
         },
         "effects": [],
+        "element_projection": [],
         "embed": {
           "refunds": "refunds:order_id"
         },
@@ -303,6 +304,7 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": "evaluated_as_of",
@@ -395,6 +397,13 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [
+          "ticket_id",
+          "order_id",
+          "status",
+          "subject",
+          "updated_at"
+        ],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": null,
@@ -486,6 +495,7 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": null,
@@ -592,6 +602,7 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": null,
@@ -679,6 +690,7 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": null,

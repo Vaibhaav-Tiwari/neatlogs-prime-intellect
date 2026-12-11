@@ -671,6 +671,21 @@ class ToolBinding(PlanModel):
             "false."
         ),
     )
+    element_projection: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "SEARCH: the ONLY keys each row in the results array carries. Empty means the "
+            "whole row, which is almost never production's element shape -- production "
+            "projects elements just as it projects the top level.\n\n"
+            "This exists because the omission was a live leak, not a tidiness issue. The "
+            "compiled `search_tickets` returned each ticket's `body`, which production reads "
+            "for relevance scoring and then drops. On the committed incident the body is "
+            "'Photos attached; outer box was flattened in transit.' -- direct corroboration "
+            "of the damage claim on the task whose refund reason is `damaged`. A field the "
+            "compiled world returns, production does not, and whose contents help solve the "
+            "task: the same class as a boolean named `transient` on the rate-limit incident."
+        ),
+    )
     search_results_key: str = Field(
         default="results",
         description="SEARCH: the response key carrying the matched rows.",

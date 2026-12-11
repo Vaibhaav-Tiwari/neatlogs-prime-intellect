@@ -55,7 +55,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from nl2vf.compiler.faults import FaultReplayer
-from nl2vf.compiler.plan import ToolBindingKind, ToolContract, WorldSpec
+from nl2vf.compiler.plan import ResponseSurface, ToolBindingKind, ToolContract, WorldSpec
 from nl2vf.compiler.toolkit import dispatch
 from nl2vf.compiler.world import World
 
@@ -74,7 +74,12 @@ class ParityFinding(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     tool: str
-    kind: str = Field(description="'missing_key' | 'undeclared_key' | 'unobserved_value'")
+    kind: str = Field(
+        description=(
+            "'missing_key' | 'undeclared_key' | 'missing_element_key' | "
+            "'undeclared_element_key' | 'unobserved_value'"
+        )
+    )
     field: str
     gates: dict[str, bool] = Field(
         default_factory=dict, description="The gate arguments in force when this was observed."
@@ -83,7 +88,13 @@ class ParityFinding(BaseModel):
     @property
     def blocking(self) -> bool:
         """Whether this finding makes the task unfaithful rather than merely degraded."""
-        return self.kind in {"missing_key", "undeclared_key"}
+        return self.kind in {
+            "unprobed_surface",
+            "missing_key",
+            "undeclared_key",
+            "missing_element_key",
+            "undeclared_element_key",
+        }
 
     def describe(self) -> str:
         gates = ", ".join(f"{k}={str(v).lower()}" for k, v in sorted(self.gates.items()))
@@ -91,6 +102,23 @@ class ParityFinding(BaseModel):
         if self.kind == "missing_key":
             return (
                 f"{self.tool} does not return {self.field!r}{where}, but production does"
+            )
+        if self.kind == "unprobed_surface":
+            return (
+                f"{self.tool} declares a response surface but could not be probed, so NOTHING "
+                f"about its payload was verified -- an empty finding list for it means 'never "
+                f"looked', not 'matches production'"
+            )
+        if self.kind == "undeclared_element_key":
+            return (
+                f"{self.tool} returns {self.field!r}{where}, which production projects away. "
+                f"An element field production drops but the compiled world returns is a "
+                f"capability Variant A never had -- and if its contents bear on the task, it "
+                f"is an answer rather than a capability"
+            )
+        if self.kind == "missing_element_key":
+            return (
+                f"{self.tool} omits {self.field!r}{where}, which production's elements carry"
             )
         if self.kind == "undeclared_key":
             return (
@@ -192,8 +220,160 @@ def probe_arguments(
             return {**arguments, **gates}
         return None
     if binding.kind is ToolBindingKind.SEARCH and binding.query_argument:
-        return {binding.query_argument: "", **gates}
+        return {binding.query_argument: _matching_query(contract, world), **gates}
+    if binding.kind in {ToolBindingKind.INSERT, ToolBindingKind.APPEND_LOG}:
+        return {**_synthesized_arguments(contract, world), **gates}
     return None
+
+
+def _synthesized_arguments(contract: ToolContract, world: WorldSpec) -> dict[str, Any]:
+    """Schema-valid arguments for a MUTATING tool, so its payload can be probed at all.
+
+    These three tools were pinned and never verified: ``probe_arguments`` handled only
+    READ_ONE and SEARCH, so ``issue_refund``, ``write_audit_log`` and ``escalate_to_human``
+    were skipped and their empty finding lists read as parity. The vacuity guard surfaced it
+    the moment it existed.
+
+    Values are drawn from the world where a column exists (so a declared foreign key points
+    at a real row) and synthesized from the schema otherwise -- pattern, enum, bounds and
+    ``minLength`` all respected, because the Tier 3 guard is the same code path that rejects
+    the probe's own arguments and silently turns the check off.
+
+    The write lands in the throwaway world :func:`check_response_parity` builds, so probing a
+    mutating tool cannot touch the task's real state.
+    """
+    schema = contract.json_schema
+    properties = schema.get("properties") or {}
+    required = list(schema.get("required") or [])
+    table = world.tables.get(str(contract.binding.table))
+    row = dict(table.rows[0]) if table is not None and table.rows else {}
+    # A referenced row from the table the binding points INTO, for foreign keys.
+    arguments: dict[str, Any] = {}
+    for name in required:
+        spec = properties.get(name) or {}
+        if not isinstance(spec, dict):
+            continue
+        arguments[name] = _value_for(name, spec, row, world)
+    return arguments
+
+
+def _value_for(
+    name: str, spec: dict[str, Any], row: dict[str, Any], world: WorldSpec
+) -> Any:
+    """One schema-valid value, preferring a real one from the world."""
+    import re as _re
+
+    enum = spec.get("enum")
+    if isinstance(enum, list) and enum:
+        return enum[0]
+    kind = spec.get("type")
+    if kind == "integer" or kind == "number":
+        minimum = spec.get("minimum", 1)
+        return int(minimum) if minimum is not None else 1
+    if kind == "boolean":
+        return True
+    # Strings: a real value from any table that has this column satisfies patterns naturally.
+    pattern = spec.get("pattern")
+    for candidate_table in world.tables.values():
+        for candidate in candidate_table.rows:
+            value = candidate.get(name)
+            if isinstance(value, str) and (
+                pattern is None or _re.match(str(pattern), value)
+            ):
+                return value
+    if isinstance(row.get(name), str):
+        return row[name]
+    minimum_length = int(spec.get("minLength", 1) or 1)
+    return "x" * max(minimum_length, 8)
+
+
+def _matching_query(contract: ToolContract, world: WorldSpec) -> str:
+    """A query that is schema-valid AND actually matches a seeded row.
+
+    Both halves were wrong before, and each failure was silent. The probe passed the empty
+    string, which the Tier 3 guard refuses for ``minLength`` -- so the response was an error,
+    ``check_response_parity`` skipped the tool outright, and "no findings" meant "never
+    looked". A planted ``resolution_hint`` in every ticket element therefore compiled
+    cleanly.
+
+    Satisfying the schema alone is not enough either: a valid-but-non-matching query returns
+    an empty array, and an empty array has no elements to check, so the element comparison
+    would pass for the same vacuous reason one layer down. So the token is drawn from the
+    world's own searchable data.
+    """
+    from nl2vf.compiler.sufficiency import _satisfying_query
+
+    binding = contract.binding
+    table = world.tables.get(str(binding.table))
+    if table is not None:
+        properties = contract.json_schema.get("properties") or {}
+        schema = properties.get(binding.query_argument) or {}
+        minimum = int(schema.get("minLength", 1) or 1) if isinstance(schema, dict) else 1
+        for row in table.rows:
+            for column in binding.search_columns:
+                value = row.get(column)
+                if not isinstance(value, str):
+                    continue
+                for token in value.split():
+                    word = token.strip(".,;:!?'\"")
+                    if len(word) >= minimum:
+                        return word
+    return _satisfying_query(contract, binding)
+
+
+def _element_findings(
+    contract: ToolContract,
+    surface: ResponseSurface,
+    payload: dict[str, Any],
+    gates: dict[str, bool],
+) -> list[ParityFinding]:
+    """Verify the ELEMENT shape of an array-valued response, against the real elements.
+
+    This check did not exist, and its absence was a live leak rather than a gap in coverage.
+    ``data_conditional`` was *subtracted* from the top-level comparison -- treated as "names
+    to ignore" -- so nothing ever looked at what an element actually carried. The compiled
+    ``search_tickets`` returned each ticket's ``body``, which production projects away, and
+    on the committed incident that body corroborates the damage claim the task is about.
+
+    Verifying rather than subtracting is the whole difference: a declared element field must
+    be *present in the elements*, and an element field that is NOT declared is an undeclared
+    capability exactly as a top-level one would be.
+
+    Empty arrays are skipped for the missing direction and not for the extra direction: a
+    correct empty result has no elements to carry the declared fields, but it also cannot
+    carry an undeclared one, so nothing is lost.
+    """
+    if not surface.data_conditional:
+        return []
+    declared = set(surface.data_conditional)
+    findings: list[ParityFinding] = []
+    for key, value in payload.items():
+        if not isinstance(value, list) or not value:
+            continue
+        for element in value:
+            if not isinstance(element, dict):
+                continue
+            present = set(element)
+            for field in sorted(present - declared):
+                findings.append(
+                    ParityFinding(
+                        tool=contract.name,
+                        kind="undeclared_element_key",
+                        field=f"{key}[].{field}",
+                        gates=gates,
+                    )
+                )
+            for field in sorted(declared - present):
+                findings.append(
+                    ParityFinding(
+                        tool=contract.name,
+                        kind="missing_element_key",
+                        field=f"{key}[].{field}",
+                        gates=gates,
+                    )
+                )
+            break  # one populated element is enough to establish the shape
+    return findings
 
 
 def check_response_parity(
@@ -252,7 +432,12 @@ def check_response_parity(
                                 gates=gates,
                             )
                         )
-                    for field in sorted(returned - expected - set(surface.data_conditional)):
+                    # `data_conditional` names ELEMENT fields of an array, so it must never
+                    # be subtracted from a TOP-LEVEL comparison. Doing that was a silent
+                    # exemption: any top-level key whose name happened to match an element
+                    # field was waved through. Element shapes are verified separately, below,
+                    # against the real array contents.
+                    for field in sorted(returned - expected):
                         findings.append(
                             ParityFinding(
                                 tool=contract.name,
@@ -261,6 +446,7 @@ def check_response_parity(
                                 gates=gates,
                             )
                         )
+                    findings += _element_findings(contract, surface, response.payload, gates)
                     for field in sorted(expected & returned):
                         is_null = response.payload.get(field) is None
                         observed_null[field] = observed_null.get(field, True) and is_null
@@ -271,6 +457,20 @@ def check_response_parity(
                         for field, always_null in sorted(observed_null.items())
                         if always_null
                     ]
+
+    unprobed = sorted(
+        contract.name
+        for contract in tools
+        if contract.binding.response_surface is not None and contract.name not in checked
+    )
+    for name in unprobed:
+        # A pinned tool the probe could not call is NOT a clean tool. This is how a planted
+        # element field compiled cleanly: the probe built arguments Tier 3 refused, the tool
+        # was skipped, and an empty finding list read as parity. A check that cannot fail
+        # because it was never given anything must say so.
+        findings.append(
+            ParityFinding(tool=name, kind="unprobed_surface", field="(whole payload)")
+        )
 
     return ResponseParityReport(
         task_id=task_id, findings=findings, checked_tools=checked, unpinned_tools=unpinned

@@ -251,6 +251,11 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         # Production returns {tickets, returned, total_matched, truncated}. The compiled tool
         # returned {results, count, query} -- not one key name in common, so an agent reading
         # `tickets` as its own system prompt directs got nothing at all.
+        # Production matches relevance against subject AND body, then returns five keys --
+        # `world.py` reads the body for scoring and projects it away. Returning it handed the
+        # solver 'Photos attached; outer box was flattened in transit.' on the task whose
+        # refund reason is `damaged`.
+        element_projection=("ticket_id", "order_id", "status", "subject", "updated_at"),
         search_results_key="tickets",
         search_returned_key="returned",
         search_total_matched_key="total_matched",

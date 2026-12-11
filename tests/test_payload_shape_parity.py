@@ -36,6 +36,7 @@ Owner: Agent 3 (Subsystems C and D).
 from __future__ import annotations
 
 from collections import defaultdict
+from pathlib import Path
 
 import pytest
 
@@ -58,12 +59,28 @@ def production_shapes() -> dict[str, dict[str, set[str]]]:
     presence = probe_presence(spec)
 
     shapes: dict[str, dict[str, set[str]]] = defaultdict(
-        lambda: {"always": set(), "conditional": set()}
+        lambda: {
+            "always": set(),
+            "conditional": set(),
+            "element_conditional": set(),
+            "element_always": set(),
+        }
     )
     for item in presence.values():
         if item.nested:
-            # Element fields of an array; the array's own key is what a top-level shape
-            # comparison is about, and element presence is data-conditional by nature.
+            # Element fields of an array. These used to be SKIPPED outright, which is how the
+            # ticket `body` survived: the top-level comparison never looked inside the array
+            # and nothing else did either.
+            #
+            # Split by production's OWN classification rather than lumped, because the two
+            # kinds are genuinely different and conflating them is a misclassification the
+            # compiler refuses: `search_tickets` elements are data-conditional (present only
+            # for tickets actually returned), while `get_order`'s line-item elements are
+            # ALWAYS present. Declaring the latter as data-conditional disagreed with the
+            # published map and `classification_disagreements` rejected the package -- which
+            # is that guard working.
+            bucket = "element_conditional" if item.conditional else "element_always"
+            shapes[item.tool][bucket].add(item.field)
             continue
         bucket = "always" if item.always else "conditional"
         shapes[item.tool][bucket].add(item.field)
@@ -159,6 +176,115 @@ def test_the_declared_surface_equals_productions_measured_shape(
             f"  production : {sorted(expected['conditional'])}\n"
             f"  compiled   : {sorted(declared_conditional)}"
         )
+
+
+def test_the_declared_element_shape_equals_productions_measured_elements(
+    compiled_plans, production_shapes
+) -> None:
+    """Array ELEMENT fields, compared against the probe's measured elements.
+
+    Nothing checked these. The parity test skipped nested entries, and
+    ``check_response_parity`` *subtracted* ``data_conditional`` from the top-level comparison
+    rather than verifying it -- so the declared element names were treated as "ignore these"
+    and the real elements were never inspected. The compiled ``search_tickets`` returned each
+    ticket's ``body``, which production reads for relevance and projects away, and on the
+    committed incident that body reads 'Photos attached; outer box was flattened in transit.'
+    -- corroboration of the damage claim on the task whose refund reason is ``damaged``.
+
+    The data was already measured by the probe. This is the comparison that was missing.
+    """
+    for tool, shape in production_shapes.items():
+        for plan in compiled_plans:
+            surface = _declared(plan, tool)
+            assert surface is not None, tool
+            declared = set(surface.data_conditional)
+            assert declared == shape["element_conditional"], (
+                f"{tool} data-conditional element fields differ from production's measured "
+                f"elements.\n"
+                f"  production : {sorted(shape['element_conditional'])}\n"
+                f"  compiled   : {sorted(declared)}\n"
+                f"  extra in compiled: {sorted(declared - shape['element_conditional'])}\n"
+                f"An element field production projects away but the compiled world returns is "
+                f"a capability Variant A never had -- and where its contents bear on the "
+                f"task, it is an answer rather than a capability."
+            )
+
+
+def test_always_present_element_fields_are_either_produced_or_recorded_as_unobserved(
+    compiled_plans, production_shapes
+) -> None:
+    """``get_order``'s line-item elements are ALWAYS present in production. Mine are not.
+
+    This is the other half of the element question, and it must not be answered by
+    misclassifying the fields as data-conditional -- the compiler rejects that, correctly,
+    because the published map does not classify them that way.
+
+    The honest position: no trace in the corpus observed a line item, so the compiled world
+    returns ``line_items`` as null. That is a limit of the evidence, not a shape the compiler
+    chose, and it has to be *recorded* rather than declared away. So this asserts the parity
+    report says so, which is what puts it in the emitted manifest.
+    """
+    from nl2vf.compiler.response_parity import check_response_parity
+
+    always_element = {
+        tool: fields for tool, fields in
+        ((t, s["element_always"]) for t, s in production_shapes.items()) if fields
+    }
+    assert "get_order" in always_element, (
+        "production's get_order should report always-present line-item elements; if not, the "
+        "probe changed and this test needs rereading rather than deleting"
+    )
+
+    plan = compiled_plans[0]
+    report = check_response_parity(
+        plan.task_id, plan.tools, plan.world, clock_iso=plan.clock_iso
+    )
+    unobserved = {finding.field for finding in report.degradations}
+    assert "line_items" in unobserved, (
+        f"the compiled world cannot produce line items and the parity report does not record "
+        f"it as unobserved; recorded degradations: {sorted(unobserved)}. An absence the "
+        f"evidence forces must be disclosed, not silently declared compliant."
+    )
+
+
+def test_the_emitted_elements_match_production_when_the_array_is_POPULATED(
+    compiled_plans, production_shapes
+) -> None:
+    """And the actual emitted elements, not just the declaration -- on a MATCHING query.
+
+    Declaring the right element names is not the same as returning them. This dispatches
+    ``search_tickets`` with a query that really matches, because a query that matches nothing
+    makes every element assertion pass for the wrong reason -- which is exactly how the
+    ``body`` leak survived three guards.
+    """
+    import tempfile
+
+    from nl2vf.compiler.faults import FaultReplayer
+    from nl2vf.compiler.toolkit import dispatch
+    from nl2vf.compiler.world import World
+
+    expected = production_shapes["search_tickets"]["element_conditional"]
+    plan = compiled_plans[0]
+    with tempfile.TemporaryDirectory() as scratch:
+        with World.create(Path(scratch) / "w", plan.world, clock=plan.clock_iso) as world:
+            response = dispatch(
+                plan.tool("search_tickets"),
+                {"query": "crushed", "order_id": "ORD-100482"},
+                world=world,
+                faults=FaultReplayer([], {}),
+            )
+    tickets = response.payload.get("tickets") or []
+    assert tickets, (
+        "the query matched nothing, so this test proves nothing about element shape -- the "
+        "vacuity that let the `body` leak through"
+    )
+    actual = set(tickets[0])
+    assert actual == expected, (
+        f"emitted ticket elements differ from production's.\n"
+        f"  production: {sorted(expected)}\n"
+        f"  emitted   : {sorted(actual)}\n"
+        f"  extra     : {sorted(actual - expected)}"
+    )
 
 
 def test_the_published_conditional_map_agrees_with_the_probe(production_shapes) -> None:
