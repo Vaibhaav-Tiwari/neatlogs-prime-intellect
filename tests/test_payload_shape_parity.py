@@ -1,0 +1,183 @@
+"""Compiled tool payload shapes, pinned to production's ACTUAL payloads.
+
+This is the fifth instance of one failure, and the first one checked the right way from the
+start. Prompt surfaces, exemplars, validators+retry, payload guidance — in each case the
+compiler held a *generative* model of production (it rendered the surface, it built the
+payload) and the check validated that output against **its own declarations**. Such a check
+passes whenever the compiler is self-consistent, which it always is.
+
+So the reference set here is not a list anyone wrote down. It is obtained by calling the six
+tools through production's **real** ``ToolBox`` against its **real** services, using the
+workload's own ``probe_presence`` harness — the same measurement that produces
+``CONDITIONAL_RETURN_FIELDS``. One measurement, two consumers. If production's payload
+changes, this goes red without anybody remembering to update a constant.
+
+That choice is the whole point and it is deliberate rather than convenient: a second
+implementation of "what production returns" is exactly the artefact whose drift caused the
+other four instances. The surfaces that never broke in this project are the ones that
+delegate — ``render_model_surface`` for the prompt, ``ValidatorRegistry`` and
+``RetryExecutor`` for the guardrails, the dispatcher's own ``validate_arguments`` for the
+sufficiency closure. One implementation cannot disagree with itself.
+
+**Known gap, closing visibly.** Before this module, one of six tools (``get_order``) declared
+a :class:`~nl2vf.compiler.plan.ResponseSurface`, so ``check_response_parity``'s compile-time
+allowlist covered one tool and the other five fell back to the payload-neutrality vocabulary
+scan — which an auditor defeated with a paraphrased imperative under a novel key that passed
+all 1109 tests. Each declared surface converts one tool from "scanned for suspicious words"
+to "refused unless it matches production", and the ``tool_response_shape_unverified``
+degradation names the remainder in the emitted manifest until the set is empty.
+
+Uses the workload's loopback services, as its own returns-contract tests do: an in-process
+HTTP thread, no external network, no inference, no container.
+
+Owner: Agent 3 (Subsystems C and D).
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+
+import pytest
+
+from nl2vf.compiler.plan import TaskPlan
+from tests.conftest import REPO_ROOT
+
+
+@pytest.fixture(scope="module")
+def production_shapes() -> dict[str, dict[str, set[str]]]:
+    """``{tool: {"always": {...}, "conditional": {...}}}`` measured from production itself.
+
+    Imported from the workload's returns-contract harness rather than reimplemented. It
+    stands up the real services and calls the real ``ToolBox``, so what comes back is what a
+    production agent is handed -- not what this repository believes it would be handed.
+    """
+    from nl2vf.harness import load_harness_spec
+    from tests.ops_sql_agent.test_returns_contract import probe_presence
+
+    spec = load_harness_spec(REPO_ROOT / "harness_spec.yaml")
+    presence = probe_presence(spec)
+
+    shapes: dict[str, dict[str, set[str]]] = defaultdict(
+        lambda: {"always": set(), "conditional": set()}
+    )
+    for item in presence.values():
+        if item.nested:
+            # Element fields of an array; the array's own key is what a top-level shape
+            # comparison is about, and element presence is data-conditional by nature.
+            continue
+        bucket = "always" if item.always else "conditional"
+        shapes[item.tool][bucket].add(item.field)
+    return dict(shapes)
+
+
+@pytest.fixture(scope="module")
+def compiled_plans() -> list[TaskPlan]:
+    paths = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
+    assert paths, "no compiled taskset is committed"
+    return [TaskPlan.model_validate_json(p.read_text(encoding="utf-8")) for p in paths]
+
+
+def _declared(plan: TaskPlan, tool: str):
+    return plan.tool(tool).binding.response_surface
+
+
+def test_production_exposes_all_six_tools_to_the_probe(production_shapes) -> None:
+    """Guard the reference set itself: a probe that silently covered fewer tools would
+    make every comparison below vacuously true for the ones it missed."""
+    assert set(production_shapes) == {
+        "get_order",
+        "lookup_refund_policy",
+        "search_tickets",
+        "issue_refund",
+        "write_audit_log",
+        "escalate_to_human",
+    }, sorted(production_shapes)
+    for tool, shape in production_shapes.items():
+        assert shape["always"], f"{tool} reported no always-present field; probe is broken"
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "get_order",
+        "lookup_refund_policy",
+        "search_tickets",
+        "issue_refund",
+        "write_audit_log",
+        "escalate_to_human",
+    ],
+)
+def test_every_tool_declares_a_response_surface(compiled_plans, tool: str) -> None:
+    """Every tool must be pinned. An unpinned one is refused only by a word scan."""
+    for plan in compiled_plans:
+        assert _declared(plan, tool) is not None, (
+            f"{tool} declares no ResponseSurface in {plan.task_id}, so check_response_parity "
+            f"cannot refuse a divergent payload for it and the only remaining guard is the "
+            f"payload-neutrality vocabulary scan -- which a paraphrased imperative under a "
+            f"novel key passes"
+        )
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "get_order",
+        "lookup_refund_policy",
+        "search_tickets",
+        "issue_refund",
+        "write_audit_log",
+        "escalate_to_human",
+    ],
+)
+def test_the_declared_surface_equals_productions_measured_shape(
+    compiled_plans, production_shapes, tool: str
+) -> None:
+    """The declaration must match what production actually returns, field for field.
+
+    Both directions matter and they fail differently. A field production returns and the
+    compiled tool omits means the solver is denied something its production counterpart had;
+    a field the compiled tool returns and production does not means compiled Variant A is
+    measured on a surface production's Variant A never saw. §6 compares those two numbers.
+    """
+    expected = production_shapes[tool]
+    for plan in compiled_plans:
+        surface = _declared(plan, tool)
+        if surface is None:
+            pytest.fail(f"{tool} is unpinned; see the declaration test")
+        declared_always = set(surface.always)
+        declared_conditional = set(surface.argument_conditional)
+
+        assert declared_always == expected["always"], (
+            f"{tool} always-present fields differ from production's measured payload.\n"
+            f"  production declares : {sorted(expected['always'])}\n"
+            f"  compiled declares   : {sorted(declared_always)}\n"
+            f"  missing from compiled: {sorted(expected['always'] - declared_always)}\n"
+            f"  extra in compiled    : {sorted(declared_always - expected['always'])}"
+        )
+        assert declared_conditional == expected["conditional"], (
+            f"{tool} conditional fields differ from production's measured payload.\n"
+            f"  production : {sorted(expected['conditional'])}\n"
+            f"  compiled   : {sorted(declared_conditional)}"
+        )
+
+
+def test_the_published_conditional_map_agrees_with_the_probe(production_shapes) -> None:
+    """The compiler consumes ``CONDITIONAL_RETURN_FIELDS``; it must match the same probe.
+
+    Workload 1 asserts this on its side too. Checking it here as well is not duplication:
+    it establishes that the constant this compiler reads and the measurement this test
+    compares against are the same fact, so a disagreement cannot hide in the gap between
+    two suites.
+    """
+    from workloads.ops_sql_agent.tools import CONDITIONAL_RETURN_FIELDS
+
+    for tool, shape in production_shapes.items():
+        published = {
+            field
+            for field, note in CONDITIONAL_RETURN_FIELDS.get(tool, {}).items()
+            if "[]" not in field and note.startswith("argument-conditional")
+        }
+        assert published == shape["conditional"], (
+            f"{tool}: CONDITIONAL_RETURN_FIELDS publishes {sorted(published)} as "
+            f"argument-conditional, the probe measured {sorted(shape['conditional'])}"
+        )

@@ -64,17 +64,10 @@ vf.NetworkPolicyConfig is enforced by the runtime, and the subprocess runtime en
 - **Evidence:** SPEC.md §9.16 Q2; verifiers/v1/utils/compile.py resolve_runtime_config; nl2vf/compiler/world.py and toolkit.py import only the standard library
 - **Restored by:** a runtime that enforces egress (docker, prime, or a custom rootless-netns backend); then run with --taskset.enforce_network_policy true, which makes the policy a checked property
 
-### `tool_response_shape_unverified` (Tier 2) — NOT enforced
-
-5 of 6 tool(s) declare no ResponseSurface, so nothing compares their payload shape against production's: escalate_to_human, issue_refund, lookup_refund_policy, search_tickets, write_audit_log. Pinned and verified by execution: get_order. For an unpinned tool the compiled payload may omit a field production returns or add one it does not, and the compile-time allowlist in check_response_parity cannot refuse it -- so for these tools the only remaining guard is the payload-neutrality VOCABULARY scan, which a paraphrased imperative under a novel key can pass. Measured divergence at the time of writing: search_tickets shares no key name with production's payload. This is a consequence of deferring the response-shape rewrite, not an unknown.
-
-- **Evidence:** nl2vf/compiler/response_parity.py (ResponseParityReport.unpinned_tools); tests/test_payload_neutrality.py bounds what the vocabulary scan does cover
-- **Restored by:** declaring a ResponseSurface for each listed tool, pinned to production's own payload seam by a drift test; the parity check then refuses the package until every shape matches, and this record disappears
-
 
 ## Reproducibility
 
-- `engine_digest`: `2cbf9c4704a2fefb…` — the `nl2vf` modules that interpret this
+- `engine_digest`: `a845f5a96f2ff7bc…` — the `nl2vf` modules that interpret this
   plan. Loading refuses on a mismatch; pass `--taskset.require_engine_digest false` to
   proceed, and every rollout then carries `nl2vf/engine_digest_mismatch = 1.0`.
 - `harness_spec_digest`: `31f80d4b00f51a91…` — harness revision

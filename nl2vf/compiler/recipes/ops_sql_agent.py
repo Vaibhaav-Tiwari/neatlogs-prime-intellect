@@ -213,6 +213,33 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         # was deciding on, and the taskset would invert the moment the window closed.
         exposes_clock_as="evaluated_as_of",
         clock_argument="as_of",
+        # The policies table keys on order_type and region, but production's PAYLOAD does
+        # not carry them -- `PolicyRow.as_tool_payload()` projects to six, and the service
+        # adds `evaluated_as_of` and `served_from_cache`. Returning the key columns was
+        # giving the compiled agent two fields production's agent never sees.
+        literal_response_fields={"served_from_cache": False},
+        response_projection=(
+            "policy_id",
+            "refund_window_days",
+            "excluded_statuses",
+            "max_auto_refund_cents",
+            "requires_human_above_cents",
+            "effective_from",
+            "evaluated_as_of",
+            "served_from_cache",
+        ),
+        response_surface=ResponseSurface(
+            always=(
+                "policy_id",
+                "refund_window_days",
+                "excluded_statuses",
+                "max_auto_refund_cents",
+                "requires_human_above_cents",
+                "effective_from",
+                "evaluated_as_of",
+                "served_from_cache",
+            )
+        ),
     ),
     "search_tickets": ToolBinding(
         kind=ToolBindingKind.SEARCH,
@@ -221,6 +248,20 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         query_argument="query",
         limit_argument="limit",
         filter_columns={"order_id": "order_id"},
+        # Production returns {tickets, returned, total_matched, truncated}. The compiled tool
+        # returned {results, count, query} -- not one key name in common, so an agent reading
+        # `tickets` as its own system prompt directs got nothing at all.
+        search_results_key="tickets",
+        search_returned_key="returned",
+        search_total_matched_key="total_matched",
+        search_truncated_key="truncated",
+        response_projection=("tickets", "returned", "total_matched", "truncated"),
+        response_surface=ResponseSurface(
+            always=("tickets", "returned", "total_matched", "truncated"),
+            # Element fields are data-conditional upstream: a suppressed result set has no
+            # elements to carry them, so requiring them would reject a correct empty result.
+            data_conditional=("ticket_id", "order_id", "status", "subject", "updated_at"),
+        ),
     ),
     "issue_refund": ToolBinding(
         kind=ToolBindingKind.INSERT,
@@ -235,6 +276,29 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         literal_columns={"status": "succeeded"},
         timestamp_columns=["created_at"],
         idempotency_argument="idempotency_key",
+        # `idempotent_replay` is UNCONDITIONAL in production: False on a create, True on a
+        # replay. It was present only on the replay path here, so an agent testing
+        # `payload.get("idempotent_replay")` could not distinguish absent from false -- on
+        # the one tool where that distinction is whether money moved twice.
+        literal_response_fields={"idempotent_replay": False},
+        response_projection=(
+            "refund_id",
+            "order_id",
+            "amount_cents",
+            "status",
+            "created_at",
+            "idempotent_replay",
+        ),
+        response_surface=ResponseSurface(
+            always=(
+                "refund_id",
+                "order_id",
+                "amount_cents",
+                "status",
+                "created_at",
+                "idempotent_replay",
+            )
+        ),
     ),
     "write_audit_log": ToolBinding(
         kind=ToolBindingKind.APPEND_LOG,
@@ -247,6 +311,9 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         },
         generated_id={"audit_id": "AUD-"},
         timestamp_columns=["created_at"],
+        # Production returns the receipt only, not the entry it just wrote.
+        response_projection=("audit_id", "created_at"),
+        response_surface=ResponseSurface(always=("audit_id", "created_at")),
     ),
     "escalate_to_human": ToolBinding(
         kind=ToolBindingKind.INSERT,
@@ -260,6 +327,10 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         generated_id={"escalation_id": "ESC-"},
         literal_columns={"queue": "support-queue"},
         timestamp_columns=["created_at"],
+        # Production returns the receipt plus the queue it routed to -- not the reason and
+        # urgency the agent itself supplied.
+        response_projection=("escalation_id", "queue", "created_at"),
+        response_surface=ResponseSurface(always=("escalation_id", "queue", "created_at")),
     ),
 }
 """How each tool ``harness_spec.yaml`` declares reads or mutates the world.

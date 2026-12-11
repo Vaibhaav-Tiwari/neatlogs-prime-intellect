@@ -289,6 +289,49 @@ def test_task_data_refuses_every_privileged_field_by_name() -> None:
         IncidentTaskData(**base, **{"a_field_added_next_quarter": 1})
 
 
+def test_the_canonical_privileged_set_is_a_subset_of_what_is_refused() -> None:
+    """``SOLVER_UNSAFE_FIELDS`` must cover every field the workload declares privileged.
+
+    This is the **fourth** independent restatement of that list in this repository: the
+    compiler had one, Gate 2B had one that omitted ``trajectory`` and let a planted worked
+    solution through, bench has one missing four fields, and this is the fourth. Four
+    subsystems copied a list with a canonical home, and the copy is where the Gate 2B leak
+    came from.
+
+    **Why an assertion rather than import-and-union**, since both were offered.
+    ``runtime_support`` is an *engine* module: an installed compiled taskset imports it to
+    interpret its plans, and it has no module-level ``workloads`` dependency today (the
+    guardrail adapter imports the workload lazily and fails loudly if it is absent). A
+    top-level ``from workloads...`` here would make the engine -- and therefore every
+    installed package -- unimportable wherever the workload is not installed, trading a
+    drift risk for a packaging break. The ``<=`` assertion gives the same drift protection at
+    CI time, where the workload is always present, and costs the installed artifact nothing.
+
+    Enforcement does not rest on the copy either way: ``extra="forbid"`` refuses a drifted
+    canonical name for being UNKNOWN, so drift costs error-message quality rather than a
+    leak. This test is what keeps the message accurate.
+    """
+    from nl2vf.compiler.runtime_support import SOLVER_UNSAFE_FIELDS
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    missing = sorted(set(PRIVILEGED_MANIFEST_FIELDS) - set(SOLVER_UNSAFE_FIELDS))
+    assert not missing, (
+        f"the workload declares {missing} privileged and the compiler's refusal list omits "
+        f"them. `extra=\"forbid\"` would still refuse them as unknown keys, so this is not a "
+        f"live leak -- but the author would get \"unexpected keyword argument\" instead of "
+        f"\"this is the graded answer\", which is the difference between understanding the "
+        f"rule and routing around it. Add them, or better, ask why they diverged."
+    )
+    # The compiler's set is deliberately WIDER: it also refuses this subsystem's own withheld
+    # vocabulary (gold_trajectory, layer2_assertions, holds_when) and scenario_name, which is
+    # propagate-safe upstream and solver-unsafe here. Asserting the superset direction would
+    # wrongly force those back out.
+    assert set(SOLVER_UNSAFE_FIELDS) > set(PRIVILEGED_MANIFEST_FIELDS), (
+        "the compiler's list should be a strict superset: it covers the canonical privileged "
+        "fields plus its own withheld vocabulary and scenario_name"
+    )
+
+
 def test_scenario_name_is_refused_even_though_upstream_calls_it_propagate_safe() -> None:
     """Extractor-safe and solver-safe are different questions.
 
@@ -326,16 +369,19 @@ def test_the_manifest_publishes_which_tool_surfaces_are_unverified(
     in a PR description is a caveat that stops existing the moment the PR is merged.
     """
     records = {record.property_name: record for record in manifest.degradations}
-    assert "tool_response_shape_unverified" in records, (
-        f"the manifest does not disclose which tool response shapes are unverified; it "
-        f"records only {sorted(records)}"
+    # INVERTED, and the inversion is the point. This asserted the record was PRESENT, which
+    # was right while five of six tools were unpinned. All six are pinned now, so the
+    # self-retiring record has retired itself and its absence is the success condition. A
+    # test left asserting presence would have held the disclosure open after the gap closed
+    # -- the mirror image of the tests that were pinning `result_is_empty_note` in place.
+    assert "tool_response_shape_unverified" not in records, (
+        f"the manifest still discloses unverified tool response shapes: "
+        f"{records['tool_response_shape_unverified'].reason[:200]}"
     )
-    reason = records["tool_response_shape_unverified"].reason
-    # It must NAME the tools, not merely assert that some exist.
-    for tool in ("search_tickets", "issue_refund", "write_audit_log", "escalate_to_human"):
-        assert tool in reason, f"{tool} is unpinned but the degradation does not name it"
-    assert "get_order" in reason, "the degradation should also say what IS verified"
-    assert records["tool_response_shape_unverified"].restored_by
+    # And the other degradations must still be disclosed, so this is not passing because the
+    # manifest has stopped recording anything.
+    assert "layer2_anti_tampering" in records, sorted(records)
+    assert "retry_cannot_recover_a_recorded_failure" in records, sorted(records)
 
 
 def test_the_unverified_surface_record_disappears_when_every_tool_is_pinned() -> None:
@@ -347,34 +393,36 @@ def test_the_unverified_surface_record_disappears_when_every_tool_is_pinned() ->
     is verified rather than a historical note.
     """
     from nl2vf.compiler.emit import unpinned_response_surfaces
-    from nl2vf.compiler.plan import ResponseSurface
 
     paths = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
     plans = [TaskPlan.model_validate_json(p.read_text(encoding="utf-8")) for p in paths]
 
-    assert unpinned_response_surfaces(plans) is not None, "today five tools are unpinned"
+    # All six tools are pinned, so the record is gone -- the gap closed and the disclosure
+    # retired itself, which is what it was built to do.
+    assert unpinned_response_surfaces(plans) is None, (
+        "every tool declares a ResponseSurface, so this record should no longer be emitted"
+    )
 
-    pinned = []
+    # The mechanism must still FIRE, or "no record" would mean "the check stopped working"
+    # rather than "the gap closed". Unpin one tool and it must come back, naming it.
+    unpinned_one = []
     for plan in plans:
         tools = [
             contract.model_copy(
-                update={
-                    "binding": contract.binding.model_copy(
-                        update={
-                            "response_surface": contract.binding.response_surface
-                            or ResponseSurface(always=("placeholder",))
-                        }
-                    )
-                }
+                update={"binding": contract.binding.model_copy(update={"response_surface": None})}
             )
+            if contract.name == "search_tickets"
+            else contract
             for contract in plan.tools
         ]
-        pinned.append(plan.model_copy(update={"tools": tools}))
+        unpinned_one.append(plan.model_copy(update={"tools": tools}))
 
-    assert unpinned_response_surfaces(pinned) is None, (
-        "with every tool pinned the degradation must disappear, or it is a permanent "
-        "footnote rather than a shrinking known gap"
+    record = unpinned_response_surfaces(unpinned_one)
+    assert record is not None, (
+        "unpinning a tool did not reproduce the degradation, so its absence above proves "
+        "nothing about whether the gap is closed"
     )
+    assert "search_tickets" in record.reason and "get_order" in record.reason
 
 
 def test_the_manifest_records_the_isolation(manifest: PackagePlan) -> None:

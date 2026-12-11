@@ -647,6 +647,50 @@ class ToolBinding(PlanModel):
             "it. Needed because a production payload is not always a projection of columns."
         ),
     )
+    response_projection: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "The ONLY keys this tool's payload carries, applied last. Empty means no "
+            "restriction. A relational tool naturally returns the whole stored row, which is "
+            "almost never production's payload: production projects. Without this, "
+            "`issue_refund` echoed the agent's own `reason`, `policy_id` and "
+            "`idempotency_key` back at it, and `lookup_refund_policy` returned the policies "
+            "table's `order_type` and `region` -- fields production does not emit, so the "
+            "compiled agent saw a surface production's agent never did."
+        ),
+    )
+    literal_response_fields: dict[str, JsonValue] = Field(
+        default_factory=dict,
+        description=(
+            "Constant keys production's payload always carries, which no stored column "
+            "supplies: `issue_refund.idempotent_replay` is False on a create and True on a "
+            "replay, and `lookup_refund_policy.served_from_cache` is False in a hermetic "
+            "world that has no cache layer. Declared rather than omitted because production "
+            "returns them UNCONDITIONALLY -- an absent key is a different payload shape, and "
+            "an agent testing `if payload.get('idempotent_replay')` cannot tell absent from "
+            "false."
+        ),
+    )
+    search_results_key: str = Field(
+        default="results",
+        description="SEARCH: the response key carrying the matched rows.",
+    )
+    search_returned_key: str = Field(
+        default="returned",
+        description="SEARCH: the response key carrying how many rows this response holds.",
+    )
+    search_total_matched_key: str = Field(
+        default="total_matched",
+        description=(
+            "SEARCH: the response key carrying how many rows matched BEFORE the limit. A "
+            "paginating service knows its own count, and the difference from the returned "
+            "count is what makes truncation distinguishable from absence."
+        ),
+    )
+    search_truncated_key: str = Field(
+        default="truncated",
+        description="SEARCH: the response key saying rows were withheld by the limit.",
+    )
     response_surface: ResponseSurface | None = Field(
         default=None,
         description=(

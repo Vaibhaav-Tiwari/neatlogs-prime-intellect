@@ -252,9 +252,16 @@ def test_off_trajectory_valid_recovery_still_scores_one(incident_task, tmp_path:
         payload for call, payload in zip(rollout.calls, rollout.payloads, strict=True)
         if call["tool"] == "search_tickets"
     )
-    assert ticket_search["count"] >= 1, (
+    # `returned`, not `count`: the payload now carries production's own key names
+    # ({tickets, returned, total_matched, truncated}). This assertion read `count` and so
+    # broke when the shape was corrected -- a test holding the pre-parity shape in place.
+    assert ticket_search["returned"] >= 1, (
         "search_tickets returned nothing for a query the recorded trajectory never made, "
         "which is exact-lookup mock collapse: Tier 2 exists to prevent it"
+    )
+    assert ticket_search["total_matched"] >= ticket_search["returned"]
+    assert set(ticket_search) == {"tickets", "returned", "total_matched", "truncated"}, (
+        f"search_tickets payload is no longer production's shape: {sorted(ticket_search)}"
     )
 
 
