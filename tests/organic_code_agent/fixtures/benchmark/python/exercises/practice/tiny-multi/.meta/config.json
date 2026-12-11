@@ -1,0 +1,9 @@
+{
+  "authors": ["nl2vf-fixture"],
+  "files": {
+    "solution": ["tiny_multi.py"],
+    "test": ["tiny_multi_test.py", "test_helpers.py"],
+    "example": [".meta/example.py"]
+  },
+  "blurb": "Fixture exercise with a shared test helper, mirroring the real paasio exercise."
+}

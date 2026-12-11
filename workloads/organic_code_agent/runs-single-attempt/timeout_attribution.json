@@ -1,0 +1,14 @@
+{
+  "results": {
+    "20261210T172225Z-book-store": {
+      "attempt_duration_s": 900.2,
+      "attribution": "solution",
+      "ceiling_s": 900.0,
+      "gold_duration_s": 0.404,
+      "reason": "the solution did not finish in 900s while the reference scores in 0.40s on the same machine (>=2228x slower): a performance failure of the submitted code, not an infrastructure timeout",
+      "slowdown_vs_gold": 2228.0,
+      "task_slug": "book-store",
+      "timed_out": true
+    }
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "task_slug": "tiny-multi",
+  "note": "Two recorded attempts, exercising upstream's --tries 2 protocol offline. Attempt 1 returns a generator where the exercise requires a list -- a contract-shape mistake the agent could not have known without seeing the suite. Attempt 2 receives the test output and fixes it. The harness must record outcome=passed with resolved_on_retry=true, and the verdict must still come from the real test suite, not from this file.",
+  "agent": {
+    "id": "claude-code",
+    "version": "2.1.337 (Claude Code)",
+    "model": "claude-haiku-4-5-20251001"
+  },
+  "attempts": [
+    {
+      "run": {
+        "ok": true,
+        "num_turns": 2,
+        "duration_s": 6.004,
+        "duration_api_ms": 5210,
+        "cost_usd": 0.0191,
+        "input_tokens": 28,
+        "output_tokens": 134,
+        "cache_read_tokens": 9002,
+        "cache_creation_tokens": 14110,
+        "stop_reason": "end_turn",
+        "message_count": 8,
+        "session_id": "sess-tiny-multi-1",
+        "final_text": "Implemented scale() in tiny_multi.py."
+      },
+      "tool_calls": [
+        {
+          "tool_use_id": "toolu_fixture_read_3",
+          "name": "Read",
+          "input": {"file_path": "tiny_multi.py"},
+          "output": "1\tdef scale(values, factor):\n2\t    pass\n",
+          "is_error": false,
+          "started_s": 0.981,
+          "ended_s": 1.064
+        },
+        {
+          "tool_use_id": "toolu_fixture_edit_1",
+          "name": "Edit",
+          "input": {"file_path": "tiny_multi.py", "replace_all": false},
+          "output": "The file tiny_multi.py has been updated",
+          "is_error": false,
+          "started_s": 3.44,
+          "ended_s": 3.612
+        }
+      ],
+      "workspace_writes": {
+        "tiny_multi.py": "def scale(values, factor):\n    return (value * factor for value in values)\n"
+      }
+    },
+    {
+      "run": {
+        "ok": true,
+        "num_turns": 1,
+        "duration_s": 3.112,
+        "duration_api_ms": 2740,
+        "cost_usd": 0.0098,
+        "input_tokens": 902,
+        "output_tokens": 61,
+        "cache_read_tokens": 15330,
+        "cache_creation_tokens": 0,
+        "stop_reason": "end_turn",
+        "message_count": 5,
+        "session_id": "sess-tiny-multi-1",
+        "final_text": "scale() now returns a list."
+      },
+      "tool_calls": [
+        {
+          "tool_use_id": "toolu_fixture_edit_2",
+          "name": "Edit",
+          "input": {"file_path": "tiny_multi.py", "replace_all": false},
+          "output": "The file tiny_multi.py has been updated",
+          "is_error": false,
+          "started_s": 1.204,
+          "ended_s": 1.388
+        }
+      ],
+      "workspace_writes": {
+        "tiny_multi.py": "def scale(values, factor):\n    return [value * factor for value in values]\n"
+      }
+    }
+  ]
+}

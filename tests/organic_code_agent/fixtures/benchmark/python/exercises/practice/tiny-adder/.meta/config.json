@@ -1,0 +1,9 @@
+{
+  "authors": ["nl2vf-fixture"],
+  "files": {
+    "solution": ["tiny_adder.py"],
+    "test": ["tiny_adder_test.py"],
+    "example": [".meta/example.py"]
+  },
+  "blurb": "Fixture exercise for the Workload 2 harness tests."
+}
