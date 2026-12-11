@@ -576,7 +576,23 @@ def normalize_trace(
 # Invariant 3: oracle-bearing prose inside the trace payloads themselves
 # --------------------------------------------------------------------------------------
 
-ORACLE_BEARING_SCENARIO_FIELDS: tuple[str, ...] = ("intent", "expected_failure", "rationale")
+ORACLE_BEARING_SCENARIO_FIELDS: tuple[str, ...] = (
+    # SPEC.md §9.26's privileged set, plus the prose fields that carry a rationale.
+    "intent",
+    "scenario_intent",
+    "expected_failure",
+    "rationale",
+    "expected_post_episode_state",
+    "actual_post_episode_state",
+    "ground_truth_report",
+    "chaos_fired",
+    # `trajectory` is the worst of them: for a PASSING trace it is a worked solution including
+    # a prose `final_response`, so a leaked paired-control trajectory makes the incident task
+    # solvable by transcription. It sits in the AGENT span's output_value on every trace.
+    "trajectory",
+    "Trajectory(",
+    "final_response",
+)
 """Fields of the workload's serialized ``Scenario`` that state the CORRECT answer in prose.
 
 Measured on a live v2 trace's ``WORKFLOW`` span ``input_value``:

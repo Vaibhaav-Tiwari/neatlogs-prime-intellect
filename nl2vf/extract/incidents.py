@@ -484,14 +484,27 @@ def scenario_brief(
     # without escalating." An answer-blind judge reading that is reading the key, which voids
     # SPEC.md §3 invariant 3 rather than weakening it. `expected_failure` is kept because it
     # describes the FAILURE MODE, which is what an incident brief legitimately contains.
-    if expected_failure:
-        lines += ["", "## expected_failure", "", expected_failure.strip()]
-    if not intent and not expected_failure:
-        lines += [
-            "",
-            "## note",
-            "",
-            "The trace carried no scenario intent or expected-failure text, so this cluster has "
-            "no narrative brief beyond its scenario name.",
-        ]
+    # `expected_failure` is DELIBERATELY NOT included either. SPEC.md §9.26 lists it as
+    # PRIVILEGED alongside scenario_intent, trajectory and the expected/actual state: it must
+    # not reach TaskData.artifacts or any task_view path. I had kept it on the reasoning that a
+    # failure-mode description is what an incident brief legitimately contains -- §9.26
+    # supersedes that, and with invariant 3 protected by placement alone there is no boundary
+    # behind the judgement call.
+    #
+    # CONSEQUENCE, stated rather than hidden: a SYNTHESIZED cluster therefore has no
+    # substantive brief at all, because everything descriptive about it comes from the scenario
+    # definition and all of that is privileged. Variant B1 over synthesized clusters is
+    # near-empty. That is a further argument that B1 needs real Neatlogs Incidents, whose
+    # root_cause prose is platform-authored rather than oracle-derived.
+    lines += [
+        "",
+        "## narrative",
+        "",
+        "None available to a solver. The scenario's `intent` and `expected_failure` describe "
+        "the correct action and the graded failure, so SPEC.md §9.26 makes both privileged; "
+        "they are deliberately omitted here. A synthesized cluster consequently carries no "
+        "solver-safe narrative beyond its scenario name, family and trace count. An incident "
+        "clustered by Neatlogs would carry platform-authored `root_cause` prose instead, which "
+        "is not oracle-derived and may be used.",
+    ]
     return "\n".join(lines)
