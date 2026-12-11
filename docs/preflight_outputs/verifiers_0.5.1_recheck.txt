@@ -218,3 +218,75 @@ $ python -c "from importlib.metadata import requires; r=requires('verifiers'); \
 $ python - <<'PY'   # which packages in uv.lock depend on orjson
   verifiers 0.5.1.dev4 (via dependencies)
   => sole dependent, so tracking the release drops orjson from the lock entirely
+
+== 13. the lockfile trap: removing [tool.uv.sources] alone does NOT move off the prerelease ==
+captured 2026-12-11, in a throwaway `git archive` copy of main at 1fde821, so the
+repository's own uv.lock was never touched.
+
+baseline -- main as merged (#27):
+  name = "verifiers"
+  version = "0.5.1"
+  source = { registry = "https://pypi.org/simple" }
+
+step 1 -- re-add the git pin, `uv lock`:
+  version = "0.5.1.dev4"
+  source = { git = ".../verifiers.git?rev=613f98a0...#613f98a0..." }
+
+step 2 -- remove [tool.uv.sources], `uv lock`   (NO --upgrade-package):
+  version = "0.5.1.dev4"                       <-- STILL the prerelease
+  source = { registry = "https://pypi.org/simple" }   <-- source rewritten to PyPI
+  orjson entries in lock: 2
+  git URLs in lock:       0                    <-- nothing left to grep for
+
+step 3 -- same pyproject, `uv lock --upgrade-package verifiers`:
+  version = "0.5.1"
+  source = { registry = "https://pypi.org/simple" }
+  orjson entries in lock: 0
+
+step 4 -- delete uv.lock entirely, `uv lock` from scratch:
+  version = "0.5.1"
+  orjson entries in lock: 0
+  => a FRESH resolve of `verifiers>=0.5.0,<0.6.0` picks the stable release. The range
+     does not admit prereleases; PEP 440 exclusion holds. The drift risk is lock
+     CARRY-OVER, not the specifier.
+
+why step 2 is a convincing false signal:
+  $ curl -sS https://pypi.org/pypi/verifiers/json   # 862 releases
+  0.5.1.dev4 on PyPI : True
+  prerelease versions: 0.5.1.dev6 .. 0.5.1.dev9, 0.5.2.dev14
+  latest stable      : 0.5.1
+  => 0.5.1.dev4 is a real published wheel, so the step-2 lock is valid and
+     `uv sync --locked` succeeds. The pin is genuinely gone from pyproject AND from the
+     lock, and the source line reads `registry = pypi` -- indistinguishable from a
+     correct migration. Only the version string and the orjson rows differ.
+
+the two reliable tells:
+  $ grep -A 1 '^name = "verifiers"' uv.lock | grep version   # 0.5.1 vs 0.5.1.dev4
+  $ grep -c 'name = "orjson"' uv.lock                        # 0 = release, 2 = prerelease
+
+confirmation that main is actually on the release, end to end:
+  $ uv sync --locked && .venv/bin/python -c '...'
+  resolved verifiers : 0.5.1
+  from               : .venv/lib/python3.12/site-packages/verifiers/__init__.py
+  blobs module       : False      # the release wheel, not the 613f98a0 checkout
+  orjson             : absent
+
+== 14. the suite on main at 1fde821, against released 0.5.1 in situ ==
+$ uv sync --locked && .venv/bin/python -m pytest -q
+1570 passed, 4 skipped, 3 warnings in 287.49s
+[exited with code 0]
+  SKIPPED tests/organic_code_agent/test_benchmark.py:579 - benchmark checkout absent
+  SKIPPED tests/test_wheel_packaging.py:{64,75,91}        - "uv is not on PATH"
+
+$ PATH=/workspace/.ao/home/.local/bin:$PATH .venv/bin/python -m pytest -q tests/test_wheel_packaging.py
+3 passed in 0.48s
+$ .venv/bin/python -m pytest -q tests/test_environment.py
+5 passed in 0.73s      # the guard: verifiers importable, so the 19 integration tests ran
+
+  => 1573 passed, 1 skipped, 0 failed on the release.
+
+note on CI coverage: PR #26's green run (48735728702, started 07:22) installed
+  + verifiers==0.5.1.dev4 (from git+...@613f98a0...)
+because #27 landed at 07:25, three minutes later. The CI workflow triggers only on
+`pull_request`, never on pushes to main, so no CI run has exercised main on the
+release. Section 14 above and section 9 (the pre-pin scratch venv) are that evidence.

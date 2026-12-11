@@ -21,7 +21,7 @@ Re-check the environment at any time with [`tools/preflight.sh`](../tools/prefli
 | `uv` | `0.13.13` | `uv --version` (installed via `astral.sh/uv/install.sh`) |
 | Docker | `29.1.3` | `docker --version` |
 | Node | `v22.24.0`, npm `10.9.9` | `node --version` |
-| `verifiers` tracked release | **`0.5.1`** (tag `v0.5.1` = `9ada34a8a`, 2026-12-10) | `python -c "import verifiers; print(verifiers.__version__)"` against the PyPI wheel |
+| `verifiers` tracked release | **`0.5.1`** (tag `v0.5.1` = `9ada34a8a`, 2026-12-10), declared `verifiers>=0.5.0,<0.6.0` with no source override since `a2adbab` | `uv sync --locked` then `python -c "import verifiers; print(verifiers.__version__)"` — see §1.2 for why reading `uv.lock` is not enough |
 | `verifiers` read-only checkout | `613f98a0281d89d0538d2f6134cf004cd9c507a3` (`0.5.1.dev4`, 2026-12-09) — §3 was first inventoried here; re-verified against `0.5.1` on 2026-12-11, see §1.1 | `git log -1` in `vendor/verifiers` |
 | `verifiers` requires-python | `>=3.11,<3.15` | `pyproject.toml` |
 | `prime-rl` repo commit | `940e0ccec686f375c7d91a0aa617e71610307f69` (2026-12-10) | `git log -1` in `vendor/prime-rl` |
@@ -120,9 +120,12 @@ diff is a prompt to look, not a finding.
 
 #### 1.1.2 Our own code on the release
 
-A clean venv with `verifiers==0.5.1` from PyPI (no `[tool.uv.sources]` git override,
-`protobuf` override still required per §12.8) imports `nl2vf` and the `nl2vf_harness`
-shim, and runs this repo's suite:
+This was measured **before** the pin moved, while `main` still installed the dev commit,
+to answer the question the pin decision actually turned on: does anything here work only
+on the dev tree? A scratch venv holding `verifiers==0.5.1` from PyPI — built with
+`--no-sources` to bypass the then-current git override, `protobuf` override still
+required per §12.8 — imported `nl2vf` and the `nl2vf_harness` shim and ran this repo's
+suite:
 
 ```
 1553 passed, 4 skipped, 3 warnings in 273.11s      # exit 0
@@ -131,11 +134,12 @@ shim, and runs this repo's suite:
 Three of those skips were `tests/test_wheel_packaging.py` declining to build because
 `uv` was not on that subshell's `PATH`; re-run with `uv` available they are **3 passed**.
 The fourth is the organic benchmark checkout, absent by design. So: **1556 passed, 1
-skipped, nothing failed.** `verifiers.v1.utils.blobs` is absent from that venv,
-confirming it is the release wheel and not the checkout. Reproduce with the §11 recipe.
+skipped, nothing failed.** `verifiers.v1.utils.blobs` was absent from that venv,
+confirming it was the release wheel and not the checkout.
 
-This is the check that would have caught outcome 3 — a thing that only works on the dev
-commit. It found none.
+That was the check that would have caught the one outcome that mattered — something
+working only on the dev commit. It found none, which is why the pin move in §1.1.4 was
+known-safe before anyone ran it. `--no-sources` is no longer needed; see §11.
 
 #### 1.1.3 §12.8's `protobuf` conflict is unchanged on the release
 
@@ -162,30 +166,107 @@ AutoGen instrumentation module this project never imports, and
 **§12.8 needs no change, and the override is still required on the release** — the one
 thing that would have been easy to assume away.
 
-#### 1.1.4 One open item, deliberately not changed here
+#### 1.1.4 The pin is gone — resolved, not outstanding
 
-The repo still *installs* the dev commit. `pyproject.toml:45-46` carries
+When this section was first written the repo still *installed* the dev commit via
+`[tool.uv.sources]`, and §1.1 flagged removing it as a coordination event rather than
+performing it. **PR #27 (`a2adbab`) removed it.** `main` now declares
+`verifiers>=0.5.0,<0.6.0` with no source override, and the lock resolves it from PyPI.
 
-```toml
-[tool.uv.sources]
-verifiers = { git = "https://github.com/PrimeIntellect-ai/verifiers.git", rev = "613f98a0281d89d0538d2f6134cf004cd9c507a3" }
+Confirmed end to end on `main` at `1fde821`, not read off the lockfile:
+
+```console
+$ uv sync --locked
+ + verifiers==0.5.1
+$ .venv/bin/python -c '...'
+resolved verifiers : 0.5.1
+from               : .venv/lib/python3.12/site-packages/verifiers/__init__.py
+blobs module       : False      # the release wheel, not the 613f98a0 checkout
+orjson             : absent
 ```
 
-Tracking released `0.5.1` means deleting that source override and pinning
-`verifiers==0.5.1` in `dependencies`. §1.1.2 shows the suite passes that way, so the
-change is known-safe — but it also rewrites `uv.lock`, which every in-flight branch
-shares. That is a coordination event, not a documentation edit, so this report flags it
-rather than performing it. **Until that pin changes, `uv sync` still gives you
-`0.5.1.dev4`**, and §1.1 is what tells you the two are interchangeable for everything
-we depend on.
+`orjson` is gone from the environment *and* from `uv.lock`, which is what §1.1.1
+predicted from it having a single dependent.
+
+The suite then runs on `main` against that resolution:
+
+```
+1570 passed, 4 skipped, 3 warnings in 287.49s      # exit 0
+```
+
+Three skips are `tests/test_wheel_packaging.py` wanting `uv` on `PATH` (**3 passed** with
+it), the fourth is the absent benchmark checkout — so **1573 passed, 1 skipped, nothing
+failed** on the release in situ. `tests/test_environment.py`'s guard passes too, which is
+what certifies the 19 `verifiers` integration tests actually executed rather than
+silently skipping.
+
+> **Worth knowing if you are reading #26's green CI as release evidence: it is not.**
+> That run started at 07:22 and installed `verifiers==0.5.1.dev4` from git, because #27
+> landed at 07:25 — three minutes later. CI only triggers on `pull_request`, never on
+> pushes to `main`, so no CI run has ever exercised `main` on the release. The numbers
+> above are that evidence, together with §1.1.2's pre-pin scratch venv.
+
+**And getting here needed more than deleting the pin — see §1.2, which is the part worth
+reading.**
 
 #### 1.1.5 Verdict
 
 **No subsystem has anything to change.** No symbol, signature, pydantic field,
 capability flag, CLI flag or documented behaviour that any subsystem depends on moved
 between the commit §3 was inventoried against and the release the project now tracks.
-§3 is confirmed against `0.5.1` rather than assumed to carry over. The only outstanding
-item is the dependency pin in §1.1.4, which belongs to whoever sequences the relock.
+§3 is confirmed against `0.5.1` rather than assumed to carry over.
+
+### 1.2 Deleting `[tool.uv.sources]` does **not** move you off the prerelease
+
+Found by the compiler agent while landing #27; reproduced and characterised here, because
+a trap this shape should be recorded with evidence rather than recollection. Run in a
+throwaway `git archive` copy of `main`, so the repository's own `uv.lock` was never
+touched. Captures in `docs/preflight_outputs/verifiers_0.5.1_recheck.txt` §13.
+
+Remove the source override and re-lock, and the lock keeps the prerelease:
+
+```console
+$ # after deleting [tool.uv.sources], then: uv lock
+name = "verifiers"
+version = "0.5.1.dev4"                            # <-- still the prerelease
+source = { registry = "https://pypi.org/simple" } # <-- source rewritten to PyPI
+```
+
+**Why this is a convincing false signal, not an obvious failure.** `0.5.1.dev4` is a
+real published wheel — PyPI carries 862 `verifiers` releases including `0.5.1.dev4`,
+`0.5.1.dev6`–`dev9` and `0.5.2.dev14` — so that lock is valid and `uv sync --locked`
+succeeds against it. The pin is genuinely gone from `pyproject.toml`; it is also
+genuinely gone from `uv.lock`, where **zero** git URLs remain. So the natural way to
+check the change worked — grep for the git URL — comes back clean. The `source` line
+reads `registry = "https://pypi.org/simple"`, which is exactly what a correct migration
+looks like. The only thing that differs is five characters of version string.
+
+This is the same shape as the `isolate_pids` silent no-op in §12.9 (flag reported as set,
+147 host PIDs still visible) and the wheel-packaging bug recorded in
+`tests/test_wheel_packaging.py` (`include` alongside `packages` shipped the shim **zero**
+times while every local check passed): a change that reports as applied while having no
+effect. Grepping for the thing you removed confirms you removed it — not that removing it
+did what you wanted.
+
+**The fix, and the two checks that actually discriminate:**
+
+```bash
+uv lock --upgrade-package verifiers      # or: rm uv.lock && uv lock
+
+grep -A 1 '^name = "verifiers"' uv.lock | grep version   # 0.5.1, not 0.5.1.dev4
+grep -c 'name = "orjson"' uv.lock                        # 0 = release, 2 = prerelease
+```
+
+The `orjson` count is the better canary of the two: it is a boolean rather than a string
+comparison, and it only reads 2 when the dev tree is in the lock, because the dev tree is
+`orjson`'s sole dependent (§1.1.1).
+
+**The specifier itself is safe — the risk is lock carry-over.** Deleting `uv.lock` and
+resolving `verifiers>=0.5.0,<0.6.0` from scratch picks **`0.5.1`**, the stable release;
+PEP 440's prerelease exclusion holds, so the range will not drift anyone onto
+`0.5.2.dev14` on a fresh resolve. What it will do is preserve whatever prerelease a
+previous lock already chose. If you inherit a branch whose lock predates `a2adbab`, run
+the two greps above before trusting any result that depends on the library.
 
 ---
 
@@ -1620,13 +1701,16 @@ uv venv /tmp/rel --python 3.12
 uv pip install --python /tmp/rel/bin/python 'verifiers==0.5.1'
 /tmp/rel/bin/python -c 'import verifiers; print(verifiers.__version__)'   # -> 0.5.1
 
-# this repo's suite against that release (§1.1.2). --no-sources ignores the
-# [tool.uv.sources] git override; the protobuf override is still needed (§12.8)
-printf 'protobuf>=6.31.1,<7\n' > /tmp/ovr.txt
-uv venv /tmp/relenv --python 3.12
-uv pip install --python /tmp/relenv/bin/python --no-sources \
-  --overrides /tmp/ovr.txt -e '.[dev]'
-/tmp/relenv/bin/python -m pytest -q
+# this repo's suite on the release. Since a2adbab removed [tool.uv.sources] this is
+# just a normal sync -- but CHECK what you actually got, because a stale lock keeps
+# the prerelease silently (§1.2). The protobuf override is still needed (§12.8).
+uv sync --locked
+grep -A 1 '^name = "verifiers"' uv.lock | grep version   # 0.5.1, not 0.5.1.dev4
+grep -c 'name = "orjson"' uv.lock                        # 0 = release, 2 = prerelease
+.venv/bin/python -m pytest -q
+
+# if those greps disagree, the lock carried the prerelease over:
+uv lock --upgrade-package verifiers
 
 # the read-only checkout §3 was first inventoried against, kept for source
 # archaeology and the §1.1 commit attribution (it is NOT what we install)
