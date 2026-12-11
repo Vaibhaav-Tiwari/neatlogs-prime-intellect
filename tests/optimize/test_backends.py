@@ -331,6 +331,22 @@ def test_the_safe_key_sets_exclude_the_graded_and_the_task() -> None:
         assert forbidden not in TRACE_SAFE_KEYS
 
 
+def test_a_new_upstream_episode_field_is_excluded_by_default() -> None:
+    """The allowlist's whole purpose, demonstrated on a field that really did appear.
+
+    Released ``verifiers`` 0.5.1 added a ``usage`` key to each ``traces.jsonl`` episode record
+    that the pinned 0.5.1.dev4 prerelease did not emit. It is harmless -- token counts -- but
+    it arrived without anyone here asking, which is exactly the case a denylist gets wrong: a
+    new field would have flowed straight into a Variant B4 judge prompt by default. A positive
+    allowlist excludes it until someone classifies it.
+    """
+    episode = {**RECORDED_EPISODE, "usage": {"input_tokens": 757}, "some_future_field": "x"}
+    safe_episode, _safe_traces = episode_rollouts(episode)
+    assert "usage" not in safe_episode
+    assert "some_future_field" not in safe_episode
+    assert "usage" not in EPISODE_SAFE_KEYS
+
+
 def test_the_task_id_is_read_without_carrying_its_neighbours() -> None:
     """One field out of ``task.data``, and nothing else from it."""
     assert episode_task_id(RECORDED_EPISODE) == "preflight-0"
