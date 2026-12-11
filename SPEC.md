@@ -1287,3 +1287,90 @@ the point: the honest response to "the baseline already handles this" is to stop
 a fix, **not** to delete the evidence that the baseline handles it (§7 rule 4, and §7 rule 3 —
 "5 of 12 chaos scenarios were survived by the baseline" is exactly the counterevidence an
 iteration is required to log).
+
+---
+
+### 9.26 The episode manifest is privileged: invariant 3 now rests on PLACEMENT alone
+
+**[verified — PR #5 (runtime) and the Workload 1 agent, across a subsystem boundary]** An
+invariant-3 placement rule, recorded because it has to be *inherited* rather than
+rediscovered: the compiler, the gauntlet and the optimizers will each handle episode
+manifests, and the protection is invisible in the manifest itself.
+
+#### Why placement is now the only control
+
+PR #5 landed the container-free runtime with **`SUPPORTS_TASK_IMAGES = False`**, honestly —
+`nl2vf/runtime/backend.py:181`, with the reasoning at `:42`: declaring it `True` would make
+isolated grading *appear* to work while the "fresh" sandbox shared the solver's filesystem,
+silently voiding the Layer 2 anti-tampering guarantee. `verifiers` gates the fresh verifier
+sandbox on that same flag, so **`ScoringConfig(mode="isolated")` is unavailable here**.
+
+The consequence for invariant 3 is structural. Layer 2 is **withheld by PLACEMENT**: withheld
+assertions are protected only while they sit outside every `task_view` path
+(`nl2vf/runtime/sandbox.py:247`) and outside `TaskData.artifacts`. When a sandbox boundary
+could be assumed, careful placement was belt-and-braces. **It is now the actual control, and
+the only one.** A placement mistake is therefore not a hygiene lapse that a second mechanism
+catches — it is the whole failure.
+
+#### The manifest IS the Layer 2 oracle, in full
+
+The Workload 1 agent noticed this across the boundary: its episode manifest does not merely
+hint at the answer, it contains it. On `main` today the oracle-bearing fields include
+`expected_refunds` with exact amounts, `required_audit_actions`, `must_call_tools`,
+`expected_ticket_statuses` (`workloads/ops_sql_agent/groundtruth.py`),
+`expected_post_episode_state`, `actual_post_episode_state`, `ground_truth_report`
+(`workloads/ops_sql_agent/episode.py`), and `rationale`.
+
+**The episode manifest is a PRIVILEGED artefact: for extraction and human review only.**
+
+| | |
+| :-- | :-- |
+| **MAY propagate** into compiled tasks and task-visible paths | trace ids, scenario, seed, pairing metadata, `trace_class`, `agent_id` |
+| **MUST NOT propagate** into `TaskData.artifacts` or any `task_view` path | `expected_post_episode_state`, `actual_post_episode_state`, `ground_truth_report`, `rationale`, **and any other oracle-bearing field** |
+
+Read that second row as **categorical, not as a closed list.** The four names are the ones
+worth naming; `expected_refunds`, `required_audit_actions`, `must_call_tools` and
+`expected_ticket_statuses` are equally oracle-bearing and equally forbidden. Treating an
+enumeration as exhaustive is how a gap appears in a rule that was stated correctly — the same
+mistake §9.22 records for §5.A.1's table list. The test is not "is this field on the list" but
+**"could a solver that read this field answer better than one that did not"**.
+
+#### `rationale` is the sharpest item on the list
+
+`rationale` holds **natural-language prose stating why the correct decision is correct**. Put
+that in front of Variant B4's judge and the judge is no longer **answer-blind** — which does
+not weaken invariant 3, it **voids** it. The whole point of B4 is that reranking uses only
+production-observable signals (Layer 1 runtime checks plus a judge reading candidate
+trajectories and policy rules); a judge that can read the reasoning for the right answer is
+scoring against the oracle, and every B4 number it produces measures something else. Note the
+asymmetry: the structured fields leak *what* the answer is, which a judge must still apply;
+`rationale` leaks *why*, which is the judge's entire job.
+
+#### The rest of the placement picture
+
+This rule joins invariant 3's existing sub-clauses (§9.3), and a reader should be able to find
+all of it from here:
+
+- **3a — never declare withheld material as an artifact.** `private_tests.py` and
+  expected-state fixtures must not appear in `TaskData.artifacts`, because
+  `best-of-n-judge` mounts every attempt's collected artifacts into the judge container.
+  Stage them with `Task.stage_verifier`.
+- **3b — always set `score.task_weight` explicitly.** `ScoreConfig` defaults to
+  `task_weight=0.0, judge_weight=1.0`, which makes the judge the entire reward and zeroes
+  Layer 1.
+- **9.26 (this rule) — keep the manifest's oracle fields outside `task_view` and
+  `TaskData.artifacts`.**
+
+All three are placement rules, and none of them fails loudly. Each produces plausible numbers
+while measuring the wrong thing, which is why they are written down rather than left to
+judgement.
+
+#### Enforceable form
+
+**[pending]** The Workload 1 agent is adding a machine-readable **`privileged` key** on the
+manifest fields, plus a **safe-row helper** that yields only the propagable subset, and a
+**staleness test** that fails when a new field is added without being classified. When that
+lands it becomes the enforceable form of this section, and prose stops being the only
+guard — the same shape as the `_KNOWN_GAPS` staleness check, which caught a stale entry within
+minutes of the declaration that fixed it. Until then this rule is documentation only, and is
+marked as such deliberately: a reader must not take it for a mechanism that already exists.
