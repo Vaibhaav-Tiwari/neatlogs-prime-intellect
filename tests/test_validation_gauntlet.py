@@ -713,3 +713,105 @@ def test_the_cli_surfaces_a_holdout_leak_as_a_nonzero_exit(tmp_path: Path, bundl
     )
     assert result.exit_code != 0
     assert isinstance(result.exception, HoldoutLeakageError)
+
+
+# ======================================================================================
+# Gate 2B's population half, tested directly (re-audit follow-up)
+# ======================================================================================
+
+
+def _g2b(task: str, status: GateStatus) -> GateReport:
+    return GateReport(
+        task_id=task,
+        gate=GateId.G2B_SANDBOX_REPLAY,
+        status=status,
+        attempt=1,
+        reason="synthetic",
+    )
+
+
+def test_the_control_population_rate_is_tested_directly_not_only_its_constant() -> None:
+    """Gate 2B's criterion is two numbers doing two jobs; both halves need a test.
+
+    An untested half of a criterion is how that half gets dropped later: a future refactor
+    that collapsed the population rate back into the per-control comparison would reintroduce
+    exactly the relaxation an audit caught, and nothing would go red. Only the constant was
+    pinned before this.
+    """
+    from nl2vf.validation.gauntlet import control_replay_population_rate
+
+    ids = ["c1", "c2", "c3"]
+    all_pass = [_g2b(task, GateStatus.PASSED) for task in ids]
+    assert control_replay_population_rate(all_pass, ids) == 1.0
+
+    two_of_three = [
+        _g2b("c1", GateStatus.PASSED),
+        _g2b("c2", GateStatus.PASSED),
+        _g2b("c3", GateStatus.FAILED),
+    ]
+    assert control_replay_population_rate(two_of_three, ids) == pytest.approx(2 / 3)
+
+
+def test_an_empty_control_population_is_none_not_a_perfect_score() -> None:
+    """A rate over no population is not a satisfied criterion.
+
+    ``1.0`` here would be a perfect score earned by having nothing to check -- the exact
+    shape this subsystem exists to refuse, and the reason the saturation and calibration
+    statistics are tri-state too.
+    """
+    from nl2vf.validation.gauntlet import control_replay_population_rate
+
+    assert control_replay_population_rate([], []) is None
+    # Controls exist but no Gate 2B report does: still not measured.
+    assert control_replay_population_rate([], ["c1", "c2"]) is None
+    # A report for a task that is not a control must not be counted either.
+    unrelated = [_g2b("not-a-control", GateStatus.PASSED)]
+    assert control_replay_population_rate(unrelated, ["c1"]) is None
+
+
+def test_the_population_rate_brackets_the_95_percent_floor() -> None:
+    """Either side of the floor, with the integer counts that can actually produce them.
+
+    19/20 is exactly 0.95 and MEETS the floor (it is `>=`); 18/19 is 0.9474 and does not.
+    Pinning the boundary matters because `>` versus `>=` is the same class of one-character
+    error as the `< 0.95` the audit caught.
+    """
+    from nl2vf.validation.gates.gate2b import CONTROL_REPLAY_POPULATION_FLOOR
+    from nl2vf.validation.gauntlet import control_replay_population_rate
+
+    at_floor_ids = [f"c{index}" for index in range(20)]
+    at_floor = [
+        _g2b(task, GateStatus.PASSED if index < 19 else GateStatus.FAILED)
+        for index, task in enumerate(at_floor_ids)
+    ]
+    rate = control_replay_population_rate(at_floor, at_floor_ids)
+    assert rate == pytest.approx(0.95)
+    assert rate >= CONTROL_REPLAY_POPULATION_FLOOR
+
+    below_ids = [f"c{index}" for index in range(19)]
+    below = [
+        _g2b(task, GateStatus.PASSED if index < 18 else GateStatus.FAILED)
+        for index, task in enumerate(below_ids)
+    ]
+    below_rate = control_replay_population_rate(below, below_ids)
+    assert below_rate == pytest.approx(18 / 19)
+    assert below_rate < CONTROL_REPLAY_POPULATION_FLOOR
+
+
+def test_a_skipped_or_errored_control_does_not_count_as_a_population_pass() -> None:
+    """Only PASSED counts. The funnel's rule applied to the population rate too."""
+    from nl2vf.validation.gauntlet import control_replay_population_rate
+
+    ids = ["c1", "c2"]
+    mixed = [_g2b("c1", GateStatus.PASSED), _g2b("c2", GateStatus.SKIPPED)]
+    assert control_replay_population_rate(mixed, ids) == pytest.approx(0.5)
+    errored = [_g2b("c1", GateStatus.PASSED), _g2b("c2", GateStatus.ERRORED)]
+    assert control_replay_population_rate(errored, ids) == pytest.approx(0.5)
+
+
+def test_the_real_run_reports_the_population_rate_on_the_result(tmp_path: Path, bundle) -> None:
+    """End to end: the rate reaches the GauntletResult and the funnel text, not just a helper."""
+    result = validate_package(PACKAGE_DIR, config=_config(tmp_path), bundle=bundle)
+    assert result.control_replay_population_rate == 1.0
+    assert any("population criterion" in note for note in result.notes)
+    assert any("scored exactly 1.0" in note for note in result.notes)

@@ -616,3 +616,79 @@ def test_an_unavailable_consuming_contract_is_reported_not_absorbed(monkeypatch)
     from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
 
     assert set(PRIVILEGED_MANIFEST_FIELDS) <= narrowed
+
+
+def test_the_recorded_evasions_are_each_demonstrated_not_just_asserted() -> None:
+    """Every ACCEPTED_EVASIONS entry is pinned by the behaviour it describes.
+
+    A documented boundary that nothing exercises drifts from reality in either direction --
+    it can silently close (making the disclosure over-claim, which is how a warning outlives
+    the gap it described) or silently widen. These pin it from both sides.
+    """
+    import json
+
+    from nl2vf.validation.placement import (
+        ACCEPTED_EVASIONS,
+        oracle_leakage,
+        withheld_markers_in_json,
+        worked_solution_leakage,
+    )
+
+    assert len(ACCEPTED_EVASIONS) == 4
+
+    # Entry 2: a privileged name arriving JSON-ESCAPED inside a free-text string evades all
+    # three scans -- while the same name as a real field is caught.
+    escaped = {"notes": [json.dumps({"ground_truth_report": {"failed": ["refund_recorded"]}})]}
+    assert withheld_markers_in_json(escaped) == []
+    assert oracle_leakage(escaped) == []
+    assert worked_solution_leakage(escaped) == []
+    assert withheld_markers_in_json({"ground_truth_report": {"failed": ["x"]}}) == [
+        "ground_truth_report"
+    ]
+    # ...and unescaped in prose it IS caught, which is what makes the escaping the gap.
+    assert oracle_leakage({"notes": ["ground_truth_report: refund_recorded failed"]})
+
+    # Entry 3, as corrected: one call per top-level key evades the structural walk while LIVE
+    # but is caught once SERIALIZED, which is how it reaches a `list[str]`.
+    per_key = {
+        "step_1": {"tool": "get_order", "arguments": {"order_id": "ORD-100482"}},
+        "step_2": {"tool": "issue_refund", "arguments": {"amount_cents": 4999}},
+    }
+    assert worked_solution_leakage(per_key) == []
+    assert worked_solution_leakage({"notes": [str(per_key)]})
+    # Parallel arrays evade both, because `tools` is not a tool-name spelling.
+    parallel = {"tools": ["get_order", "issue_refund"], "args": [{}, {}]}
+    assert worked_solution_leakage(parallel) == []
+    assert worked_solution_leakage({"notes": [str(parallel)]}) == []
+
+
+def test_the_naive_fix_for_the_escaped_gap_would_false_positive(repo_root) -> None:
+    """Why entry 2 is recorded rather than closed, demonstrated rather than claimed.
+
+    Allowing an optional quote before the colon catches the escaped name -- and fires on all
+    three committed plans, which legitimately carry `"gold_trajectory": []` and
+    `"gold_final_reply": null` as correctly-STRIPPED fields. The JSON path is emptiness-aware;
+    the text path cannot be without parsing the embedded JSON. A check that fires on correct
+    artifacts is one a reader learns to ignore.
+    """
+    import re
+
+    from nl2vf.validation.placement import WITHHELD_MARKERS
+
+    def naive(text: str) -> list[str]:
+        return [
+            marker
+            for marker in WITHHELD_MARKERS
+            if re.search(rf"\b{re.escape(marker)}[\"']?\s*:", text)
+        ]
+
+    package = repo_root / "compiled_tasksets" / "nl2vf-inc-2026-0042"
+    module = next(p for p in package.iterdir() if (p / "nl2vf_manifest.json").is_file())
+    plans = sorted((module / "plans").glob("*.json"))
+    assert plans
+    for path in plans:
+        spurious = naive(path.read_text(encoding="utf-8"))
+        assert "gold_trajectory" in spurious, (
+            "the naive widening is supposed to false-positive here; if it no longer does, "
+            "ACCEPTED_EVASIONS entry 2 can be closed and should be"
+        )
