@@ -89,3 +89,80 @@ def test_the_protobuf_override_is_declared_and_bounded() -> None:
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'override-dependencies = ["protobuf>=6.31.1,<7"]' in pyproject
     assert 'default-groups = ["dev", "verifiers"]' in pyproject
+
+
+def test_the_verifiers_constraint_is_identical_in_its_two_declarations() -> None:
+    """``[project.optional-dependencies]`` and ``[dependency-groups]`` must agree exactly.
+
+    The constraint has to be written twice: PEP 735 dependency groups cannot include an
+    extra, and the GROUP is what installs verifiers under the bare ``uv sync --locked`` that
+    CI runs -- without it every verifiers-dependent test skips instead of running, including
+    this subsystem's compiled-taskset tests. A worker cannot edit the workflow to add
+    ``--all-extras``, so the duplication is structural rather than careless.
+
+    Which makes this test the thing that stops it drifting. The group previously held a bare
+    ``"verifiers"`` with no upper bound while the extra said ``>=0.5.0,<0.6.0``, so a 0.6.0
+    release would have been installed by default and tested against while the declared
+    support range still said otherwise.
+
+    It is the same lesson as the degradation lists: two sites agree right up until one is
+    edited.
+    """
+    import tomllib
+
+    manifest = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    extra = manifest["project"]["optional-dependencies"]["verifiers"]
+    group = manifest["dependency-groups"]["verifiers"]
+    assert extra == group, (
+        f"the verifiers constraint differs between its two declarations: extra={extra}, "
+        f"group={group}. They install the same library; a difference means the version "
+        f"tested is not the version declared as supported."
+    )
+
+
+def test_no_repo_wide_source_override_pins_a_dependency_to_a_commit() -> None:
+    """``[tool.uv.sources]`` changes resolution for every agent, so it needs a decision.
+
+    A git source here held the whole repository at ``0.5.1.dev4`` -- a PRERELEASE behind the
+    released ``0.5.1`` -- as a side effect of one branch's declaration. Two separate problems:
+    the compiled tasksets are meant to be installable packages, so validating them against a
+    build nobody can install makes "it passes vf-validate" a claim about the wrong artifact;
+    and a repo-wide override arriving as a consequence of someone's branch is the wrong
+    mechanism whichever version wins.
+
+    Dropping the source was also not sufficient on its own: ``uv lock`` is conservative and
+    retained the already-locked prerelease, now sourced from the registry instead of git, so
+    the pin had to be removed AND the package explicitly upgraded. This test fails if a source
+    override reappears without being an explicit, documented choice.
+    """
+    import tomllib
+
+    def overrides(manifest: dict) -> list[str]:
+        return sorted(manifest.get("tool", {}).get("uv", {}).get("sources", {}))
+
+    # Self-verifying: the predicate is shown to flag a synthetic manifest carrying exactly
+    # the override that caused the problem. Checked inline rather than by mutating the real
+    # file, because planting a fake git source makes `uv` attempt a clone before pytest even
+    # starts -- so the obvious way to prove this guard fires cannot actually run it.
+    planted = {
+        "tool": {
+            "uv": {
+                "sources": {
+                    "verifiers": {
+                        "git": "https://github.com/PrimeIntellect-ai/verifiers.git",
+                        "rev": "613f98a0281d89d0538d2f6134cf004cd9c507a3",
+                    }
+                }
+            }
+        }
+    }
+    assert overrides(planted) == ["verifiers"], "the predicate does not detect an override"
+    assert overrides({"tool": {"uv": {}}}) == [], "the predicate false-positives on no uv config"
+
+    manifest = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = overrides(manifest)
+    assert not declared, (
+        f"[tool.uv.sources] declares {declared}, which overrides resolution for the whole "
+        f"repository. If a commit pin is genuinely wanted it should be a deliberate decision "
+        f"with its rationale in pyproject.toml, not a side effect of one branch."
+    )

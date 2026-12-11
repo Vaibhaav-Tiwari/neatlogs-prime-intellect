@@ -31,6 +31,7 @@ from nl2vf.compiler.fixtures import (
 from nl2vf.compiler.pipeline import (
     REPAIRS,
     compile_incident,
+    degradations_for,
     gate_report_measurements,
     gate_report_reason,
     taxonomy_entry,
@@ -577,6 +578,50 @@ def _assertion_names(package_root: Path, module_name: str) -> dict[str, set[str]
 # --------------------------------------------------------------------------------------
 # The committed fixture artifacts
 # --------------------------------------------------------------------------------------
+
+
+def test_the_gate_report_and_the_manifest_cannot_disclose_different_degradations(
+    emitted,
+) -> None:
+    """The GateReport and the emitted manifest must list the SAME degradations.
+
+    They did not. Degradations were assembled twice -- once in ``emit`` for the manifest, once
+    in ``pipeline.degradations_for`` for the ``GateReport`` -- and had already diverged: four
+    records in the report, two in the manifest. The two missing from the artifact were the
+    retry-recovery limit and the reachable-ground-truth caveat, i.e. present where the author
+    looks and absent where the reader does. That is the same failure as a field computed and
+    never published, one layer up.
+
+    Both now come from one assembly point, and this is the test that keeps it that way: two
+    sites agree right up until one is edited, which is exactly how this happened. Comparing
+    the *rendered* sets rather than asserting "both call the same function" means a future
+    re-divergence fails here even if someone reintroduces a second assembly path.
+    """
+    root, module_dir = emitted
+    manifest = json.loads((module_dir / "nl2vf_manifest.json").read_text(encoding="utf-8"))
+    from_manifest = {record["property_name"] for record in manifest["degradations"]}
+
+    plans = [
+        TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        for path in sorted((module_dir / "plans").glob("*.json"))
+    ]
+    from_report = {
+        record.property_name
+        for record in degradations_for(
+            GradingProfile.SHARED_WORKSPACE,
+            tool_surface_grants_file_access=plans[0].tool_surface_grants_file_access,
+            plans=plans,
+        )
+    }
+
+    assert from_manifest == from_report, (
+        f"the GateReport and the manifest disclose different degradations.\n"
+        f"  only in the gate report : {sorted(from_report - from_manifest)}\n"
+        f"  only in the manifest    : {sorted(from_manifest - from_report)}\n"
+        f"A caveat that reaches one and not the other is half a disclosure, and the half that "
+        f"matters is the artifact an operator installs."
+    )
+    assert from_manifest, "a package that discloses nothing at all is the other failure mode"
 
 
 def test_the_committed_package_was_compiled_against_the_harness_on_disk() -> None:

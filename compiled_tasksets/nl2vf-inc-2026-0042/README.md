@@ -18,7 +18,7 @@ judge questions. `faults` is the number of Tier 1 replayed failure-frontier scri
 ## Running it
 
 This package is data plus a thin `Taskset` subclass. It needs `verifiers` (commit
-`0.5.1.dev4`) and `nl2vf` (0.1.0) importable:
+`0.5.1`) and `nl2vf` (0.1.0) importable:
 
 ```bash
 uv pip install -e .            # from this directory
