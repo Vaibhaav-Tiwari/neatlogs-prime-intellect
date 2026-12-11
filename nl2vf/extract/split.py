@@ -111,15 +111,16 @@ SPLIT_ALGORITHM_ID = "nl2vf-stratified-60-40-v1"
 """Identifies the partition algorithm in the lock note, so a future change is visible."""
 
 LABEL_PROVENANCE_CAVEAT = (
-    "LABEL PROVENANCE: outcome labels in this split are ARM labels, not production verdicts. "
-    "'failing' means the trace is a run of the scenario under which the incident's failure "
-    "mode is reachable; 'passing' means it is the matched healthy run. No Neatlogs Detection "
-    "discriminates agent failure on this workflow (the only one that fires, 'Execution "
-    "Failed', marks an injected HTTP fault), and the traces carry no pass/fail verdict, so a "
-    "true verdict must come from reward Layer 2 at grading time. Measured on the 55-trace "
-    "live corpus: the arm labels are wrong in BOTH directions -- most 'failing' chaos traces "
-    "contain correct agent behaviour, and at least one 'passing' control trace contains a "
-    "genuine over-refusal. Do not read this split as 27 observed failures."
+    "LABEL PROVENANCE: the outcome labels in this split are NOT Neatlogs Detection verdicts. "
+    "No Detection in this project discriminates agent failure on these workflows -- the only "
+    "one that fires, 'Execution Failed', marks an injected HTTP fault -- so labels come from "
+    "the workload's own episode records. Those are AGENT-RELATIVE: the same scenario "
+    "classifies differently under a different agent (measured: reference-competent yields 12 "
+    "chaos_survived where reference-careless yields 12 incident over one catalogue), so no "
+    "label here is a property of the scenario. A chaos episode the agent PASSED "
+    "('chaos_survived') is a passing trace and a chaos-resilience check, not a failure. Any "
+    "true per-episode verdict must come from reward Layer 2 at grading time. Corpus-specific "
+    "limits, where they exist, follow in this note."
 )
 """The caveat written into the lock so it travels with the frozen split.
 
@@ -175,6 +176,9 @@ class SplitPlan:
     algorithm: str = SPLIT_ALGORITHM_ID
     label_caveat: str = LABEL_PROVENANCE_CAVEAT
     """Written into the lock's ``note``. Set to ``""`` only if labels become real verdicts."""
+    quantisation_note: str = "partitioned over traces, so quantisation is one trace"
+    """How coarsely the split could quantise, stated in the lock so the achieved share is
+    explicable from the file alone rather than from a PR description."""
 
     @property
     def total(self) -> int:
@@ -205,14 +209,17 @@ class SplitPlan:
         living in a report nobody reads again. ``note`` is explicitly *not* covered by the
         digest (see :data:`nl2vf.firewall.CANONICALIZATION`), so carrying it costs nothing.
         """
+        achieved = self.achieved_holdout_fraction
+        if abs(achieved - self.holdout_fraction) < 1e-9:
+            why = "exactly on target"
+        else:
+            why = f"{'above' if achieved > self.holdout_fraction else 'below'} target"
         line = (
             f"{self.algorithm}; seed={self.seed}; "
             f"holdout_fraction_target={self.holdout_fraction}; "
-            f"holdout_fraction_achieved={self.achieved_holdout_fraction:.4f} "
-            f"(small strata are clamped to keep both splits non-empty, so the achieved share "
-            f"exceeds the target); stratified by (incident_id, outcome) across "
-            f"{len(self.strata)} stratum/strata; {len(self.compile_trace_ids)} compile / "
-            f"{len(self.holdout_trace_ids)} holdout"
+            f"holdout_fraction_achieved={achieved:.4f} ({why}); "
+            f"{self.quantisation_note}; stratified across {len(self.strata)} stratum/strata; "
+            f"{len(self.compile_trace_ids)} compile / {len(self.holdout_trace_ids)} holdout"
         )
         if self.label_caveat:
             line = f"{line}. {self.label_caveat}"
@@ -531,6 +538,100 @@ def strata_from_scenario_groups(groups: Sequence[ScenarioGroup]) -> list[Stratum
     ]
 
 
+def _quantisation_note(
+    *,
+    total_atoms: int,
+    held_atoms: int,
+    traces: int,
+    singleton_strata: Sequence[str],
+    target: float,
+) -> str:
+    """Derive the lock's quantisation explanation from the allocation that actually happened.
+
+    Written by the code rather than by hand, because a hand-written explanation in a signed
+    artefact drifts from the figures it explains -- which is exactly how the v1 note came to
+    claim the achieved share "exceeds the target" while sitting below it.
+    """
+    if total_atoms == 0:
+        return "no atoms to partition"
+    achieved = held_atoms / total_atoms
+    neighbours = []
+    for candidate in (held_atoms - 1, held_atoms + 1):
+        if 0 <= candidate <= total_atoms:
+            neighbours.append(f"{candidate}/{total_atoms} = {candidate / total_atoms:.4f}")
+    per_atom = traces // total_atoms if total_atoms else 0
+    note = (
+        f"SCENARIO-ATOMIC: all seeds of a scenario move together, so the split quantises in "
+        f"whole scenarios (~{per_atom} traces each), not traces. {total_atoms} scenarios; "
+        f"{held_atoms} held out = {achieved:.4f} of them"
+    )
+    if neighbours:
+        note += (
+            f"; the neighbouring achievable values are {' and '.join(neighbours)}, so "
+            f"{held_atoms} is the closest reachable to {target} without splitting a scenario"
+        )
+    if singleton_strata:
+        note += (
+            f". {len(singleton_strata)} stratum/strata hold a single scenario "
+            f"({', '.join(sorted(singleton_strata))}) and cannot be split without emptying a "
+            f"side, so those scenarios are COMPILE-ONLY and the holdout is silent on them"
+        )
+    return note
+
+
+def _apportion_holdout(sizes: Mapping[str, int], fraction: float) -> dict[str, int]:
+    """Allocate holdout atoms across strata to land closest to ``fraction`` overall.
+
+    Largest-remainder (Hamilton) apportionment over the **splittable** strata, capped so no
+    stratum loses a side:
+
+    * a stratum of size 1 gets 0 -- it cannot be split without emptying one side;
+    * a stratum of size ``n >= 2`` gets at least 1 and at most ``n - 1``.
+
+    Why not round each stratum independently: on the live 24-scenario corpus that gives
+    ``round(4*.4)+round(8*.4)+round(3*.4)+round(6*.4) = 2+3+1+2 = 8`` of 24 atoms, i.e. 33.3%,
+    while the global target ``round(24*.4) = 10`` is achievable within every cap and lands at
+    41.67% -- 1.67 points from the target instead of 6.67. The spec asks for 60/40, so the
+    allocation that gets nearest to it without splitting an atom is the right one.
+
+    Deterministic: strata are processed in sorted key order and remainders break ties by key,
+    so the allocation never depends on dict ordering.
+    """
+    total_atoms = sum(sizes.values())
+    if total_atoms == 0:
+        return dict.fromkeys(sizes, 0)
+    splittable = {key: n for key, n in sizes.items() if n >= 2}
+    allocation = {key: 0 for key in sizes}
+    if not splittable:
+        return allocation
+
+    target = max(1, round(total_atoms * fraction))
+    # Every splittable stratum keeps a floor of 1 so neither side loses it.
+    for key in splittable:
+        allocation[key] = 1
+    remaining = target - len(splittable)
+    caps = {key: n - 1 for key, n in splittable.items()}
+
+    if remaining <= 0:
+        return allocation
+    # Distribute the remainder proportionally to stratum size, largest remainder first.
+    pool = sum(splittable.values())
+    exact = {key: remaining * n / pool for key, n in splittable.items()}
+    floors = {key: int(value) for key, value in exact.items()}
+    for key in sorted(splittable):
+        allocation[key] = min(caps[key], allocation[key] + floors[key])
+    left = target - sum(allocation.values())
+    order = sorted(splittable, key=lambda k: (-(exact[k] - floors[k]), k))
+    index = 0
+    while left > 0 and index < len(order) * 2:
+        key = order[index % len(order)]
+        if allocation[key] < caps[key]:
+            allocation[key] += 1
+            left -= 1
+        index += 1
+    return allocation
+
+
 def plan_scenario_split(
     groups: Sequence[ScenarioGroup],
     *,
@@ -563,6 +664,10 @@ def plan_scenario_split(
         )
     plan = SplitPlan(seed=seed, holdout_fraction=holdout_fraction)
     plan.algorithm = SCENARIO_SPLIT_ALGORITHM_ID
+    plan.quantisation_note = (
+        "SCENARIO-ATOMIC: all seeds of a scenario move together, so the split quantises in "
+        "whole scenarios rather than traces"
+    )
 
     seen: dict[str, str] = {}
     buckets: dict[str, list[ScenarioGroup]] = {}
@@ -581,11 +686,17 @@ def plan_scenario_split(
             f"{group.family}\x1f{group.dominant_outcome.value}", []
         ).append(group)
 
+    # Apportion the holdout across strata to land as close to the target as the atoms allow,
+    # rather than rounding each stratum in isolation. Per-stratum rounding on this corpus gave
+    # 8 of 24 scenarios (33.3%) when 10 of 24 (41.67%) is both achievable and nearer 0.4.
+    allocation = _apportion_holdout(
+        {key: len(groups_) for key, groups_ in buckets.items()}, holdout_fraction
+    )
     for key in sorted(buckets):
         members = sorted(buckets[key], key=lambda g: g.scenario)
         shuffled = list(members)
         random.Random(f"{seed}\x1f{key}").shuffle(shuffled)
-        n_holdout = _holdout_size(len(shuffled), holdout_fraction)
+        n_holdout = allocation[key]
         holdout_groups = shuffled[:n_holdout]
         compile_groups = shuffled[n_holdout:]
         holdout_ids = sorted(t for g in holdout_groups for t in g.trace_ids)
@@ -607,5 +718,15 @@ def plan_scenario_split(
         )
     plan.compile_trace_ids = sorted(set(plan.compile_trace_ids))
     plan.holdout_trace_ids = sorted(set(plan.holdout_trace_ids))
+    total_atoms = sum(len(v) for v in buckets.values())
+    held = sum(len(s["scenarios_holdout"]) for s in plan.strata)
+    singletons = [s["family"] + "/" + s["outcome"] for s in plan.strata if s["size"] == 1]
+    plan.quantisation_note = _quantisation_note(
+        total_atoms=total_atoms,
+        held_atoms=held,
+        traces=plan.total,
+        singleton_strata=singletons,
+        target=holdout_fraction,
+    )
     plan.verify_disjoint()
     return plan

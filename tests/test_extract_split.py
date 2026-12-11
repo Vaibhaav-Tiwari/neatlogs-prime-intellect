@@ -299,8 +299,13 @@ def test_sealed_lock_carries_the_label_provenance_caveat(tmp_path: Path):
     plan = plan_split(strata({"i/failing": 4, "i/passing": 4}), seed=1)
     lock = seal_split(plan, path=tmp_path / "lock.json")
     assert LABEL_PROVENANCE_CAVEAT in lock.note
-    assert "not production verdicts" in lock.note
-    assert "wrong in BOTH directions" in lock.note
+    # The three claims that must always travel with a lock, whatever the corpus. Asserted on
+    # substance rather than on a sentence, because the caveat was v1-specific text until a
+    # review caught it describing the wrong corpus in a v2 lock.
+    assert "NOT Neatlogs Detection verdicts" in lock.note
+    assert "AGENT-RELATIVE" in lock.note
+    assert "chaos_survived" in lock.note, "a passed chaos episode must not read as a failure"
+    assert "reward Layer 2" in lock.note
     on_disk = json.loads((tmp_path / "lock.json").read_text())
     assert LABEL_PROVENANCE_CAVEAT in on_disk["note"]
 

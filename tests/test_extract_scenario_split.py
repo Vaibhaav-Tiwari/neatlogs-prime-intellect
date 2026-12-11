@@ -265,3 +265,71 @@ def test_a_scenario_atomic_plan_seals_and_names_its_algorithm(tmp_path: Path):
     assert "LABEL PROVENANCE" in lock.note, "the labels caveat must still travel with the lock"
     assert len(lock.holdout_trace_ids) == len(plan.holdout_trace_ids)
     assert not set(lock.holdout_trace_ids) & set(lock.compile_trace_ids)
+
+
+# ---------------------------------------------------------------------------------------
+# Apportionment and note accuracy -- both found by review, so both pinned
+# ---------------------------------------------------------------------------------------
+
+
+def test_apportionment_lands_on_the_closest_achievable_fraction():
+    """Per-stratum rounding gave 8 of 24 scenarios (33.3%) when 10 (41.67%) is reachable.
+
+    The spec asks for 60/40, so the allocation that gets nearest without splitting an atom is
+    the right one: |0.4167 - 0.4| = 0.0167 against |0.3333 - 0.4| = 0.0667.
+    """
+    plan = plan_scenario_split(group_scenarios(corpus()), seed=20261210)
+    assert plan.achieved_holdout_fraction == pytest.approx(50 / 120)
+    held_out_scenarios = sum(len(s["scenarios_holdout"]) for s in plan.strata)
+    assert held_out_scenarios == 10, "10 of 24 scenarios is the closest achievable to 0.4"
+    # And the neighbouring allocations really are further away.
+    assert abs(10 / 24 - 0.4) < abs(9 / 24 - 0.4)
+    assert abs(10 / 24 - 0.4) < abs(8 / 24 - 0.4)
+
+
+def test_apportionment_never_empties_a_splittable_stratum():
+    """Every stratum with 2+ atoms keeps at least one on each side."""
+    plan = plan_scenario_split(group_scenarios(corpus()), seed=20261210)
+    for stratum in plan.strata:
+        if stratum["size"] >= 2:
+            assert stratum["scenarios_compile"], stratum["family"]
+            assert stratum["scenarios_holdout"], stratum["family"]
+
+
+def test_apportionment_is_deterministic():
+    groups = group_scenarios(corpus())
+    a = plan_scenario_split(groups, seed=20261210)
+    b = plan_scenario_split(groups, seed=20261210)
+    assert a.holdout_trace_ids == b.holdout_trace_ids
+
+
+def test_the_note_never_claims_a_direction_it_did_not_go():
+    """Regression test for a contradiction found in the signed-artefact review.
+
+    The v1 note hardcoded "the achieved share exceeds the target" -- carried into a v2 lock
+    whose achieved share was BELOW target. A signed artefact whose own explanation contradicts
+    its own figures is the exact class of error this project keeps catching.
+    """
+    # Below target: many single-atom strata force atoms to compile.
+    rows = [
+        {"incident_id": f"i{i}", "scenario": f"s{i}", "family": f"fam{i}",
+         "trace_id": f"s{i}-t", "outcome": TraceOutcome.FAILING}
+        for i in range(10)
+    ]
+    low = plan_scenario_split(group_scenarios(rows), seed=1)
+    assert low.achieved_holdout_fraction < 0.4
+    assert "below target" in low.note()
+    assert "above target" not in low.note()
+
+    high = plan_scenario_split(group_scenarios(corpus()), seed=20261210)
+    assert high.achieved_holdout_fraction > 0.4
+    assert "above target" in high.note()
+    assert "below target" not in high.note()
+
+
+def test_the_note_explains_the_quantisation_rather_than_asserting_a_mechanism():
+    plan = plan_scenario_split(group_scenarios(corpus()), seed=20261210)
+    note = plan.note()
+    assert "SCENARIO-ATOMIC" in note
+    assert "quantises in whole scenarios" in note
+    assert "closest reachable" in note or "closest achievable" in note
