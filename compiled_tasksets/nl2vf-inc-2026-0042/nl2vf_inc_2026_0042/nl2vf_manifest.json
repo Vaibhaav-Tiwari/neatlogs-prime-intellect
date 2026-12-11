@@ -1,6 +1,6 @@
 {
   "compile_attempt": 1,
-  "created_at": "2026-12-11T06:07:10.062409+00:00",
+  "created_at": "2026-12-11T06:19:52.864325+00:00",
   "degradations": [
     {
       "evidence": "SPEC.md §9.16 Q3; verifiers/v1/grading.py:101; runtimes/backends/*.py",
