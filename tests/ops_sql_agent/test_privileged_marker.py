@@ -229,11 +229,16 @@ def test_a_passing_trajectory_is_a_worked_solution(rows) -> None:
     assert row["trajectory"]["calls"][0]["arguments"]
 
 
-def test_the_rule_is_consistent_across_every_scenario() -> None:
-    """Every scenario's row must classify, not just the two in the fixture."""
-    runner = EpisodeRunner(llm_factory=competent_factory, sleeper=lambda _: None)
+def test_the_rule_is_consistent_across_every_scenario(competent_results) -> None:
+    """Every scenario's row must classify, not just the two in the fixture.
+
+    Reads the session-shared episodes rather than re-running all 104: the row *shape* is what
+    is under test here, and it does not depend on the seed, so a second full pass over the
+    catalogue bought nothing but ~56 seconds of CI.
+    """
     classified = PRIVILEGED_MANIFEST_FIELDS | SOLVER_SAFE_MANIFEST_FIELDS
+    assert len(competent_results) == len(SCENARIOS)
     for scenario in SCENARIOS:
-        row = runner.run(scenario, 99).as_manifest_entry()
+        row = competent_results[scenario.name].as_manifest_entry()
         assert not set(row) - classified, scenario.name
         assert not set(solver_safe_row(row)) & PRIVILEGED_MANIFEST_FIELDS, scenario.name

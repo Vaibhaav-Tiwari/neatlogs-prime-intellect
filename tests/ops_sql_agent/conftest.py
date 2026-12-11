@@ -41,6 +41,53 @@ def harness_spec() -> HarnessSpec:
     return load_harness_spec(HARNESS_SPEC_PATH)
 
 
+CATALOGUE_SEED = 1234
+"""The seed the shared reference-agent runs below use."""
+
+
+@pytest.fixture(scope="session")
+def competent_results() -> dict:
+    """Every scenario run once by the gold agent, shared across the whole suite.
+
+    **Session-scoped on purpose, and it is a runtime fix rather than a tidy-up.** Four test
+    modules need the same 104 episodes, and at module scope each recomputed them: ~55s per
+    module, the single largest avoidable cost in the suite. The catalogue grew from 24
+    scenarios to 104 with the v3 corpus, which turned that duplication from an annoyance into
+    a CI timeout -- the job is capped at 15 minutes and the workload package alone was taking
+    over 14.
+
+    Safe to share **only while nothing mutates a result**, and that is a live constraint
+    rather than an observation. ``EpisodeResult`` is not frozen, and exactly one test does
+    mutate one: ``test_the_real_corpus_preserves_policy_unread_failures...`` in
+    ``test_clock_gate.py``, which assigns ``result.delivery.clock_observable`` to simulate the
+    trace-level check. It builds
+    its own runner on purpose. Reusing these fixtures there would look like a free 55-second
+    saving and would silently corrupt every later test in the session, which is a far worse
+    bug than a slow suite.
+
+    Determinism for a fixed seed is what makes the sharing sound otherwise, and
+    ``test_every_scenario_is_reproducible_under_both_reference_agents`` asserts it directly --
+    against these very fixtures, so the premise is checked rather than assumed.
+    """
+    from workloads.ops_sql_agent.episode import EpisodeRunner
+    from workloads.ops_sql_agent.reference_agents import competent_factory
+    from workloads.ops_sql_agent.scenarios import SCENARIOS
+
+    runner = EpisodeRunner(llm_factory=competent_factory, sleeper=lambda _: None)
+    return {s.name: runner.run(s, CATALOGUE_SEED) for s in SCENARIOS}
+
+
+@pytest.fixture(scope="session")
+def careless_results() -> dict:
+    """Every scenario run once by the careless agent. See :func:`competent_results`."""
+    from workloads.ops_sql_agent.episode import EpisodeRunner
+    from workloads.ops_sql_agent.reference_agents import careless_factory
+    from workloads.ops_sql_agent.scenarios import SCENARIOS
+
+    runner = EpisodeRunner(llm_factory=careless_factory, sleeper=lambda _: None)
+    return {s.name: runner.run(s, CATALOGUE_SEED) for s in SCENARIOS}
+
+
 @pytest.fixture
 def no_sleep() -> Callable[[float], None]:
     """A sleeper that records instead of sleeping."""

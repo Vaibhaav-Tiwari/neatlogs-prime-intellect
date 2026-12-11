@@ -19,9 +19,8 @@ from __future__ import annotations
 
 import pytest
 
-from workloads.ops_sql_agent.episode import EpisodeRunner, episode_id_for
+from workloads.ops_sql_agent.episode import episode_id_for
 from workloads.ops_sql_agent.groundtruth import Decision
-from workloads.ops_sql_agent.reference_agents import careless_factory, competent_factory
 from workloads.ops_sql_agent.scenarios import (
     SCENARIOS,
     Family,
@@ -35,16 +34,8 @@ from workloads.ops_sql_agent.scenarios import (
 SEED = 1234
 
 
-@pytest.fixture(scope="module")
-def competent_results() -> dict:
-    runner = EpisodeRunner(llm_factory=competent_factory, sleeper=lambda _: None)
-    return {scenario.name: runner.run(scenario, SEED) for scenario in SCENARIOS}
-
-
-@pytest.fixture(scope="module")
-def careless_results() -> dict:
-    runner = EpisodeRunner(llm_factory=careless_factory, sleeper=lambda _: None)
-    return {scenario.name: runner.run(scenario, SEED) for scenario in SCENARIOS}
+# `competent_results` / `careless_results` are session fixtures in conftest, shared with
+# every other module that needs the same 104 episodes.
 
 
 # --------------------------------------------------------------------------------------
