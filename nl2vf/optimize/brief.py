@@ -246,10 +246,22 @@ def _harness_excerpt(spec: HarnessSpec) -> str:
     Through ``nl2vf.harness.dumps_harness_spec`` rather than a bespoke rendering: the agent
     must be shown the artifact in the same form it will be asked to patch, or it will propose
     a patch against a shape that does not exist.
+
+    **``provenance`` is dropped**, and not as a convenience. It is not an inference-time
+    surface -- production's own ``render_model_surface()`` excludes it, so nothing in it ever
+    reaches the agent under test -- and it carries ``rationale``, the previous optimizer's
+    stated reason for the last mutation. Showing that to the next coding agent hands it a
+    prior run's conclusion about the failure mode, which is self-contamination across
+    iterations rather than an incident brief. Subsystem E's boundary refuses
+    ``provenance.rationale`` on this surface and is right to.
+
+    The ``version`` is kept: B1 patches against a specific revision and the write-back
+    records the parent, so the agent seeing which revision it holds is load-bearing.
     """
     from nl2vf.harness import dumps_harness_spec
 
-    return dumps_harness_spec(spec, header=False).rstrip()
+    shown = spec.model_copy(update={"provenance": None})
+    return dumps_harness_spec(shown, header=False).rstrip()
 
 
 def brief_from_bundle(bundle: IncidentBundle) -> IncidentBrief:

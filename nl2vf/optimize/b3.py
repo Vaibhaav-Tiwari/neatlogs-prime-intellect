@@ -647,9 +647,20 @@ def run_b3(
             # programmatic and draw from hand-written clauses, so a label can only arrive here
             # via a future operator that reads the corpus -- which is exactly the change that
             # would not announce itself.
+            # `provenance` is excluded, and ONLY `provenance`. It is not an inference-time
+            # surface -- production's `render_model_surface()` omits it, so nothing in it
+            # reaches the agent under test -- and it carries this run's own mutation
+            # `rationale`, which describes the change rather than anything the model sees.
+            #
+            # Everything else is still handed over whole, deliberately. The tempting move is
+            # to scan `render_model_surface(candidate_spec)` instead, which is "exactly what
+            # the model sees" and sounds stricter -- but it renders an exemplar's reply as
+            # `Final reply: ...`, so the `final_response` KEY disappears and the guard goes
+            # green over unchanged prompt text. That would convert a true positive into a
+            # silent pass, which is the opposite of narrowing.
             boundary_verified = assert_surface_clean(
                 OptimizerSurface.B3_HARNESS_SURFACES,
-                candidate_spec.model_dump(mode="json"),
+                candidate_spec.model_copy(update={"provenance": None}).model_dump(mode="json"),
                 check=check_label_boundary,
                 context=f"run_b3 candidate {generation}/{index}",
             )
