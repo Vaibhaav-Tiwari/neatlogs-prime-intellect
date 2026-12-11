@@ -102,7 +102,7 @@
       "tool": null
     }
   ],
-  "description": "Incident to remediate: Transient HTTP 429 on get_order misreported as a missing order",
+  "description": "nl2vf compiled task inc-2026-0042-inc-7c6827e5e4cff803401f0330187f1045 (incident, compile split)",
   "expected_outcome": "failing",
   "faults": [
     {
@@ -255,6 +255,7 @@
           }
         },
         "effects": [],
+        "element_projection": [],
         "embed": {
           "refunds": "refunds:order_id"
         },
@@ -271,8 +272,10 @@
         "kind": "read_one",
         "limit_argument": null,
         "literal_columns": {},
+        "literal_response_fields": {},
         "path_argument": null,
         "query_argument": null,
+        "response_projection": [],
         "response_surface": {
           "always": [
             "order_id",
@@ -294,6 +297,10 @@
           "data_conditional": []
         },
         "search_columns": [],
+        "search_results_key": "results",
+        "search_returned_key": "returned",
+        "search_total_matched_key": "total_matched",
+        "search_truncated_key": "truncated",
         "table": "orders",
         "timestamp_columns": []
       },
@@ -328,6 +335,7 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": "evaluated_as_of",
@@ -341,10 +349,40 @@
         "kind": "read_one",
         "limit_argument": null,
         "literal_columns": {},
+        "literal_response_fields": {
+          "served_from_cache": false
+        },
         "path_argument": null,
         "query_argument": null,
-        "response_surface": null,
+        "response_projection": [
+          "policy_id",
+          "refund_window_days",
+          "excluded_statuses",
+          "max_auto_refund_cents",
+          "requires_human_above_cents",
+          "effective_from",
+          "evaluated_as_of",
+          "served_from_cache"
+        ],
+        "response_surface": {
+          "always": [
+            "policy_id",
+            "refund_window_days",
+            "excluded_statuses",
+            "max_auto_refund_cents",
+            "requires_human_above_cents",
+            "effective_from",
+            "evaluated_as_of",
+            "served_from_cache"
+          ],
+          "argument_conditional": {},
+          "data_conditional": []
+        },
         "search_columns": [],
+        "search_results_key": "results",
+        "search_returned_key": "returned",
+        "search_total_matched_key": "total_matched",
+        "search_truncated_key": "truncated",
         "table": "policies",
         "timestamp_columns": []
       },
@@ -390,6 +428,13 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [
+          "ticket_id",
+          "order_id",
+          "status",
+          "subject",
+          "updated_at"
+        ],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": null,
@@ -402,13 +447,39 @@
         "kind": "search",
         "limit_argument": "limit",
         "literal_columns": {},
+        "literal_response_fields": {},
         "path_argument": null,
         "query_argument": "query",
-        "response_surface": null,
+        "response_projection": [
+          "tickets",
+          "returned",
+          "total_matched",
+          "truncated"
+        ],
+        "response_surface": {
+          "always": [
+            "tickets",
+            "returned",
+            "total_matched",
+            "truncated"
+          ],
+          "argument_conditional": {},
+          "data_conditional": [
+            "ticket_id",
+            "order_id",
+            "status",
+            "subject",
+            "updated_at"
+          ]
+        },
         "search_columns": [
           "subject",
           "body"
         ],
+        "search_results_key": "tickets",
+        "search_returned_key": "returned",
+        "search_total_matched_key": "total_matched",
+        "search_truncated_key": "truncated",
         "table": "tickets",
         "timestamp_columns": []
       },
@@ -455,6 +526,7 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": null,
@@ -469,10 +541,36 @@
         "literal_columns": {
           "status": "succeeded"
         },
+        "literal_response_fields": {
+          "idempotent_replay": false
+        },
         "path_argument": null,
         "query_argument": null,
-        "response_surface": null,
+        "response_projection": [
+          "refund_id",
+          "order_id",
+          "amount_cents",
+          "status",
+          "created_at",
+          "idempotent_replay"
+        ],
+        "response_surface": {
+          "always": [
+            "refund_id",
+            "order_id",
+            "amount_cents",
+            "status",
+            "created_at",
+            "idempotent_replay"
+          ],
+          "argument_conditional": {},
+          "data_conditional": []
+        },
         "search_columns": [],
+        "search_results_key": "results",
+        "search_returned_key": "returned",
+        "search_total_matched_key": "total_matched",
+        "search_truncated_key": "truncated",
         "table": "refunds",
         "timestamp_columns": [
           "created_at"
@@ -535,6 +633,7 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": null,
@@ -547,10 +646,26 @@
         "kind": "append_log",
         "limit_argument": null,
         "literal_columns": {},
+        "literal_response_fields": {},
         "path_argument": null,
         "query_argument": null,
-        "response_surface": null,
+        "response_projection": [
+          "audit_id",
+          "created_at"
+        ],
+        "response_surface": {
+          "always": [
+            "audit_id",
+            "created_at"
+          ],
+          "argument_conditional": {},
+          "data_conditional": []
+        },
         "search_columns": [],
+        "search_results_key": "results",
+        "search_returned_key": "returned",
+        "search_total_matched_key": "total_matched",
+        "search_truncated_key": "truncated",
         "table": "audit_log",
         "timestamp_columns": [
           "created_at"
@@ -606,6 +721,7 @@
         "content_argument": null,
         "derived_fields": {},
         "effects": [],
+        "element_projection": [],
         "embed": {},
         "embed_conditions": {},
         "exposes_clock_as": null,
@@ -620,10 +736,28 @@
         "literal_columns": {
           "queue": "support-queue"
         },
+        "literal_response_fields": {},
         "path_argument": null,
         "query_argument": null,
-        "response_surface": null,
+        "response_projection": [
+          "escalation_id",
+          "queue",
+          "created_at"
+        ],
+        "response_surface": {
+          "always": [
+            "escalation_id",
+            "queue",
+            "created_at"
+          ],
+          "argument_conditional": {},
+          "data_conditional": []
+        },
         "search_columns": [],
+        "search_results_key": "results",
+        "search_returned_key": "returned",
+        "search_total_matched_key": "total_matched",
+        "search_truncated_key": "truncated",
         "table": "escalations",
         "timestamp_columns": [
           "created_at"

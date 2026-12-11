@@ -318,6 +318,9 @@ def compile_incident(
             profile=profile,
             nl2vf_version=nl2vf_version,
             holdout_lock=lock,
+            # To the MANIFEST only. This used to reach `TaskData.description`, where Variant
+            # B4's answer-blind judge could read the failure mode in prose.
+            incident_title=bundle.title,
         )
     except SynthesisError as exc:
         return _uncompilable(

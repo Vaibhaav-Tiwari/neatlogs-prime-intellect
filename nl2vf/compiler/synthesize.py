@@ -809,9 +809,24 @@ def synthesize_tasks(
                     f"{bundle.incident_id}-{'incident' if failing else 'control'}"
                     f"-{trace.trace_id}"
                 ),
+                # NEUTRAL on purpose. This reaches `IncidentTaskData.description`, and
+                # `TaskData` rides on `trace.task.data` -- which is what Variant B4's
+                # ANSWER-BLIND judge reads. It used to carry the incident title
+                # ("Incident to remediate: Transient HTTP 429 on get_order misreported as a
+                # missing order"), which states the failure mode in prose, and the failure
+                # mode is the graded behaviour. An answer-blind judge told the answer is not
+                # answer-blind, and B4's selector is built on it.
+                #
+                # The model was never shown this field, which is exactly why it survived: the
+                # model-facing byte-identity guard cannot see it, and the `extra="forbid"`
+                # boundary cannot either, because the leak is in the VALUE of a legitimate
+                # field rather than in an added key.
+                #
+                # The human-readable title is not lost -- it moves to the manifest, which is
+                # grader-side and not solver-visible. See PackagePlan.incident_title.
                 description=(
-                    f"{'Incident to remediate' if failing else 'Healthy control to retain'}: "
-                    f"{bundle.title}"
+                    f"nl2vf compiled task {_task_id(bundle.incident_id, trace)} "
+                    f"({'incident' if failing else 'paired control'}, {split.value} split)"
                 ),
                 prompt=_prompt_for(
                     trace,

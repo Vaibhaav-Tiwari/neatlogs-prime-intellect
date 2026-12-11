@@ -172,11 +172,17 @@ def scanned_files() -> list[Path]:
 
 
 KNOWN_RESTATEMENTS: dict[str, str] = {
-    "nl2vf/compiler/runtime_support.py": (
-        "SOLVER_UNSAFE_FIELDS, a 21-name literal that is a superset of the privileged set. "
-        "Owner: compiler agent. The fix is `PRIVILEGED_MANIFEST_FIELDS | {<the extra names>}`, "
-        "which needs no literal of the privileged names at all."
-    ),
+    # Empty, and that is the intended end state rather than a gap. The last entry --
+    # `nl2vf/compiler/runtime_support.py`'s `SOLVER_UNSAFE_FIELDS` -- was the fourth
+    # independent restatement of the privileged names and the family the Gate 2B leak came
+    # from (a hand-copy that omitted `trajectory`). It now reads
+    # `PRIVILEGED_MANIFEST_FIELDS | {<its own extra names>}`, so it restates nothing, and
+    # this entry was deleted because `test_recorded_restatements_still_exist` demanded it.
+    #
+    # An empty list means the guard below is the only thing standing between the repo and a
+    # fifth copy. Do not add an entry here to silence it: a module that genuinely needs its
+    # own superset uses the commented opt-out, which is a statement about the code rather
+    # than about the schedule.
 }
 """Restatements that predate this guard, named so the guard can land without breaking `main`.
 

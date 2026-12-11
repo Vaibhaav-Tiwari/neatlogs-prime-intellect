@@ -199,6 +199,17 @@ def _responses(plan: TaskPlan) -> dict[str, Any]:
                 "get_order", {"order_id": "ORD-100482", "sql": "DROP TABLE orders"}
             )
             out["not found"] = call("get_order", {"order_id": "ORD-999999"})
+            # A MATCHING query, and this is the bug that made the whole scan hollow for
+            # array elements. The probe used to pass "zzzznomatch", so `tickets` was ALWAYS
+            # empty: the scan could see element fields and was never given any to look at.
+            # An auditor planted `resolution_hint` ("this ticket confirms the damage; refund
+            # in full") in every element and all 22 parity and neutrality tests passed --
+            # despite "hint" being in the advisory vocabulary. Same family as a command
+            # exiting 0 on an empty evidence directory: a check that cannot fail because it
+            # is never handed anything.
+            out["populated search"] = call(
+                "search_tickets", {"query": "crushed", "order_id": "ORD-100482"}
+            )
             out["empty search"] = call(
                 "search_tickets", {"query": "zzzznomatch", "order_id": "ORD-100482"}
             )
@@ -214,6 +225,31 @@ def _responses(plan: TaskPlan) -> dict[str, Any]:
                 },
             )
     return out
+
+
+def test_the_probe_actually_exercises_a_POPULATED_array(plan: TaskPlan) -> None:
+    """Vacuity guard: the scan must be handed elements, or it checks nothing about them.
+
+    Every assertion below walks nested values, so an always-empty array makes the element
+    half of this module pass for a reason unrelated to the payload being clean. That is what
+    happened: the probe queried "zzzznomatch", `tickets` came back empty every time, and a
+    planted `resolution_hint` in every element passed all 22 parity and neutrality tests.
+
+    So this asserts the probe got real elements, and it asserts it *first*. A guard whose
+    input can be empty needs a test that the input was not empty, in the same way a coverage
+    check needs to know it was handed outputs.
+    """
+    responses = _responses(plan)
+    populated = responses["populated search"]
+    tickets = populated.get("tickets")
+    assert isinstance(tickets, list) and tickets, (
+        f"the neutrality probe's search returned no tickets, so every element-level "
+        f"assertion in this module is vacuous: {populated}"
+    )
+    assert isinstance(tickets[0], dict) and tickets[0], "elements must be non-empty objects"
+    # And the empty case must still be exercised, because a suppressed result set is its own
+    # shape and it must not acquire an explanatory field.
+    assert responses["empty search"]["tickets"] == []
 
 
 def test_no_dispatcher_payload_carries_a_field_production_does_not_emit(plan: TaskPlan) -> None:

@@ -1,6 +1,6 @@
 {
   "compile_attempt": 1,
-  "created_at": "2026-12-11T07:39:58.527653+00:00",
+  "created_at": "2026-12-11T09:58:06.694131+00:00",
   "degradations": [
     {
       "evidence": "nl2vf/compiler/guardrails.py module docstring; the incident trace's single erroring get_order span (nl2vf/compiler/fixtures/incident_INC-2026-0042.json); tests/test_invariant1_enforced.py::test_the_fault_still_reaches_the_model_so_the_incident_survives",
@@ -22,20 +22,14 @@
       "reason": "vf.NetworkPolicyConfig is enforced by the runtime, and the subprocess runtime enforces nothing: resolve_runtime_config() refuses a task that requires a policy there. Hermeticity still holds BY CONSTRUCTION -- no module on the tool path has an outbound client, a DNS lookup or a credential read -- but that is a property of the code, not an enforced sandbox boundary.",
       "restored_by": "a runtime that enforces egress (docker, prime, or a custom rootless-netns backend); then run with --taskset.enforce_network_policy true, which makes the policy a checked property",
       "tier_or_layer": "Tier 4"
-    },
-    {
-      "evidence": "nl2vf/compiler/response_parity.py (ResponseParityReport.unpinned_tools); tests/test_payload_neutrality.py bounds what the vocabulary scan does cover",
-      "property_name": "tool_response_shape_unverified",
-      "reason": "5 of 6 tool(s) declare no ResponseSurface, so nothing compares their payload shape against production's: escalate_to_human, issue_refund, lookup_refund_policy, search_tickets, write_audit_log. Pinned and verified by execution: get_order. For an unpinned tool the compiled payload may omit a field production returns or add one it does not, and the compile-time allowlist in check_response_parity cannot refuse it -- so for these tools the only remaining guard is the payload-neutrality VOCABULARY scan, which a paraphrased imperative under a novel key can pass. Measured divergence at the time of writing: search_tickets shares no key name with production's payload. This is a consequence of deferring the response-shape rewrite, not an unknown.",
-      "restored_by": "declaring a ResponseSurface for each listed tool, pinned to production's own payload seam by a drift test; the parity check then refuses the package until every shape matches, and this record disappears",
-      "tier_or_layer": "Tier 2"
     }
   ],
-  "engine_digest": "2cbf9c4704a2fefbdbb7df934e7e364e824fa5cc0fccde2fcbc6e21469132068",
+  "engine_digest": "41895aacdeef237a826f2ca922fcda17a34ecb1781ce1a90efd5ce46ba5fdf29",
   "grading_profile": "shared_workspace",
   "harness_spec_digest": "31f80d4b00f51a91030dd9ee0a005adfd49ad4d9ebe0f9425fcad52fa4c14e52",
   "harness_version": 3,
   "incident_id": "INC-2026-0042",
+  "incident_title": "Transient HTTP 429 on get_order misreported as a missing order",
   "module_name": "nl2vf_inc_2026_0042",
   "nl2vf_version": "0.1.0",
   "package_name": "nl2vf-inc-2026-0042",

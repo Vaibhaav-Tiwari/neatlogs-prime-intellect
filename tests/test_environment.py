@@ -14,31 +14,69 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _integration_test_count() -> int:
+    """How many tests ``test_compiled_taskset_vf.py`` actually defines, counted not quoted.
+
+    The docstrings here used to say "19" in three places and the suite had grown to 21. A
+    hardcoded count in prose is a fact with no owner: it is right when written and silently
+    wrong afterwards, and someone outside this file had to notice. Counting it makes the
+    number self-maintaining, and the assertion below then has something real to compare.
+    """
+    import ast
+
+    source = (REPO_ROOT / "tests" / "test_compiled_taskset_vf.py").read_text(encoding="utf-8")
+    return sum(
+        1
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+    )
+
+
 def test_the_integration_suite_can_actually_run() -> None:
     """FAIL -- not skip -- if ``verifiers`` is missing from a synced environment.
 
-    ``tests/test_compiled_taskset_vf.py`` holds the 19 tests that prove an emitted package
-    is a working ``verifiers`` v1 taskset rather than a plausible-looking directory. It
-    guards itself with ``importorskip``, which is right for robustness and wrong as the only
-    signal: a skipped suite and a passing suite look identical in a summary line, and that is
+    ``tests/test_compiled_taskset_vf.py`` holds the tests that prove an emitted package is a
+    working ``verifiers`` v1 taskset rather than a plausible-looking directory. It guards
+    itself with ``importorskip``, which is right for robustness and wrong as the only signal:
+    a skipped suite and a passing suite look identical in a summary line, and that is
     precisely how a green run can mean nothing.
 
-    ``verifiers`` is in ``[tool.uv] default-groups``, so a plain ``uv sync --locked``
-    installs it and this test passes. If it is ever missing, this goes RED rather than
-    letting 19 tests evaporate -- which also makes CI fail when the integration suite was
-    never executed, without needing any change to the workflow file.
+    ``verifiers`` is declared as a PEP 735 **group** in ``[tool.uv] default-groups``, not as
+    an optional extra, and that distinction is the reason this is CI-enforced: an extra never
+    installs under a bare ``uv sync --locked`` -- which is what CI runs -- whereas a group
+    does. So the byte-identical-prompt guarantee and the rest of the glue suite execute on
+    every PR rather than skipping quietly. If ``verifiers`` ever goes missing this goes RED
+    rather than letting the suite evaporate, and it does so without needing any change to the
+    workflow file, which a worker cannot edit anyway.
     """
     pytest.importorskip  # noqa: B018 - referenced in the docstring above, not called here
+    count = _integration_test_count()
     try:
         import verifiers.v1  # noqa: F401
     except ImportError as exc:  # pragma: no cover - the whole point is that this is red
         pytest.fail(
-            f"`verifiers` is not importable, so the 19 integration tests in "
+            f"`verifiers` is not importable, so the {count} integration tests in "
             f"tests/test_compiled_taskset_vf.py would SILENTLY SKIP ({exc}). It is declared "
             f"in [dependency-groups] verifiers and listed in [tool.uv] default-groups, so "
             f"`uv sync --locked` installs it. This test fails loudly rather than letting a "
             f"run look green with the hard half of the suite missing."
         )
+
+
+def test_the_integration_suite_has_not_quietly_shrunk() -> None:
+    """A floor on the suite's size, so deletion is a decision rather than an accident.
+
+    Not an exact equality: that would turn every legitimate addition into a failing test and
+    train people to bump the number without reading it, which is how the stale "19" survived.
+    A floor catches the case that matters -- tests disappearing -- while additions pass.
+    """
+    count = _integration_test_count()
+    assert count >= 21, (
+        f"tests/test_compiled_taskset_vf.py defines {count} tests, fewer than the 21 recorded "
+        f"when this floor was set. Tests that prove an emitted package really loads under "
+        f"`verifiers` should not vanish silently; if the removal is intended, lower the floor "
+        f"in the same commit so it is visible in review."
+    )
 
 
 def test_nothing_in_the_repository_imports_autogen() -> None:

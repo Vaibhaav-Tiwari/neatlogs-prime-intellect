@@ -658,6 +658,35 @@ def test_the_committed_package_was_compiled_against_the_harness_on_disk() -> Non
         )
 
 
+def _major(version: str) -> str:
+    """The major component of a ``schema_version``, e.g. ``"1.4.0"`` -> ``"1"``."""
+    return version.split(".", 1)[0]
+
+
+def _comparable(raw: str) -> dict:
+    """A bundle as a dict with every nested ``schema_version`` reduced to its MAJOR part.
+
+    Normalising only that one field, and only to its major component, is what keeps this
+    test's own stated purpose intact -- see the caller's docstring for why that purpose was
+    quietly self-defeating before.
+    """
+    payload = IncidentBundle.model_validate_json(raw).model_dump(mode="json")
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            version = node.get("schema_version")
+            if isinstance(version, str):
+                node["schema_version"] = _major(version)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(payload)
+    return payload
+
+
 def test_committed_fixture_bundles_match_the_module(tmp_path: Path) -> None:
     """The committed JSON is what the documented `nl2vf compile` reads; drift must fail.
 
@@ -670,6 +699,19 @@ def test_committed_fixture_bundles_match_the_module(tmp_path: Path) -> None:
     and stops the test meaning anything. Model equality still catches the drift this test
     exists for (a changed id, a dropped span, an altered payload) while tolerating a field
     being added that neither file sets.
+
+    **And `schema_version` is normalised to its major component, because the mitigation above
+    did not cover the version bump that accompanies every additive change.** A new field is
+    tolerated by model equality; the ``SCHEMA_VERSION`` bump that ships with it is not,
+    because that is a recorded field whose *value* differs on every nested node. So this test
+    failed on each additive contract change, and the cheapest repair each time was to
+    regenerate the fixtures -- precisely the reflex the model comparison exists to prevent.
+    The guard defeated itself on a schedule. Normalising the minor and patch components fixes
+    that at the cause; regenerating would have treated the symptom and repeated next bump.
+
+    A **major** bump still fails, and should: within a major version the serialized shape is
+    compatible, so a fixture recorded under 1.3.0 still means what it meant under 1.4.0. A
+    2.x bump is a different claim about the data and the fixture genuinely needs rebuilding.
 
     The holdout lock is the exception and is compared byte-for-byte: its SHA-256 digest over
     the frozen split is the whole point of the file, so a byte difference there is exactly
@@ -685,12 +727,95 @@ def test_committed_fixture_bundles_match_the_module(tmp_path: Path) -> None:
             assert committed.read_text(encoding="utf-8") == regenerated.read_text(
                 encoding="utf-8"
             ), "the holdout lock is digest-checked, so it must match byte for byte"
-        else:
-            assert IncidentBundle.model_validate_json(
-                committed.read_text(encoding="utf-8")
-            ) == IncidentBundle.model_validate_json(
-                regenerated.read_text(encoding="utf-8")
-            ), f"{committed.name} drifted from nl2vf.compiler.fixtures"
+            continue
+
+        committed_raw = committed.read_text(encoding="utf-8")
+        regenerated_raw = regenerated.read_text(encoding="utf-8")
+        committed_major = _major(
+            IncidentBundle.model_validate_json(committed_raw).schema_version
+        )
+        current_major = _major(
+            IncidentBundle.model_validate_json(regenerated_raw).schema_version
+        )
+        assert committed_major == current_major, (
+            f"{committed.name} was recorded under schema major version {committed_major} and "
+            f"the contracts are now {current_major}. A major bump is a different claim about "
+            f"the data, so the fixture does need rebuilding: run "
+            f"`python -m nl2vf.compiler.fixtures`."
+        )
+        assert _comparable(committed_raw) == _comparable(regenerated_raw), (
+            f"{committed.name} drifted from nl2vf.compiler.fixtures. `schema_version` is "
+            f"normalised to its major component, so this is a REAL difference -- a changed "
+            f"id, a dropped span, an altered payload -- and not a version bump. Do not "
+            f"regenerate to make it pass without reading the diff."
+        )
+
+
+def test_the_fixture_comparison_still_catches_real_drift(tmp_path: Path) -> None:
+    """Normalising `schema_version` must not blind the guard to what it exists for.
+
+    A tolerance added to stop spurious failures is only safe if the real failures still land,
+    so this mutates a regenerated bundle in three ways the test must catch -- and checks that
+    a pure minor-version bump is tolerated, which is the case that was breaking it.
+    """
+    import json
+
+    written = write_fixture_artifacts(tmp_path)
+    bundle_path = next(p for p in written if p.name.startswith("incident_"))
+    raw = bundle_path.read_text(encoding="utf-8")
+    baseline = _comparable(raw)
+
+    payload = json.loads(raw)
+    # A minor bump everywhere: must be TOLERATED (this is the case that self-defeated).
+    def bump(node: object) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("schema_version"), str):
+                node["schema_version"] = "1.99.7"
+            for value in node.values():
+                bump(value)
+        elif isinstance(node, list):
+            for item in node:
+                bump(item)
+
+    bumped = json.loads(raw)
+    bump(bumped)
+    assert _comparable(json.dumps(bumped)) == baseline, (
+        "a pure minor/patch version bump must not register as drift"
+    )
+
+    # The EXACT reported scenario: the committed fixture recorded under 1.3.0 while the
+    # contracts have moved to 1.4.0, so the two sides differ asymmetrically on five nested
+    # nodes. This is what was failing, and tolerating it is the whole fix.
+    def set_version(node: object, version: str) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("schema_version"), str):
+                node["schema_version"] = version
+            for value in node.values():
+                set_version(value, version)
+        elif isinstance(node, list):
+            for item in node:
+                set_version(item, version)
+
+    old_side, new_side = json.loads(raw), json.loads(raw)
+    set_version(old_side, "1.3.0")
+    set_version(new_side, "1.4.0")
+    assert _comparable(json.dumps(old_side)) == _comparable(json.dumps(new_side)), (
+        "a committed fixture at 1.3.0 must still match a regeneration at 1.4.0; this is the "
+        "asymmetry that failed on every additive contract change"
+    )
+
+    # A changed id: must be CAUGHT.
+    changed = json.loads(raw)
+    changed["incident_id"] = "INC-9999-9999"
+    assert _comparable(json.dumps(changed)) != baseline, "a changed incident id must be drift"
+
+    # A dropped trace: must be CAUGHT.
+    dropped = json.loads(raw)
+    dropped["control_traces"] = dropped["control_traces"][:-1]
+    assert _comparable(json.dumps(dropped)) != baseline, "a dropped trace must be drift"
+
+    # A major bump: must be CAUGHT by the major-version assertion in the test above.
+    assert _major("2.0.0") != _major(payload["schema_version"])
 
 
 def test_committed_bundles_are_valid_incident_bundles() -> None:

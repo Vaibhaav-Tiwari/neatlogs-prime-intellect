@@ -24,9 +24,6 @@ Properties NOT enforced under this profile:
   - tier4_network_isolation (Tier 4) -- restored by: a runtime that enforces egress (docker,
       prime, or a custom rootless-netns backend); then run with --taskset.enforce_network_policy
       true, which makes the policy a checked property
-  - tool_response_shape_unverified (Tier 2) -- restored by: declaring a ResponseSurface for each
-      listed tool, pinned to production's own payload seam by a drift test; the parity check
-      then refuses the package until every shape matches, and this record disappears
 
 Behaviour lives in `nl2vf.compiler.runtime_support`, which interprets `plans/*.json` and
 `verifier/*.json`. `plans/` is solver-visible; `verifier/` is withheld and never declared in

@@ -247,6 +247,8 @@ def dispatch(
         payload = _service_error("world_error", str(exc))
 
     errored = "error" in payload
+    if not errored:
+        payload = _shape_response(contract.binding, payload)
     if outcome.applied and outcome.step is not None and not errored:
         payload = apply_payload_fault(outcome.step, payload)
 
@@ -331,6 +333,28 @@ def _read_one(
     return _jsonable(row)
 
 
+def _shape_response(
+    binding: ToolBinding, payload: dict[str, JsonValue]
+) -> dict[str, JsonValue]:
+    """Add the constant fields production always carries, then project to its key set.
+
+    Applied after the world executes and **before** any Tier 1 payload fault, because a
+    recorded fault degraded production's shape -- truncating or emptying what production
+    returned, not what an intermediate projection happened to hold.
+
+    Projection is last and is a restriction, never an addition: a key that is legitimately
+    absent (a conditional field whose gate is closed) stays absent rather than appearing as
+    null, which is the distinction that made `refunds: null` wrong.
+    """
+    shaped = dict(payload)
+    for key, value in binding.literal_response_fields.items():
+        shaped.setdefault(key, value)
+    if binding.response_projection:
+        allowed = set(binding.response_projection)
+        shaped = {key: value for key, value in shaped.items() if key in allowed}
+    return shaped
+
+
 def _gate_open(argument: str | None, arguments: dict[str, Any]) -> bool:
     """Whether a conditional response field's gating argument is satisfied.
 
@@ -391,13 +415,39 @@ def _search(binding: ToolBinding, arguments: dict[str, Any], world: World) -> di
         like=dict.fromkeys(binding.search_columns, query) if query else None,
         limit=int(limit) if isinstance(limit, int) else None,
     )
+    # `total_matched` counts what matched BEFORE the limit, because a paginating service
+    # knows its own count -- that is what makes truncation distinguishable from absence, and
+    # it is the distinction the whole incident class turns on.
+    matched = world.select(
+        binding.table,
+        where=where or None,
+        like=dict.fromkeys(binding.search_columns, query) if query else None,
+    )
     payload: dict[str, JsonValue] = {
-        "results": [_jsonable(row) for row in rows],
-        "count": len(rows),
-        "query": query,
+        binding.search_results_key: [
+            _jsonable(_project_element(binding, row)) for row in rows
+        ],
+        binding.search_returned_key: len(rows),
+        binding.search_total_matched_key: len(matched),
+        binding.search_truncated_key: len(rows) < len(matched),
     }
+    # No echo of the agent's own `query`. Production does not return it, and handing an agent
+    # its own input back is a field its production counterpart never sees.
     _attach_clock(binding, arguments, payload, world)
     return payload
+
+
+def _project_element(binding: ToolBinding, row: dict[str, Any]) -> dict[str, Any]:
+    """Restrict one result row to the keys production's element carries.
+
+    Searching ON a column and RETURNING it are different decisions, and conflating them is
+    how the ticket `body` leaked: production matches relevance against subject and body, then
+    returns five keys without the body. The compiled tool must do both halves the same way.
+    """
+    if not binding.element_projection:
+        return dict(row)
+    allowed = set(binding.element_projection)
+    return {key: value for key, value in row.items() if key in allowed}
 
 
 def _attach_clock(
