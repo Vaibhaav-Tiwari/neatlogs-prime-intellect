@@ -222,6 +222,28 @@ def ensure_checkout(root: Path, *, allow_clone: bool = True) -> Path:
             f"benchmark checkout {root} is at {head}, expected pinned {BENCHMARK_COMMIT}; "
             f"the declared subset rule is only meaningful at the pinned commit"
         )
+
+    # A matching HEAD is not the same as a pristine tree, and the difference is a
+    # corpus-integrity problem larger than any single leak: the pin would certify the
+    # suite as upstream while episodes scored against a locally modified copy. Measured:
+    # a run that reached the checkout wrote its solution into
+    # `tree-building/tree_building.py` (no test or .meta file, but the hole is the same).
+    dirty = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain"],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    ).stdout.strip()
+    if dirty:
+        entries = dirty.splitlines()
+        raise BenchmarkError(
+            f"benchmark checkout {root} is at the pinned commit but its working tree has "
+            f"been MODIFIED, so it no longer matches upstream "
+            f"@{BENCHMARK_COMMIT[:8]} and nothing scored against it can be trusted. "
+            f"Restore with `git -C {root} checkout -- . && git -C {root} clean -fd`, then "
+            f"re-run. {len(entries)} change(s): " + "; ".join(entries[:5])
+        )
     return root
 
 
@@ -365,6 +387,60 @@ def checkout_sealed(checkout: Path) -> Iterator[None]:
         yield
     finally:
         checkout.chmod(stat.S_IMODE(original))
+
+
+def suite_fingerprint(task: BenchmarkTask) -> frozenset[str]:
+    """Distinctive lines of this exercise's grading suite, for content-based detection.
+
+    Path-based detection has a blind spot that content-based detection does not: a suite
+    read from *any other* location is invisible to it. A stale copy of a workspace, a
+    tarball, a second clone -- all defeat a path substring match, and the same failure
+    shape was found in the compiler's withheld-placement check (a content scan bound to one
+    directory plus a filename scan covering one name). **Match on what a grading suite IS,
+    not where it lives.**
+
+    Boilerplate (imports, the ``unittest.TestCase`` header, comments) and short lines are
+    dropped: they are shared across every exercise and would match anything.
+    """
+    body = "\n".join(
+        (task.source_dir / name).read_text(encoding="utf-8", errors="replace")
+        for name in task.test_files
+    )
+    return frozenset(_distinctive_lines(body))
+
+
+_LINE_NUMBER_PREFIX = re.compile(r"^\s*\d+\t")
+_BOILERPLATE = re.compile(
+    '|'.join(
+        [
+            r'^import ',
+            r'^from __future__',
+            r'^class \w+\(unittest',
+            r'^if __name__',
+            r'^#',
+            '^' + chr(34) * 3,
+            '^' + chr(39) * 3,
+            r'^$',
+        ]
+    )
+)
+MIN_FINGERPRINT_LINE = 20
+"""Shorter lines are idiom, not identity (``return result``, ``pass``, ``self.x = x``)."""
+
+
+def _distinctive_lines(text: str) -> set[str]:
+    """Normalize text to the set of lines that could identify a particular file.
+
+    Strips ``N<TAB>`` line-number prefixes, so a file dumped by a ``Read`` tool -- which
+    renders them -- still matches the file itself.
+    """
+    out: set[str] = set()
+    for raw in text.splitlines():
+        line = _LINE_NUMBER_PREFIX.sub("", raw).strip()
+        if len(line) < MIN_FINGERPRINT_LINE or _BOILERPLATE.match(line):
+            continue
+        out.add(line)
+    return out
 
 
 def collect_solution(task: BenchmarkTask, workspace: Path) -> dict[str, str]:

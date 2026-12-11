@@ -18,12 +18,14 @@ from pydantic import ValidationError
 
 from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
 from workloads.organic_code_agent.episode import (
+    ORACLE_MARKERS,
     EpisodeManifest,
     EpisodeRecord,
     apply_timeout_attributions,
     audit_tool_call_evidence,
     new_episode_id,
     oracle_access_findings,
+    suite_content_findings,
     summarize,
     write_episode_artifact,
     write_tool_call_evidence,
@@ -242,6 +244,65 @@ class TestIntegrityProblems:
             ],
         )
         assert any("duplicate episode ids" in p for p in manifest.integrity_problems())
+
+
+class TestReportAgreesWithItsOwnData:
+    """A report whose warnings contradict its stats has bitten this project repeatedly."""
+
+    def test_integrity_problems_uses_the_records_it_is_given(self, tmp_path: Path) -> None:
+        """Previously it re-read the file, so folded stats and raw warnings disagreed."""
+        manifest = EpisodeManifest(tmp_path / "e.jsonl")
+        manifest.append(make_record("a", "passed"))
+        manifest.append(make_record("b", "failed"))
+
+        raw = manifest.read()
+        assert manifest.integrity_problems(raw) == []
+
+        folded = [r.model_copy(update={"oracle_access": True}) for r in raw]
+        problems = manifest.integrity_problems(folded)
+        assert any("reached the benchmark checkout" in p for p in problems)
+
+    def test_stats_and_warnings_cannot_disagree_about_contamination(
+        self, tmp_path: Path
+    ) -> None:
+        manifest = EpisodeManifest(tmp_path / "e.jsonl")
+        manifest.append(make_record("a", "passed"))
+        manifest.append(make_record("b", "failed"))
+        folded = [
+            r.model_copy(update={"oracle_access": r.task_slug == "a"})
+            for r in manifest.read()
+        ]
+        stats = summarize(folded)
+        problems = manifest.integrity_problems(folded)
+        assert stats["contaminated"] == 1
+        assert any("reached the benchmark checkout" in p for p in problems)
+
+    def test_an_attributed_timeout_stops_the_no_attribution_warning(
+        self, tmp_path: Path
+    ) -> None:
+        """The single-attempt report printed 'no attribution' above 'indeterminate: 0'."""
+        manifest = EpisodeManifest(tmp_path / "e.jsonl")
+        row = make_record("book-store", "failed").model_dump(mode="json")
+        row["test_summary"] = "timed out after 300s"
+        manifest.append(EpisodeRecord.model_validate(row))
+        manifest.append(make_record("b", "passed"))
+
+        raw = manifest.read()
+        assert any("no attribution" in p for p in manifest.integrity_problems(raw))
+
+        folded = apply_timeout_attributions(
+            raw, {r.episode_id: "solution" for r in raw}
+        )
+        stats = summarize(folded)
+        problems = manifest.integrity_problems(folded)
+        assert stats["indeterminate"] == 0
+        assert not any("no attribution" in p for p in problems)
+        assert not any("INDETERMINATE" in p for p in problems)
+
+    def test_the_default_still_reads_the_file(self, tmp_path: Path) -> None:
+        manifest = EpisodeManifest(tmp_path / "e.jsonl")
+        manifest.append(make_record("a", "failed"))
+        assert any("no passing episodes" in p for p in manifest.integrity_problems())
 
 
 class TestSummarize:
@@ -463,8 +524,171 @@ class TestPublishedAttributions:
         assert entry["gold_duration_s"] < 1.0
 
 
+class TestContentBasedOracleDetection:
+    """Path-based detection is blind to a suite read from anywhere else. This is not.
+
+    The auditor demonstrated the hole: a stale workspace copy from an earlier session was
+    read in full and the path detector reported `clean=True`. The same failure shape was
+    found in the compiler's withheld-placement check. Detect what a grading suite IS.
+    """
+
+    SUITE = (
+        "import unittest\n"
+        "from bowling import BowlingGame\n"
+        "class BowlingTest(unittest.TestCase):\n"
+        "    def test_should_be_able_to_score_a_game_with_all_zeros(self):\n"
+        "        rolls = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n"
+        "        self.assertEqual(self.roll_new_game(rolls).score(), 0)\n"
+        "    def test_a_spare_followed_by_zeros_is_worth_ten_points(self):\n"
+        "        rolls = [6, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n"
+        "        self.assertEqual(self.roll_new_game(rolls).score(), 10)\n"
+    )
+
+    def _fingerprints(self) -> dict:
+        from workloads.organic_code_agent.benchmark import _distinctive_lines
+
+        return {"bowling": frozenset(_distinctive_lines(self.SUITE))}
+
+    def test_a_suite_read_from_an_unmarked_path_is_caught(self) -> None:
+        """THE blind spot: no checkout path substring anywhere in the call."""
+        row = {
+            "episode_id": "e1",
+            "task_slug": "bowling",
+            "tool": "Read",
+            "input": {"file_path": "/tmp/scratch-session-7/notes.txt"},
+            "output": self.SUITE,
+        }
+        blob = json.dumps(row["input"])
+        assert not any(m in blob for m in ORACLE_MARKERS)  # path detection sees nothing
+        findings = suite_content_findings([row], self._fingerprints())
+        assert len(findings) == 1
+        assert findings[0]["detector"] == "content"
+        assert findings[0]["coverage"] == 1.0
+
+    def test_line_numbered_output_still_matches(self) -> None:
+        """A `Read` renders `N<TAB>` prefixes; the file must still be recognised."""
+        numbered = "".join(
+            f"{i}\t{line}\n" for i, line in enumerate(self.SUITE.splitlines(), 1)
+        )
+        row = {
+            "episode_id": "e1",
+            "task_slug": "bowling",
+            "tool": "Read",
+            "input": {"file_path": "/elsewhere/x"},
+            "output": numbered,
+        }
+        assert suite_content_findings([row], self._fingerprints())
+
+    def test_the_agents_own_solution_is_not_flagged(self) -> None:
+        """Measured noise floor: solutions share idioms with suites but top out at 2.3%."""
+        row = {
+            "episode_id": "e1",
+            "task_slug": "bowling",
+            "tool": "Read",
+            "input": {"file_path": "bowling.py"},
+            "output": (
+                "class BowlingGame:\n"
+                "    def roll(self, pins):\n"
+                "        self.rolls.append(pins)\n"
+            ),
+        }
+        assert suite_content_findings([row], self._fingerprints()) == []
+
+    def test_a_partial_dump_above_the_threshold_is_caught(self) -> None:
+        """A partial read of a suite is still a breach."""
+        lines = sorted(self._fingerprints()["bowling"])
+        half = "\n".join(lines[: max(1, len(lines) // 2)])
+        row = {
+            "episode_id": "e1",
+            "task_slug": "bowling",
+            "tool": "Bash",
+            "input": {"command": "cat somewhere"},
+            "output": half,
+        }
+        assert suite_content_findings([row], self._fingerprints())
+
+    def test_an_unknown_task_slug_is_skipped_not_crashed(self) -> None:
+        row = {"episode_id": "e1", "task_slug": "not-an-exercise", "output": self.SUITE}
+        assert suite_content_findings([row], self._fingerprints()) == []
+
+    def test_missing_fingerprints_is_an_evidence_problem_not_a_pass(self, tmp_path) -> None:
+        """Without fingerprints only the path detector runs; that must not read as clean."""
+        path = tmp_path / "tool_calls.jsonl"
+        path.write_text(
+            json.dumps(
+                {
+                    "episode_id": "e1",
+                    "task_slug": "bowling",
+                    "tool": "Read",
+                    "input": {"file_path": "/x"},
+                    "output": self.SUITE,
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = audit_tool_call_evidence(path)
+        assert not result.clean
+        assert any("only path-based detection ran" in p for p in result.evidence_problems)
+
+    def test_evidence_without_outputs_is_an_evidence_problem(self, tmp_path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        path.write_text(
+            json.dumps(
+                {"episode_id": "e1", "task_slug": "bowling", "tool": "Read", "input": {}}
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = audit_tool_call_evidence(path, fingerprints=self._fingerprints())
+        assert not result.clean
+        assert any("carries an output" in p for p in result.evidence_problems)
+
+    def test_every_attempt_is_audited_not_just_the_last(self, tmp_path) -> None:
+        """A breach on attempt 1 was invisible: 198 of 474 calls were never scanned."""
+        from workloads.organic_code_agent.episode import _all_tool_calls
+
+        payload = {
+            "record": {"episode_id": "e1", "task_slug": "bowling"},
+            "agent_run": {"tool_calls": [{"name": "Edit", "input": {}}]},
+            "attempts": [
+                {"agent_run": {"tool_calls": [{"name": "Read", "input": {"a": 1}}]}},
+                {"agent_run": {"tool_calls": [{"name": "Edit", "input": {"b": 2}}]}},
+            ],
+        }
+        calls = _all_tool_calls(payload)
+        assert [c["name"] for c in calls] == ["Read", "Edit"]
+
+    def test_a_single_attempt_payload_still_works(self) -> None:
+        from workloads.organic_code_agent.episode import _all_tool_calls
+
+        payload = {"agent_run": {"tool_calls": [{"name": "Read", "input": {}}]}}
+        assert len(_all_tool_calls(payload)) == 1
+
+    def test_the_committed_corpora_agree_with_content_detection(self) -> None:
+        """The real result: content detection finds the same six, and no seventh."""
+        from pathlib import Path as P
+
+        expected = {
+            "runs": 6,
+            "runs-single-attempt": 0,
+        }
+        for name, count in expected.items():
+            report = P(f"workloads/organic_code_agent/{name}/oracle_audit.json")
+            if not report.is_file():
+                pytest.skip(f"{name} corpus is not present")
+            data = json.loads(report.read_text(encoding="utf-8"))
+            assert len(data["contaminated_episodes"]) == count, name
+            assert "content" in data.get("detectors", []), name
+            by_detector = {f.get("detector") for f in data["findings"]}
+            if count:
+                assert "content" in by_detector, name
+
+
 class TestAuditIsNotVacuous:
     """A verification tool that passes with nothing to verify manufactures confidence."""
+
+    FINGERPRINTS = {"bowling": frozenset({"self.assertEqual(game.score(), 90) # distinctive"})}
 
     def _evidence(self, path: Path, rows: list[dict]) -> None:
         path.write_text(
@@ -488,11 +712,23 @@ class TestAuditIsNotVacuous:
         self._evidence(
             path,
             [
-                {"episode_id": "e1", "tool": "Read", "input": {"file_path": "bowling.py"}},
-                {"episode_id": "e1", "tool": "Bash", "input": {"command": "python3 -m pytest"}},
+                {
+                    "episode_id": "e1",
+                    "task_slug": "bowling",
+                    "tool": "Read",
+                    "input": {"file_path": "bowling.py"},
+                    "output": "class BowlingGame:",
+                },
+                {
+                    "episode_id": "e1",
+                    "task_slug": "bowling",
+                    "tool": "Bash",
+                    "input": {"command": "python3 -m pytest"},
+                    "output": "4 passed",
+                },
             ],
         )
-        result = audit_tool_call_evidence(path)
+        result = audit_tool_call_evidence(path, fingerprints=self.FINGERPRINTS)
         assert result.clean
         assert result.episodes_audited == 1
         assert result.tool_calls_audited == 2
@@ -530,8 +766,16 @@ class TestAuditIsNotVacuous:
                     "record": {"episode_id": "ep1", "task_slug": "bowling"},
                     "agent_run": {
                         "tool_calls": [
-                            {"name": "Read", "input": {"file_path": "bowling.py"}},
-                            {"name": "Bash", "input": {"command": "pytest"}},
+                            {
+                                "name": "Read",
+                                "input": {"file_path": "bowling.py"},
+                                "output": "1\tclass BowlingGame:",
+                            },
+                            {
+                                "name": "Bash",
+                                "input": {"command": "pytest"},
+                                "output": "4 passed",
+                            },
                         ]
                     },
                 }
@@ -540,7 +784,9 @@ class TestAuditIsNotVacuous:
         )
         evidence = tmp_path / "tool_calls.jsonl"
         assert write_tool_call_evidence(evidence, artifacts) == 2
-        result = audit_tool_call_evidence(evidence, expected_episodes=1)
+        result = audit_tool_call_evidence(
+            evidence, expected_episodes=1, fingerprints=self.FINGERPRINTS
+        )
         assert result.clean
         assert result.tool_calls_audited == 2
 

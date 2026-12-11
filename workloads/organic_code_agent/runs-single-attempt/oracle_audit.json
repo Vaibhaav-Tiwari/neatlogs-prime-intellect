@@ -1,6 +1,11 @@
 {
   "clean": true,
   "contaminated_episodes": [],
+  "content_coverage_threshold": 0.15,
+  "detectors": [
+    "path",
+    "content"
+  ],
   "episodes_audited": 34,
   "evidence": "workloads/organic_code_agent/runs-single-attempt/tool_calls.jsonl",
   "evidence_problems": [],

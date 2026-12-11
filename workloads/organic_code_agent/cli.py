@@ -33,6 +33,7 @@ from .config import (
     neatlogs_ingest_key,
 )
 from .episode import (
+    ORACLE_CONTENT_COVERAGE,
     EpisodeManifest,
     apply_timeout_attributions,
     audit_tool_call_evidence,
@@ -324,6 +325,10 @@ def audit(
         Path | None,
         typer.Option(help="Regenerate the evidence from this per-episode artifact directory."),
     ] = None,
+    checkout: Annotated[
+        Path,
+        typer.Option(help="Benchmark checkout, for the content detector's fingerprints."),
+    ] = DEFAULT_CHECKOUT,
 ) -> None:
     """Audit recorded tool calls for any reach toward the benchmark's reference solutions.
 
@@ -334,7 +339,10 @@ def audit(
         rows = write_tool_call_evidence(evidence, rebuild_from)
         console.print(f"rebuilt {evidence} with {rows} tool call(s) from {rebuild_from}")
 
-    result = audit_tool_call_evidence(evidence, expected_episodes=expect_episodes)
+    fingerprints = _suite_fingerprints(checkout)
+    result = audit_tool_call_evidence(
+        evidence, expected_episodes=expect_episodes, fingerprints=fingerprints
+    )
 
     # Written next to the evidence so the audit's verdict is part of the deliverable
     # rather than something a reader has to re-derive.
@@ -343,6 +351,8 @@ def audit(
         json.dumps(
             {
                 "evidence": str(evidence),
+                "detectors": ["path", "content"] if fingerprints else ["path"],
+                "content_coverage_threshold": ORACLE_CONTENT_COVERAGE,
                 "episodes_audited": result.episodes_audited,
                 "tool_calls_audited": result.tool_calls_audited,
                 "clean": result.clean,
@@ -462,6 +472,16 @@ def attribute_timeouts(
     out = Path(manifest).parent / "timeout_attribution.json"
     out.write_text(json.dumps({"results": results}, indent=2, sort_keys=True), encoding="utf-8")
     console.print(f"report -> {out}")
+
+
+def _suite_fingerprints(checkout: Path) -> dict[str, frozenset[str]]:
+    """Per-exercise grading-suite fingerprints, for path-independent detection."""
+    try:
+        root = bench.ensure_checkout(checkout, allow_clone=False)
+    except bench.BenchmarkError as exc:
+        console.print(f"[yellow]content detection unavailable:[/yellow] {exc}")
+        return {}
+    return {t.slug: bench.suite_fingerprint(t) for t in bench.discover(root)}
 
 
 def _recorded_solution(artifact: Path, task: bench.BenchmarkTask, root: Path) -> dict[str, str]:
@@ -654,7 +674,8 @@ def _report(manifest_path: Path, *, fail_on_unverified: bool) -> None:
     records = _load_records(manifest_path)
     stats = summarize(records)
     console.print_json(json.dumps(stats, indent=2, sort_keys=True))
-    problems = EpisodeManifest(manifest_path).integrity_problems()
+    # The SAME folded records the stats came from, so the two can never contradict.
+    problems = EpisodeManifest(manifest_path).integrity_problems(records)
     if problems:
         console.print("[yellow]integrity problems:[/yellow]")
         for problem in problems:

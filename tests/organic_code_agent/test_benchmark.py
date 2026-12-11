@@ -499,6 +499,87 @@ class TestCheckoutSealing:
         assert result.passed
 
 
+class TestCheckoutMustBePristine:
+    """A matching HEAD is not a pristine tree, and the difference corrupts a corpus."""
+
+    def _repo(self, path: Path) -> None:
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(path),
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+        }
+        path.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", str(path)], check=True, env=env)
+        (path / "suite_test.py").write_text("assert True", encoding="utf-8")
+        subprocess.run(["git", "-C", str(path), "add", "."], check=True, env=env)
+        subprocess.run(["git", "-C", str(path), "commit", "-qm", "c"], check=True, env=env)
+
+    def test_a_modified_tree_is_refused_even_at_the_right_commit(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Measured: a leaked run wrote its solution into the pinned checkout."""
+        repo = tmp_path / "co"
+        self._repo(repo)
+        head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        monkeypatch.setattr(bench, "BENCHMARK_COMMIT", head)
+
+        assert bench.ensure_checkout(repo) == repo  # pristine: fine
+
+        (repo / "suite_test.py").write_text("assert False  # tampered", encoding="utf-8")
+        with pytest.raises(bench.BenchmarkError, match="has been MODIFIED"):
+            bench.ensure_checkout(repo)
+
+    def test_an_untracked_file_also_counts_as_modified(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = tmp_path / "co"
+        self._repo(repo)
+        head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        monkeypatch.setattr(bench, "BENCHMARK_COMMIT", head)
+        (repo / "__pycache__").mkdir()
+        (repo / "__pycache__" / "x.pyc").write_text("x", encoding="utf-8")
+        with pytest.raises(bench.BenchmarkError, match="has been MODIFIED"):
+            bench.ensure_checkout(repo)
+
+    def test_the_error_says_how_to_restore_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        repo = tmp_path / "co"
+        self._repo(repo)
+        head = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        monkeypatch.setattr(bench, "BENCHMARK_COMMIT", head)
+        (repo / "suite_test.py").write_text("tampered", encoding="utf-8")
+        with pytest.raises(bench.BenchmarkError) as excinfo:
+            bench.ensure_checkout(repo)
+        assert "checkout --" in str(excinfo.value)
+        assert "clean -fd" in str(excinfo.value)
+
+    def test_the_real_checkout_is_pristine(self) -> None:
+        """Regression: the leaked run left tree_building.py modified; it is restored."""
+        root = Path(".benchmarks/polyglot")
+        if not (root / ".git").is_dir():
+            pytest.skip("the benchmark checkout is not present")
+        bench.ensure_checkout(root, allow_clone=False)
+
+
 class TestNoPostHocSelection:
     def test_subset_rule_pins_the_commit(self) -> None:
         assert bench.BENCHMARK_COMMIT in bench.SUBSET_RULE

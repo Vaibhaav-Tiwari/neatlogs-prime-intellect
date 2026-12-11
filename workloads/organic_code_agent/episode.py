@@ -13,6 +13,7 @@ import json
 import os
 import tempfile
 from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +22,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
+
+from .benchmark import _distinctive_lines
 
 Outcome = Literal["passed", "failed", "error", "indeterminate"]
 """Four distinct things, because collapsing any of them corrupts the pass rate.
@@ -308,9 +311,16 @@ class EpisodeManifest:
                 raise ValueError(f"{self.path}:{number}: unreadable manifest row: {exc}") from exc
         return records
 
-    def integrity_problems(self) -> list[str]:
-        """Reasons this episode set is not a usable deliverable."""
-        records = self.read()
+    def integrity_problems(self, records: list[EpisodeRecord] | None = None) -> list[str]:
+        """Reasons this episode set is not a usable deliverable.
+
+        ``records`` lets a caller pass the **same** list it summarized. Reading the file
+        again here meant the stats saw folded records (contamination and attributions
+        applied) while the warnings saw raw ones, so a report could state
+        ``contaminated: 6`` and omit the contamination warning in the same breath. This
+        project has been bitten repeatedly by reports that disagree with their own data.
+        """
+        records = self.read() if records is None else records
         problems = []
         if not records:
             return ["manifest is empty: no episodes were recorded"]
@@ -505,10 +515,63 @@ class AuditResult:
         )
 
 
+ORACLE_CONTENT_COVERAGE = 0.15
+"""Fraction of a grading suite's distinctive lines that marks a tool call as a dump.
+
+Chosen from the measured separation across both corpora (68 episodes, 750 tool calls):
+
+* the six episodes that reached the checkout matched **100.0%** of their suite, every one
+  of them through a single ``Read``;
+* every other episode topped out at **2.3%**, and those matches are the agent reading *its
+  own solution file*, which shares ordinary Python idioms with the suite
+  (``def __enter__(self):``, ``current = current.next()``).
+
+So the threshold sits in an empty band roughly 6x above the noise and 6x below any real
+dump. It is deliberately nearer the noise floor, because a *partial* read of a suite is
+still a breach.
+"""
+
+
+def suite_content_findings(
+    rows: Iterable[dict[str, Any]], fingerprints: Mapping[str, frozenset[str]]
+) -> list[dict[str, Any]]:
+    """Find tool calls whose text contains an exercise's grading suite.
+
+    Path-independent by construction, which is the point: this catches a suite read from a
+    stale workspace copy, a second clone, a tarball or anywhere else, none of which a path
+    substring match can see.
+
+    Scans the tool **output** as well as its input, because that is where a file's contents
+    actually appear -- a ``Read`` puts only the path in the input.
+    """
+    findings: list[dict[str, Any]] = []
+    for row in rows:
+        fingerprint = fingerprints.get(str(row.get("task_slug")))
+        if not fingerprint:
+            continue
+        text = json.dumps(row.get("input") or {}) + "\n" + str(row.get("output") or "")
+        matched = _distinctive_lines(text) & fingerprint
+        coverage = len(matched) / len(fingerprint)
+        if coverage >= ORACLE_CONTENT_COVERAGE:
+            findings.append(
+                {
+                    "episode": row.get("episode_id"),
+                    "tool": row.get("tool"),
+                    "detector": "content",
+                    "coverage": round(coverage, 4),
+                    "matched_lines": len(matched),
+                    "suite_lines": len(fingerprint),
+                    "input": json.dumps(row.get("input") or {})[:300],
+                }
+            )
+    return findings
+
+
 def audit_tool_call_evidence(
     evidence_path: Path,
     *,
     expected_episodes: int | None = None,
+    fingerprints: Mapping[str, frozenset[str]] | None = None,
 ) -> AuditResult:
     """Audit the committed tool-call evidence for any reach toward the reference solutions.
 
@@ -519,8 +582,17 @@ def audit_tool_call_evidence(
     Reads :file:`runs/tool_calls.jsonl`, which ``run`` writes and which **is committed**, so
     a third party can re-run this check without re-running the episodes.
 
-    Empty substring results are evidence, not proof -- a sufficiently indirect command
-    would not match. It is the strongest check available without a sandbox.
+    Two detectors run, and the second is the one that matters:
+
+    * **path** -- checkout-path substrings (:data:`ORACLE_MARKERS`). Cheap, and it caught
+      the real breach, but it is blind to a suite read from any other location.
+    * **content** -- :func:`suite_content_findings`, which matches on what a grading suite
+      *is*. Path-independent, so a stale workspace copy or a second clone cannot hide.
+      Requires ``fingerprints``; without them only the path detector runs, and that is
+      recorded as an evidence problem rather than passed over.
+
+    Empty results are evidence, not proof -- a sufficiently indirect command still would
+    not match. It is the strongest check available without a sandbox.
     """
     result = AuditResult()
     evidence_path = Path(evidence_path)
@@ -533,6 +605,7 @@ def audit_tool_call_evidence(
         return result
 
     episodes: set[str] = set()
+    rows: list[dict[str, Any]] = []
     for number, line in enumerate(
         evidence_path.read_text(encoding="utf-8").splitlines(), 1
     ):
@@ -545,6 +618,7 @@ def audit_tool_call_evidence(
             continue
         episodes.add(str(row.get("episode_id")))
         result.tool_calls_audited += 1
+        rows.append(row)
         blob = json.dumps(row.get("input") or {})
         for marker in ORACLE_MARKERS:
             if marker in blob:
@@ -552,11 +626,25 @@ def audit_tool_call_evidence(
                     {
                         "episode": row.get("episode_id"),
                         "tool": row.get("tool"),
+                        "detector": "path",
                         "marker": marker,
                         "input": blob[:300],
                     }
                 )
     result.episodes_audited = len({e for e in episodes if e and e != "None"})
+
+    if fingerprints:
+        result.findings.extend(suite_content_findings(rows, fingerprints))
+        if not any(str(r.get("output") or "") for r in rows):
+            result.evidence_problems.append(
+                "no tool call in the evidence carries an output, so content-based "
+                "detection had nothing to scan -- regenerate with `audit --rebuild-from`"
+            )
+    else:
+        result.evidence_problems.append(
+            "no suite fingerprints were supplied, so only path-based detection ran and a "
+            "grading suite read from outside the checkout would be invisible"
+        )
 
     if result.tool_calls_audited == 0:
         result.evidence_problems.append(
@@ -570,6 +658,27 @@ def audit_tool_call_evidence(
     return result
 
 
+def _all_tool_calls(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every tool call in an episode, across **all** attempts.
+
+    An earlier version read only ``agent_run``, which on a retry episode is the *last*
+    attempt -- so 198 of 474 calls in the parity corpus were never audited. A breach on
+    attempt 1 would have been invisible.
+    """
+    attempts = payload.get("attempts")
+    runs = (
+        [a.get("agent_run") or {} for a in attempts]
+        if attempts
+        else [payload.get("agent_run") or {}]
+    )
+    return [call for run in runs for call in (run.get("tool_calls") or [])]
+
+
+EVIDENCE_MAX_OUTPUT = 20_000
+"""Per-call output cap in the committed evidence. Generous: the largest output observed
+across both corpora was ~2.2 KB, and a grading suite is a few KB."""
+
+
 def write_tool_call_evidence(path: Path, episodes_dir: Path) -> int:
     """(Re)build the committed tool-call evidence from the per-episode artifacts."""
     path = Path(path)
@@ -578,8 +687,7 @@ def write_tool_call_evidence(path: Path, episodes_dir: Path) -> int:
     with path.open("w", encoding="utf-8") as handle:
         for artifact in sorted(Path(episodes_dir).glob("*.json")):
             payload = json.loads(artifact.read_text(encoding="utf-8"))
-            run = payload.get("agent_run") or {}
-            for call in run.get("tool_calls") or []:
+            for call in _all_tool_calls(payload):
                 handle.write(
                     json.dumps(
                         {
@@ -588,6 +696,9 @@ def write_tool_call_evidence(path: Path, episodes_dir: Path) -> int:
                             "task_slug": payload.get("record", {}).get("task_slug"),
                             "tool": call.get("name"),
                             "input": call.get("input"),
+                            # Outputs are where a dumped file's contents actually appear,
+                            # so content-based detection cannot work without them.
+                            "output": (str(call.get("output") or ""))[:EVIDENCE_MAX_OUTPUT],
                         },
                         sort_keys=True,
                         ensure_ascii=False,
@@ -617,8 +728,7 @@ def oracle_access_findings(episodes_dir: Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError as exc:
             findings.append({"episode": path.stem, "problem": f"unreadable artifact: {exc}"})
             continue
-        run = payload.get("agent_run") or {}
-        for call in run.get("tool_calls") or []:
+        for call in _all_tool_calls(payload):
             blob = json.dumps(call.get("input") or {})
             for marker in ORACLE_MARKERS:
                 if marker in blob:

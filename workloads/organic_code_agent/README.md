@@ -455,6 +455,34 @@ benchmark checkout (`.meta/`, `example.py`, `.benchmarks/`, `polyglot`). The age
 workspace never contains the reference solution, but without a container runtime its
 `Bash` is not jailed to that directory, so a pass obtained that way would not be organic.
 
+**Two detectors run, and the second is the one that matters.** `ORACLE_MARKERS` are
+checkout-*path* substrings: cheap, and they caught the real breach, but blind to a suite
+read from anywhere else — a stale workspace copy, a second clone, a tarball. An audit
+demonstrated exactly that, reading a suite in full from a path with no marker in it and
+getting `clean=True`. The same failure shape appeared in the compiler's withheld-placement
+check (a content scan bound to one directory, plus a filename scan covering one name).
+**Path- and name-based scanning cannot detect content that moved.**
+
+So detection is now on **content**: `suite_fingerprint()` takes the distinctive lines of an
+exercise's own grading suite (boilerplate and short idiom lines dropped), and a tool call is
+flagged when its text covers ≥ `ORACLE_CONTENT_COVERAGE = 0.15` of them. It scans the tool
+**output**, not just the input — a `Read` puts only the path in the input, and the contents
+in the output. Line-number prefixes are stripped so a rendered `Read` still matches.
+
+The threshold comes from the measured separation across both corpora (68 episodes,
+669 tool calls): the six breaching episodes matched **100.0 %** of their suite, every one
+through a single `Read`; every other episode topped out at **2.3 %**, and those are the
+agent reading *its own solution*, which shares ordinary idioms with the suite. The
+threshold sits in an empty band ~6× above the noise and ~6× below any real dump, placed
+nearer the floor because a *partial* read is still a breach.
+
+**Re-running detection changed nothing: the same 6 episodes, and no seventh.** No episode
+is found only by the content detector, so the rates stand (14.7 % and 75.0 %). What *did*
+change is coverage: the evidence builder previously read only `agent_run`, which on a retry
+episode is the **last** attempt, so 198 of 474 calls in the parity corpus had never been
+audited at all. A breach on attempt 1 would have been invisible. Both corpora are
+regenerated with every attempt and with outputs.
+
 **It exits non-zero when there is nothing to audit.** An audit that verified nothing is
 not a pass — that is the same failure mode as `flush()` returning `True` after a total
 export failure, and it manufactures confidence. Absent evidence, an empty file, a corrupt
@@ -466,9 +494,20 @@ regenerates it. An empty substring result is evidence rather than proof — a su
 indirect command would not match — but it is the strongest check available without a
 sandbox, and it covers every episode.
 
-The benchmark is cloned to `.benchmarks/polyglot` (gitignored) and `ensure_checkout`
-refuses to proceed if HEAD is not the pinned commit, so a stale clone can never silently
-change what the subset means. Run outputs go to `workloads/organic_code_agent/runs/`
+The benchmark is cloned to `.benchmarks/polyglot` (gitignored). `ensure_checkout` refuses
+to proceed unless HEAD is the pinned commit **and the working tree is pristine**
+(`git status --porcelain` empty). A matching HEAD is not a pristine tree, and the
+difference is worse than any single leak: the pin would certify the suite as upstream
+`@7e0611e7` while episodes scored against a locally modified copy.
+
+> **This happened.** The leaked run wrote its solution into the checkout —
+> `tree-building/tree_building.py`, plus a `__pycache__`. Blast radius, established before
+> restoring: **no test file and no `.meta/` file was touched anywhere**, so no episode was
+> ever scored against a modified grading input; and the only polluted file is a solution
+> *stub*, whose exercise is already one of the 6 excluded episodes. The single-attempt
+> `tree-building` episode ran at 17:56, hours before the write at 21:41, and no episode
+> after it used that stub. So **no episode is retroactively suspect**. The checkout has
+> been restored to pristine and a test asserts it stays that way. Run outputs go to `workloads/organic_code_agent/runs/`
 (gitignored).
 
 ---
@@ -571,6 +610,9 @@ What the suite deliberately covers beyond the happy path:
 | Checkout sealing | unreadable inside the context; permissions restored afterwards **and on exception**; scoring still works after a seal |
 | Resume | skips what the manifest covers; appends without rewriting; preserves the declared order; can only ever *remove* tasks, never add or reorder |
 | Retry protocol | resolves an underspecification failure; the same task fails at `tries=1`; a first-attempt pass does not retry; the retry resumes the same session; the retry prompt is the test output plus upstream's template and does **not** repeat the task statement; cost and tool calls summed across attempts; per-attempt spans |
+| Content detection | a suite read from an **unmarked path** is caught where path detection sees nothing; line-numbered `Read` output still matches; the agent's own solution is not flagged; a partial dump above the threshold is caught; an unknown slug is skipped not crashed; **missing fingerprints and output-less evidence are evidence problems, not passes**; every attempt is audited, not just the last |
+| Pinned-checkout integrity | a modified tree is refused even at the right commit; an untracked file counts as modified; the error says how to restore; the real checkout is asserted pristine |
+| Report consistency | `integrity_problems` uses the records it is given; stats and warnings cannot disagree about contamination; an attributed timeout stops the 'no attribution' warning; the default still reads the file |
 | Oracle audit | four distinct reach-for-`example.py` commands detected; **absent / empty / corrupt / incomplete evidence all fail rather than pass vacuously**; evidence rebuildable from artifacts |
 | Tool-schema isolation | host tools, host directories, MCP servers, slash commands, skills and a missing tool all detected; **no init message at all is contamination, not cleanliness**; a contaminated schema fails the episode but still records it |
 | Timeout attribution | a pathologically slow solution is a **failure** with mode `performance_timeout`, not indeterminate, and counts in the pass rate; an unknown or near-ceiling reference duration stays unattributable; the 100x threshold is pinned at four points including the real book-store measurement; published attributions fold in without mutating the record, never override one already present, and never touch a non-timeout row |
