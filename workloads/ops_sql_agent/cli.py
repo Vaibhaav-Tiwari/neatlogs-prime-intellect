@@ -575,6 +575,90 @@ def screen(
         typer.echo("appended funnel summary to the research log")
 
 
+DEFAULT_BAND_INPUTS_PATH = Path("workloads/ops_sql_agent/corpus_v3_band_inputs.json")
+
+
+@app.command("band-inputs")
+def band_inputs(
+    manifest: Annotated[
+        Path, typer.Option("--manifest", help="Emitted episode manifest to summarise.")
+    ] = Path("artifacts/ops_sql_agent/episodes_v3.jsonl"),
+    out: Annotated[
+        Path, typer.Option("--out", help="Where to write the committed band-input summary.")
+    ] = DEFAULT_BAND_INPUTS_PATH,
+) -> None:
+    """Summarise the emitted corpus into the per-scenario inputs the gauntlet bands on.
+
+    **Committed to the repo on purpose, and regenerable on purpose.**
+
+    `nl2vf/validation/corpus.py` classifies every chaos scenario into a band from how many of
+    its k seeds the baseline passed: 0 of 5 is a reliable incident, 5 of 5 is saturated and
+    leaves the Incident Fix Rate denominator (SPEC.md §9.25), and anything between is
+    unstable. That classification is not Workload 1's to make -- the band thresholds belong to
+    the gauntlet -- but the *measurement* behind it is, and it is only obtainable from the
+    emitted manifest.
+
+    So this is data, not a report, and it lives in version control next to the corpus it
+    describes. It was briefly published as a per-sandbox session artifact, which no other
+    agent can read: there is no path out of a worker's artifact directory, so a consumer would
+    have been blocked waiting on a relay. A committed file removes the relay.
+
+    Regenerable rather than hand-written so it cannot drift from the manifest: re-run this
+    after any emission and the diff is the change.
+    """
+    import json as _json
+
+    from workloads.ops_sql_agent.prescreen import (
+        EMISSION_SEEDS,
+        PILOT_SEEDS,
+        RETIRED_SEEDS,
+    )
+
+    rows = read_manifest(manifest)
+    if not rows:
+        raise typer.BadParameter(f"no episodes in {manifest}")
+
+    passed: dict[str, int] = {}
+    total: dict[str, int] = {}
+    ids: dict[str, str] = {}
+    for row in rows:
+        if row["scenario_role"] != str(Role.CHAOS):
+            continue
+        name = row["scenario_name"]
+        total[name] = total.get(name, 0) + 1
+        passed[name] = passed.get(name, 0) + int(bool(row["passed"]))
+        ids[name] = row["scenario_id"]
+
+    reliable = sorted(n for n in total if passed[n] == 0)
+    saturated = sorted(n for n in total if passed[n] == total[n])
+    unstable = {n: passed[n] for n in sorted(total) if 0 < passed[n] < total[n]}
+
+    payload = {
+        "corpus": sorted({row["workflow_name"] for row in rows}),
+        "manifest": str(manifest),
+        "manifest_rows": len(rows),
+        "pilot_seeds": list(PILOT_SEEDS),
+        "emission_seeds": list(EMISSION_SEEDS),
+        "retired_seeds": list(RETIRED_SEEDS),
+        "seeds_observed": sorted({row["seed"] for row in rows}),
+        # Band inputs. The names are the gauntlet's; the numbers are this corpus's.
+        "RELIABLE_INCIDENT_SCENARIOS": reliable,
+        "SATURATED_SCENARIOS": saturated,
+        "UNSTABLE_SCENARIOS": unstable,
+        "FAMILIES": {n: str(get_scenario(n).family) for n in sorted(total)},
+        "scenario_ids": {n: ids[n] for n in sorted(total)},
+        "control_regressions": sorted(
+            {row["scenario_name"] for row in rows if row["trace_class"] == "control_regression"}
+        ),
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(_json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    typer.echo(
+        f"{len(reliable)} reliable (0/{len(EMISSION_SEEDS)} passed), "
+        f"{len(unstable)} unstable, {len(saturated)} saturated -> {out}"
+    )
+
+
 @app.command("verify-instrumentation")
 def verify_instrumentation(
     verify_readback: Annotated[
