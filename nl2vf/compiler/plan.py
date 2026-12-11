@@ -29,7 +29,14 @@ from __future__ import annotations
 import enum
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from nl2vf.contracts import (
     SCHEMA_VERSION,
@@ -38,6 +45,7 @@ from nl2vf.contracts import (
     SplitName,
     TraceOutcome,
     WorkloadId,
+    scenario_id_violation,
 )
 
 __all__ = [
@@ -1350,6 +1358,27 @@ class TaskPlan(PlanModel):
         ),
     )
 
+    scenario_id: str | None = Field(
+        default=None,
+        description=(
+            "The OPAQUE scenario join key, carried through from `ForensicTrace.scenario_id` "
+            "and never re-derived here. Gate 6 joins a compiled task to its k-seed "
+            "`ScenarioBaselineSummary` on this, which is what SPEC §9.25's denominator rule "
+            "keys off; without it Gate 6 reports SKIPPED and the gauntlet runs six gates "
+            "rather than seven. "
+            "A PURE CARRIER, deliberately: `derive_scenario_id()` in `nl2vf.contracts` is the "
+            "single authority, and `scenario_id_violation()` exists so the extractor, the "
+            "compiler and the gauntlet can apply the rule without any of them restating it. A "
+            "second derivation here would be a fifth restatement of exactly the kind just "
+            "eliminated, and two independently-derived keys that disagree produce a join that "
+            "silently matches nothing. "
+            "Opaque is load-bearing rather than stylistic: `scenario_name` is solver-unsafe "
+            "because `refund_window_boundary_day_31` states the failure mode outright, and "
+            "`workflow_name` is one value per bundle, so joining on it would map every task "
+            "to the same aggregate -- Gate 6 would look fixed while mis-joining everything, "
+            "which is worse than inert because inert is visible."
+        ),
+    )
     pre_tool_validators: list[PreToolValidator] = Field(
         default_factory=list,
         description=(
@@ -1441,6 +1470,30 @@ class TaskPlan(PlanModel):
     repair_notes: list[str] = Field(
         default_factory=list, description="What each repair attempt changed, oldest first."
     )
+
+    @field_validator("scenario_id")
+    @classmethod
+    def _scenario_id_is_canonically_derived(cls, value: str | None) -> str | None:
+        """Refuse anything the canonical derivation did not produce.
+
+        Delegates to :func:`nl2vf.contracts.scenario_id_violation`, which checks the shape
+        AND a provenance checksum -- so a readable name, a `workflow_name`, an
+        `episode_id_for()` string, and even a shape-valid value the canonical derivation never
+        emitted are all refused. This asserts *derivation from the authority* rather than
+        checking the value merely looks unlike a description: "this comes from there" rather
+        than "this seems fine".
+        """
+        if value is None:
+            return None
+        problem = scenario_id_violation(value)
+        if problem is not None:
+            raise ValueError(
+                f"TaskPlan.scenario_id {problem}. It must be the value "
+                f"`derive_scenario_id()` produced, carried through from the trace -- not "
+                f"re-derived here, not a readable scenario name, and not `workflow_name`, "
+                f"which is one value per bundle and would map every task to one aggregate."
+            )
+        return value
 
     @model_validator(mode="after")
     def _withheld_state_is_declared(self) -> TaskPlan:
@@ -1612,6 +1665,16 @@ class PackagePlan(PlanModel):
     module_name: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_]*$")
     taskset_id: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9-]*$")
     taskset_class: str = Field(min_length=1, pattern=r"^[A-Z][A-Za-z0-9]*$")
+    scenario_ids: list[str] = Field(
+        default_factory=list,
+        description=(
+            "The opaque scenario keys of this package's tasks, deduplicated and sorted, so "
+            "Gate 6 can join to a `ScenarioBaselineSummary` without loading a plan. Empty "
+            "when the corpus has not been re-extracted with scenario ids yet -- which Gate 6 "
+            "reports as inert rather than treating as a match, because an absent key and a "
+            "key that matches nothing are different claims."
+        ),
+    )
     incident_title: str = Field(
         default="",
         description=(

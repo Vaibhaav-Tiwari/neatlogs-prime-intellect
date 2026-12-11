@@ -175,7 +175,8 @@
       504
     ]
   },
-  "schema_version": "1.3.0",
+  "scenario_id": null,
+  "schema_version": "1.4.0",
   "solver_isolation": {
     "env_allowlist": [
       "PATH",
