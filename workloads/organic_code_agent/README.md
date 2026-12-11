@@ -10,6 +10,27 @@ own tests decide pass or fail, and whatever the model gets wrong becomes a Neatl
 > and the project's central claim collapses. The job is to *observe* real failures, not to
 > manufacture them.
 
+## How it turned out
+
+| Protocol | Valid episodes | Passed / failed | Pass rate |
+| :-- | --: | --: | --: |
+| Tests withheld, 1 attempt (`--tries 1`) | 34 | 5 / 29 | **14.7 %** |
+| Tests withheld, 2 attempts (upstream parity) | 28 | 21 / 7 | **75.0 %** |
+
+**29 organic failures**, of which **7 survive both protocols** — those 7 are the
+compilation input for Subsystem C.
+
+> ### ⚠ The merge commit for this workload is mislabelled
+>
+> `c606fe7` on `main` reads *"100% pass rate — zero organic failures"*. **That is wrong.**
+> It was the title of this PR's first version, when the harness still handed the agent the
+> grading suite; the squash kept the original title while the work beneath it was corrected
+> twice. The 100 % was a **protocol artefact**, not model strength — see
+> [Correction](#correction-this-is-upstreams-file-visibility-rule-and-it-was-wrong-before)
+> and [Results](#results). Published history was not rewritten over a commit message, so
+> this note is here instead: a commit title is the one artefact nobody re-reads and
+> everybody trusts.
+
 ---
 
 ## What actually runs
