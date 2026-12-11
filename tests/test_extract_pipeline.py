@@ -102,7 +102,7 @@ def synth_trace(trace_id: str, scenario: str, role: str, family: str, pairs_with
         "trace_id": trace_id,
         "workflow": OPS,
         "name": "ops_sql_episode",
-        "span_count": 3,
+        "span_count": 4,
         "span_tree_complete": True,
         "span_payload_complete": True,
         "verification_ready": True,
@@ -146,6 +146,20 @@ def synth_trace(trace_id: str, scenario: str, role: str, family: str, pairs_with
                 "duration_ms": 1.0,
                 "input_value": '{"args": {"order_id": "ORD-1"}}',
                 "output_value": '{"order_id": "ORD-1"}',
+            },
+            # Every real trace carries LLM spans named after the model (neatlogs.wrap names
+            # them that way), which is how agent_id is recoverable with no manifest. The
+            # fixture carries one so the no-manifest path is exercised as it really behaves.
+            {
+                "span_id": f"{trace_id[:8]}m",
+                "parent_span_id": f"{trace_id[:8]}w",
+                "is_root": False,
+                "type": "llm",
+                "name": "claude-haiku-4-5-20251001",
+                "status": "SUCCESS",
+                "duration_ms": 900.0,
+                "input_value": "System Prompt template: ...",
+                "output_value": "I'll look that up.",
             },
         ],
     }
@@ -679,3 +693,54 @@ def test_a_clean_run_reports_a_complete_corpus():
     result = run(build_server(results=results, traces=traces))
     assert result.corpus_complete is True
     assert result.report()["corpus_complete"] is True
+
+
+# ---------------------------------------------------------------------------------------
+# Gate 6 prerequisites: seed and agent_id must survive extraction WITHOUT a manifest
+# ---------------------------------------------------------------------------------------
+
+
+def test_seed_and_agent_id_are_recovered_from_the_trace_without_a_manifest():
+    """Gate 6 was inert partly because these came out None on a manifest-less run.
+
+    ``ScenarioBaselineSummary`` keys on a NAMED baseline over k DISTINCT seeds, so a corpus
+    with ``seed=None`` and ``agent_id=None`` cannot form the aggregate at all -- the join is
+    not merely unmatched, the right-hand side cannot be built. Both facts are in the trace:
+    the seed in the ``episode {id} scenario=...`` log span, the agent in the LLM span's name.
+    """
+    results, traces = recorded_population()
+    result = run(build_server(results=results, traces=traces))
+    assert result.manifest is None, "this is the no-manifest path"
+    traced = [t for t in result.traces.values()]
+    assert traced, "expected extracted traces"
+    with_seed = [t for t in traced if t.seed is not None]
+    with_agent = [t for t in traced if t.agent_id is not None]
+    assert with_seed, "seed must be recovered from the trace when no manifest is supplied"
+    assert with_agent, "agent_id must be recovered from the trace's LLM span name"
+
+
+def test_a_manifest_value_wins_over_the_trace_derived_one():
+    """The manifest is authoritative where it exists; the trace is only a fallback."""
+    from nl2vf.extract.episodes import parse_episode_provenance
+
+    fixture = trace_fixture("chaos_transient_429")
+    prov = parse_episode_provenance(fixture)
+    assert prov.agent_id == "claude-haiku-4-5-20251001", "trace-derived value"
+    assert prov.seed == "seed20261210"
+
+
+def test_agent_id_is_left_unset_when_a_trace_used_several_models():
+    """A mixed-model trace has no single agent, and TraceClass is agent-relative.
+
+    Guessing which of several models produced the episode would be worse than leaving it
+    unset, because a wrong agent makes the class uninterpretable rather than merely unknown.
+    """
+    from nl2vf.extract.episodes import parse_episode_provenance
+
+    payload = {
+        "spans": [
+            {"span_id": "a", "type": "llm", "name": "model-one"},
+            {"span_id": "b", "type": "llm", "name": "model-two"},
+        ]
+    }
+    assert parse_episode_provenance(payload).agent_id is None

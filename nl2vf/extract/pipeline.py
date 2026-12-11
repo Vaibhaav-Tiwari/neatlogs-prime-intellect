@@ -382,14 +382,30 @@ def _normalize_one(
                 f"trace {trace_id}: manifest trace_class {entry.trace_class!r} is not a known "
                 f"TraceClass; falling back to the recorded episode role"
             )
+    # Resolved BEFORE labelling, so every label branch carries them: they are facts about the
+    # episode, independent of which rule decided the outcome. The manifest wins where it
+    # exists; otherwise both are recoverable from the trace -- the seed from the
+    # `episode {id} scenario=...` log span, the agent from the LLM span's name. Leaving them
+    # None made ScenarioBaselineSummary unformable (it keys on a NAMED baseline over k
+    # DISTINCT seeds), which is part of why Gate 6 was inert.
+    resolved_agent_id = (entry.agent_id if entry and entry.agent_id else provenance.agent_id)
+    resolved_seed = (
+        _as_int_seed(entry.seed) if entry and entry.seed else _as_int_seed(provenance.seed)
+    )
     label = label_trace(
         fired_detection_ids=fired_ids,
         incident_detection_ids=incident_detection_ids,
         provenance=provenance,
         unresolved_detection_names=unresolved,
         trace_class=manifest_class,
-        agent_id=entry.agent_id if entry else None,
-        seed=_as_int_seed(entry.seed) if entry else None,
+        # Fall back to what the TRACE itself carries when there is no manifest row. Both are
+        # recoverable: the seed from the `episode {id} scenario=...` log span, and the agent
+        # from the LLM span's name. Leaving them None forced
+        # ScenarioBaselineSummary -- which keys on a NAMED baseline over k DISTINCT seeds --
+        # to be unformable from an extraction run that had no manifest, which also left Gate 6
+        # inert. The manifest still wins where it exists.
+        agent_id=resolved_agent_id,
+        seed=resolved_seed,
     )
     if label.outcome is None:
         result.unextractable.append(
