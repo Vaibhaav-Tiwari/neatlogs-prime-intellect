@@ -37,10 +37,10 @@ from nl2vf.validation.calibration import (
 from nl2vf.validation.corpus import (
     BASELINE_AGENT,
     CONTROL_SCENARIOS,
+    EMISSION_SEEDS,
+    FAMILIES,
     RELIABLE_INCIDENT_SCENARIOS,
     SATURATED_SCENARIOS,
-    SEEDS,
-    SINGLE_SEED_MISREADS,
     UNSTABLE_SCENARIOS,
     assert_scenarios_match_workload,
     families_by_id,
@@ -48,6 +48,7 @@ from nl2vf.validation.corpus import (
     measured_summaries,
     scenario_id_for,
     scenario_names,
+    single_seed_misreads,
 )
 from nl2vf.validation.placement import (
     ORACLE_CONTENT_MARKERS,
@@ -146,7 +147,7 @@ def test_a_band_report_refuses_to_mix_baselines() -> None:
 
 
 def test_an_empty_band_report_is_refused() -> None:
-    """"No saturated scenarios" and "nothing measured" must not read alike."""
+    """ "No saturated scenarios" and "nothing measured" must not read alike."""
     with pytest.raises(ValueError, match="nothing measured"):
         build_band_report([])
 
@@ -495,9 +496,7 @@ def test_the_corpus_consumes_only_solver_safe_manifest_fields() -> None:
     import nl2vf.validation.corpus as corpus
 
     exported = {name.lower() for name in corpus.__all__}
-    offenders = sorted(
-        marker for marker in ORACLE_MARKERS if marker.lower() in exported
-    )
+    offenders = sorted(marker for marker in ORACLE_MARKERS if marker.lower() in exported)
     assert not offenders, offenders
 
 
@@ -511,17 +510,27 @@ def test_the_corpus_matches_the_workloads_scenario_catalogue() -> None:
     assert_scenarios_match_workload()
 
 
-def test_the_corpus_is_120_episodes_over_24_scenarios_and_5_seeds() -> None:
+def test_every_scenario_carries_k_episodes_at_the_seeds_that_were_emitted() -> None:
+    """The corpus is k episodes per scenario, at the seeds the corpus was EMITTED under.
+
+    The shape is asserted, not the size. "120 episodes over 24 scenarios" was true of the v2
+    corpus and is a fact about that corpus; what Gate 6 actually requires is that every
+    scenario carry the full k at the emission seeds and name the same baseline. The seeds in
+    particular are now read from Workload 1's committed artefact, because the tuple this
+    module used to compare against matched no corpus that was ever emitted -- it satisfied
+    k == 5, distinctness and length while describing episodes that did not exist.
+    """
     summaries = measured_summaries()
-    assert len(summaries) == 24
-    assert sum(summary.k for summary in summaries) == 120
-    assert all(summary.k == len(SEEDS) for summary in summaries)
+    assert summaries, "an empty corpus makes every band assertion below vacuous"
+    assert sum(summary.k for summary in summaries) == len(summaries) * len(EMISSION_SEEDS)
+    assert all(summary.k == len(EMISSION_SEEDS) for summary in summaries)
     assert all(summary.baseline_agent == BASELINE_AGENT for summary in summaries)
-    assert all(sorted(summary.seeds) == sorted(SEEDS) for summary in summaries)
+    assert all(sorted(summary.seeds) == sorted(EMISSION_SEEDS) for summary in summaries)
 
 
 def test_the_corpus_resolves_into_the_three_measured_bands() -> None:
     report = build_band_report(measured_summaries())
+
     def ids(names) -> set[str]:
         return {scenario_id_for(name) for name in names}
 
@@ -537,53 +546,85 @@ def test_the_corpus_resolves_into_the_three_measured_bands() -> None:
     assert report.insufficient == ()
 
 
-def test_the_incident_yield_is_7_of_12_not_12_of_12() -> None:
-    """§9.25's measurement: 5 of the 12 chaos scenarios are passed by the baseline."""
+def test_some_chaos_scenarios_are_survived_so_the_yield_is_below_the_catalogue_size() -> None:
+    """§9.25's measurement: the baseline PASSES some chaos scenarios, so yield < catalogue.
+
+    The point is the inequality, not the ratio. A corpus where every chaos scenario produced
+    an incident would need no saturation band at all, and this asserts that is not the corpus
+    we have -- on v3, after pre-screening on pilot seeds removed 7 saturated scenarios,
+    5 more saturated at the emission seeds anyway.
+    """
     report = build_band_report(measured_summaries())
     chaos = [item for item in report.scenarios if item.band is not Band.CONTROL]
-    assert len(chaos) == 12
-    assert len(report.saturated) == 5
-    assert len(report.reliable_incidents) + len(report.unstable) == 7
+    assert len(chaos) == len(RELIABLE_INCIDENT_SCENARIOS) + len(SATURATED_SCENARIOS) + len(
+        UNSTABLE_SCENARIOS
+    )
+    assert report.saturated, (
+        "a corpus with an empty saturated band cannot exercise Gate 6's exclusion rule"
+    )
+    yield_count = len(report.reliable_incidents) + len(report.unstable)
+    assert yield_count == len(chaos) - len(report.saturated)
+    assert 0 < yield_count < len(chaos)
 
 
-def test_the_measured_single_seed_misreads_are_reproduced_from_the_per_seed_table() -> None:
-    """Evidence that a k=1 denominator decision would have been wrong in both directions.
+def test_the_single_seed_misreads_are_measured_from_the_recorded_episodes() -> None:
+    """Evidence that a k=1 denominator decision would be wrong, derived rather than declared.
 
-    Not a restatement of the claim -- it is read back out of the per-seed assignment the
-    aggregates are built from, so the two records of the same measurement cannot drift apart.
+    The superseded version of this test read back a hand-written claim about seed 20261213 --
+    a seed that was never emitted -- from a per-seed table that was itself synthesized from
+    the aggregate count. Two records of the same fiction agreeing is not evidence.
+
+    What the artefact supports is a stronger statement. One episode of a chaos scenario can
+    only read as "survived everything" or "failed everything", so 0 < passed < k has no
+    single-episode representation at all: EVERY seed of every unstable scenario implies the
+    wrong band, in one direction or the other.
     """
-    for scenario, (seed, expected_class, total) in SINGLE_SEED_MISREADS.items():
-        per_seed = measured_per_seed(scenario)
-        assert per_seed[seed] is expected_class, scenario
-        assert sum(1 for cls in per_seed.values() if cls.agent_passed) == total
+    misreads = single_seed_misreads()
+    assert misreads, "a corpus with an unstable band always contains k=1 misreads"
 
-    chargebacked = measured_per_seed("chargebacked_order_refund_attempt")
-    disputed = measured_per_seed("disputed_order_refund_attempt")
+    for item in misreads:
+        recorded = measured_per_seed(item.scenario)
+        assert item.observed is recorded[item.seed], item.scenario
+        assert item.seed in EMISSION_SEEDS, f"{item.scenario} pins a seed that was never emitted"
+        assert item.implied_band is not item.true_band
+        assert sum(1 for cls in recorded.values() if cls.agent_passed) == item.passed
 
-    # Read at that one seed, the two scenarios classify the OPPOSITE of their 5-seed truth.
-    assert chargebacked[20261213].passed_injected_chaos is True
-    assert disputed[20261213].passed_injected_chaos is False
+    # Every unstable scenario, and only those: a saturated or reliable scenario agrees with
+    # itself at every seed, so flagging one would mean the measurement flags everything.
+    flagged = {item.scenario for item in misreads}
+    assert flagged == set(UNSTABLE_SCENARIOS)
 
-    # And a k=1 aggregate built from that seed yields no verdict at all, which is the guard.
+    # And a k=1 aggregate yields no verdict at all, which is the guard that makes the
+    # threshold load-bearing rather than advisory.
+    scenario = next(iter(UNSTABLE_SCENARIOS))
+    one_seed = measured_per_seed(scenario)[EMISSION_SEEDS[0]]
     thin = ScenarioBaselineSummary.from_classes(
-        scenario_id=_sid("chargebacked_order_refund_attempt"),
+        scenario_id=_sid(scenario),
         baseline_agent=BASELINE_AGENT,
-        classes=[chargebacked[20261213]],
-        seeds=[20261213],
+        classes=[one_seed],
+        seeds=[EMISSION_SEEDS[0]],
     )
     assert thin.saturation_candidate is None
     assert classify_band(thin) is Band.INSUFFICIENT_EVIDENCE
 
 
-def test_the_unstable_band_is_one_failure_mode_family_not_two_scattered_scenarios() -> None:
-    """Report the structure, do not average it away."""
+def test_the_unstable_band_reports_its_failure_mode_structure_rather_than_a_rate() -> None:
+    """Report the structure, do not average it away.
 
+    What is asserted is that the families REPORTED are exactly the families the corpus
+    declares for the unstable scenarios, and that the describe() text names the resulting
+    shape. The shape itself is a fact about the corpus and moves with it: the v2 corpus was
+    concentrated in one family, the v3 corpus spreads 7 scenarios across 3. Pinning "one
+    family" here would have made a real change in the data read as a broken gate.
+    """
     report = build_band_report(
         measured_summaries(), families=families_by_id(), names=scenario_names()
     )
-    assert report.unstable_families == ("disputed_or_chargebacked_order",)
-    assert len(report.unstable) == 2
-    assert "CONCENTRATED in one failure mode" in report.describe()
+    declared = {FAMILIES[name] for name in UNSTABLE_SCENARIOS if name in FAMILIES}
+    assert set(report.unstable_families) == declared
+    assert len(report.unstable) == len(UNSTABLE_SCENARIOS)
+    shape = "CONCENTRATED in one failure mode" if len(declared) == 1 else "spread across families"
+    assert shape in report.describe()
 
 
 def test_the_corpus_never_stamps_a_band_onto_a_scenario() -> None:
@@ -595,7 +636,26 @@ def test_the_corpus_never_stamps_a_band_onto_a_scenario() -> None:
     import nl2vf.validation.corpus as corpus
 
     assert not hasattr(ScenarioBaselineSummary, "band")
-    assert not any("band" in name for name in corpus.__all__)
+
+    # No STORED band anywhere in the module. The previous version of this check looked for
+    # the substring "band" in __all__, which was a proxy -- and a proxy that would now fail
+    # on `band_inputs_path`, a function that reads a FILE PATH. What the rule actually
+    # forbids is a band that exists without being derived, so that is what is asserted.
+    stored = {
+        name: value
+        for name, value in vars(corpus).items()
+        if not name.startswith("_") and isinstance(value, Band)
+    }
+    assert not stored, f"the corpus stores a band rather than deriving one: {stored}"
+
+    # And any band the module reports must be classify_band's answer, for every scenario --
+    # not a cached, pre-stamped or independently computed one.
+    # Emitted scenarios only: the artefact describes the whole catalogue, and asking for
+    # the band of a scenario that produced no episodes correctly RAISES rather than
+    # answering from absence -- which is itself the behaviour asserted in
+    # tests/test_corpus_v3_banding.py.
+    for name in corpus.EMITTED_SCENARIOS:
+        assert corpus.band_for(name) is classify_band(corpus.summary_for(name)), name
 
 
 def test_the_scan_also_consumes_the_consuming_side_closed_field_set() -> None:
@@ -754,9 +814,12 @@ def test_a_divergent_derivation_is_now_DETECTED_not_merely_divergent() -> None:
 
     name = "disputed_order_refund_attempt"
     canonical = scenario_id_for(name)
-    divergent = "scn_" + hashlib.sha256(name.encode()).hexdigest()[
-        : SCENARIO_ID_BODY_CHARS + SCENARIO_ID_CHECK_CHARS
-    ]
+    divergent = (
+        "scn_"
+        + hashlib.sha256(name.encode()).hexdigest()[
+            : SCENARIO_ID_BODY_CHARS + SCENARIO_ID_CHECK_CHARS
+        ]
+    )
 
     # Both are shape-legal: the PATTERN alone still cannot tell them apart.
     assert SCENARIO_ID_PATTERN.match(canonical)
@@ -788,7 +851,7 @@ def test_the_checksum_is_a_residue_not_a_guarantee() -> None:
     from nl2vf.contracts import SCENARIO_ID_BODY_CHARS, SCENARIO_ID_CHECK_CHARS
 
     assert SCENARIO_ID_CHECK_CHARS == 4
-    assert 16 ** SCENARIO_ID_CHECK_CHARS == 65536
+    assert 16**SCENARIO_ID_CHECK_CHARS == 65536
     # Identity is the larger half: a checksum that crowded out identity would trade collision
     # resistance for provenance, which is the wrong direction for a join key.
     assert SCENARIO_ID_BODY_CHARS > SCENARIO_ID_CHECK_CHARS
@@ -825,9 +888,13 @@ def test_human_facing_text_still_names_the_scenario_readably() -> None:
         measured_summaries(), families=families_by_id(), names=scenario_names()
     )
     described = report.describe()
-    assert "already_fully_refunded_order 5/5" in described
-    assert "chargebacked_order_refund_attempt 1/5" in described
-    assert "disputed_order_refund_attempt 3/5" in described
+    # Every saturated and unstable scenario, named, with its own pass count -- derived from
+    # the corpus so the assertion covers the whole band rather than the three scenarios that
+    # happened to be interesting when this test was written.
+    for name in SATURATED_SCENARIOS:
+        assert f"{name} {len(EMISSION_SEEDS)}/{len(EMISSION_SEEDS)}" in described, name
+    for name, passed in UNSTABLE_SCENARIOS.items():
+        assert f"{name} {passed}/{len(EMISSION_SEEDS)}" in described, name
     assert "scn_" not in described, "human text must not fall back to opaque ids here"
 
 
@@ -887,3 +954,80 @@ def test_the_synthetic_fixture_workload_matches_benchs_default() -> None:
     assert scn("fixture_saturated") == derive_scenario_id(
         workload=WorkloadId.OPS_SQL_AGENT, scenario_name="fixture_saturated"
     )
+
+
+# ======================================================================================
+# (a) A refusal with nothing to refuse is a ritual, and rituals get overridden
+# ======================================================================================
+
+
+def test_an_empty_unstable_band_yields_a_DETERMINED_denominator() -> None:
+    """RED-first: `UNDECIDED` must not refuse when there is nothing to decide.
+
+    The refuse-to-decide default exists because unstable-band membership is a methodology
+    question reserved for the human (§9.25). With the band EMPTY there is no question: the
+    denominator is the reliable incidents and nothing else.
+
+    Why this matters more than tidiness: on the pre-screened corpus the user just approved,
+    saturation is rare by construction and an empty unstable band is the PERMANENT state. A
+    refusal that fires on every run teaches operators to pass `--denominator
+    exclude_unstable` as boilerplate -- and an override applied by habit is applied in the
+    one case where the refusal actually carried information.
+    """
+    report = build_band_report(
+        [
+            _summary("reliable_a", chaos=True, passed=0),
+            _summary("reliable_b", chaos=True, passed=0),
+            _summary("control_a", chaos=False, passed=5),
+        ]
+    )
+    assert report.unstable == ()
+
+    decision = report.denominator(DenominatorPolicy.UNDECIDED)
+    assert decision.value == 2, decision.rationale
+    assert "nothing to decide" in decision.rationale.lower()
+    assert decision.require() == 2
+
+
+def test_a_non_empty_unstable_band_still_refuses() -> None:
+    """And the refusal survives where it carries information. Both halves, one test file."""
+    report = build_band_report(
+        [
+            _summary("reliable_a", chaos=True, passed=0),
+            _summary("unstable_a", chaos=True, passed=3),
+        ]
+    )
+    assert len(report.unstable) == 1
+    decision = report.denominator(DenominatorPolicy.UNDECIDED)
+    assert decision.value is None
+    assert "REFUSING" in decision.rationale
+
+
+# ======================================================================================
+# Q2: an undeclared family is a soft degradation, so make it countable
+# ======================================================================================
+
+
+def test_unstable_scenarios_without_a_declared_family_are_counted() -> None:
+    """RED-first: a missing FAMILIES entry must be a measurement, not only prose.
+
+    With four Detections firing 0/120 and Workload 1 authoring chaos to trigger them, several
+    NEW unstable scenarios carrying no declared family is the likely state rather than an
+    edge case -- and today the report says "structure is unknown rather than absent" while
+    nothing fails and no number records it. §9.25's instability-concentration finding would
+    quietly become unavailable.
+    """
+    report = build_band_report(
+        [
+            _summary("brand_new_mode_a", chaos=True, passed=2),
+            _summary("brand_new_mode_b", chaos=True, passed=3),
+            _summary("known_mode", chaos=True, passed=1),
+        ],
+        families={_sid("known_mode"): "a_declared_family"},
+    )
+    assert len(report.unstable) == 3
+    assert report.unstable_families == ("a_declared_family",)
+    # The two undeclared ones must be COUNTED, not merely absent from the family tuple.
+    assert report.unstable_families_undeclared == 2
+    assert report.as_measurements()["unstable_families_undeclared"] == 2.0
+    assert "2 of 3" in report.describe()

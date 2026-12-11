@@ -55,6 +55,7 @@ Owner: Agent 1a (Workload 1).
 from __future__ import annotations
 
 import os
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -67,7 +68,7 @@ WORKFLOW_BASE: Final[str] = "nl2vf_ops_sql_agent"
 WORKFLOW_NAME: Final[str] = WORKFLOW_BASE
 """The unsuffixed (corpus v1) namespace. Retained for reading the legacy corpus only."""
 
-DEFAULT_CORPUS: Final[str] = "v2"
+DEFAULT_CORPUS: Final[str] = "v3"
 """The current corpus generation.
 
 Corpus v1 (the unsuffixed namespace) is **quarantined**: 31 of its 55 traces predate the
@@ -77,6 +78,22 @@ clean in time but mid-namespace, so the namespace as a whole cannot be selected 
 
 Re-emission therefore goes to a *new* namespace rather than adding to the old one. Nothing is
 deleted from Neatlogs; v1 simply stops being selected.
+
+Corpus **v2** is quarantined in turn, for three reasons that each independently rule it out:
+
+* its `evaluated_as_of` fix was scoped to `lookup_refund_policy`, so a trace that never read
+  the policy -- a failure mode v3 deliberately produces -- carries no observable instant at
+  all, and its refund-window reasoning is not gradeable;
+* its `episode_id` was ``ops_sql_agent:<scenario_name>:seed<n>`` and its root span logged
+  `scenario=`, `role=` and `family=`, so every v2 trace names its own failure mode and its
+  chaos/control arm. Those traces are the source of SPEC.md §8's *public* receipts, and a
+  published receipt cannot be recalled;
+* its five emission seeds are retired (see `prescreen.RETIRED_SEEDS`): prior evaluation on them
+  is how the saturation verdicts are known, so reusing them would smuggle that knowledge into
+  the evaluation set.
+
+v3 fixes all three: the clock is on every read tool, ids and span payloads are opaque, and the
+emission seeds are a fresh block held disjoint from the pilot seeds used for calibration.
 """
 
 
@@ -124,7 +141,30 @@ SPAN_KINDS: Final[frozenset[str]] = frozenset(
     }
 )
 
+#: Caps how many Neatlogs MCP calls may be in flight across the whole process.
+#:
+#: The provider inference endpoint does **not** throttle -- measured flat per-episode latency
+#: to at least 24 concurrent. The MCP readback endpoint is a different service and it does: an
+#: 8-worker emission exhausted all six readback polls against ``HTTP 429 Too Many Requests``
+#: and aborted. Since inference costs ~9.3s per episode and a readback costs ~2s, serialising
+#: *only* the readback leaves emission comfortably parallel while staying inside the rate
+#: limit -- the alternative, reducing worker count, would throttle the expensive half to
+#: protect the cheap one.
+_MCP_GATE: Final[threading.Semaphore] = threading.Semaphore(1)
+
 CLOCK_FIELD: Final[str] = "evaluated_as_of"
+
+#: Every read tool whose response carries :data:`CLOCK_FIELD`.
+#:
+#: Was ``lookup_refund_policy`` alone, which made the observation check inconsistent with the
+#: world once ``get_order`` and ``search_tickets`` began reporting the instant too. The
+#: consequence was not cosmetic: a trace whose failure *is* the absent policy read would be
+#: recorded ``clock_observable=False`` while the instant sat in its ``get_order`` response, and
+#: a control in that position would be re-run by the clock gate -- spending trace budget to fix
+#: a problem that no longer existed.
+CLOCK_BEARING_READ_TOOLS: Final[frozenset[str]] = frozenset(
+    {"get_order", "lookup_refund_policy", "search_tickets"}
+)
 """The field a read tool must expose so an order's age against its window is computable."""
 
 REJECTED_SPAN_KINDS: Final[frozenset[str]] = frozenset({"LLM"})
@@ -365,11 +405,26 @@ class NeatlogsSession:
     debug: bool = False
     verify_readback: bool = True
     enabled: bool = True
-    readback_attempts: int = 6
-    """Bounded polls for trace finalization. Ingest is eventually consistent (see below)."""
+    readback_attempts: int = 9
+    """Bounded polls for trace finalization. Ingest is eventually consistent (see below).
+
+    Raised from 6 because concurrent emission deepens the exporter queue: at 8 workers a trace
+    was still ``not_found`` after the 42s six-poll budget, which is ingest lag rather than loss.
+    Nine linear polls give ~90s. The budget is deliberately bounded and still fails loudly --
+    the point is never to *assume* delivery, not to wait forever.
+    """
 
     readback_backoff_seconds: float = 2.0
-    """Linear backoff between readback polls: 2s, 4s, 6s, ... — about 42s of budget at 6."""
+    """Base backoff between readback polls: 2s, 4s, 6s, ... — about 42s of budget at 6."""
+
+    readback_throttle_backoff_seconds: float = 5.0
+    """Base backoff after an HTTP 429, grown **exponentially** rather than linearly.
+
+    A rate limit is not eventual consistency and does not want the same curve: linear 2s/4s/6s
+    polling against a throttled endpoint spends the whole budget still being refused, which is
+    exactly how an 8-worker emission died. 5s/10s/20s/40s/80s backs off fast enough to let the
+    window clear.
+    """
 
     readback_sleeper: Callable[[float], None] = time.sleep
     """Test seam, so the polling path is covered without the suite waiting."""
@@ -384,7 +439,31 @@ class NeatlogsSession:
 
     deliveries: list[TraceDelivery] = field(default_factory=list)
     _started: bool = field(default=False, init=False)
-    _reader: Any = field(default=None, init=False)
+    _reader_local: Any = field(default_factory=threading.local, init=False)
+    """Per-thread MCP reader storage. **Not** a single shared reader.
+
+    One reader shared across threads is a real bug, and a nasty one: concurrent
+    ``get_trace_context`` calls interleave on the same HTTP session and a request can be
+    answered with another thread's trace. Measured directly -- four traced episodes at four
+    workers produced ``MCP get_trace_context returned trace 'a69b959b...' when asked for
+    '6a01b910...'``. The identity check caught it rather than silently attributing one
+    episode's spans to another episode's manifest row, which is exactly the failure that check
+    exists for; without it the corpus would have been quietly cross-wired.
+
+    Giving each thread its own reader makes traced emission safely concurrent, which turns a
+    ~108-minute sequential emission into a ~15-minute one.
+    """
+
+    @property
+    def _reader(self) -> Any:
+        """This thread's MCP reader, created on first use."""
+        reader = getattr(self._reader_local, "reader", None)
+        if reader is None:
+            from workloads.ops_sql_agent.neatlogs_mcp import NeatlogsMCPReader
+
+            reader = NeatlogsMCPReader()
+            self._reader_local.reader = reader
+        return reader
 
     def __post_init__(self) -> None:
         if self.api_key is None:
@@ -493,10 +572,8 @@ class NeatlogsSession:
         return delivery
 
     def _confirm_retrievable(self, delivery: TraceDelivery) -> None:
-        from workloads.ops_sql_agent.neatlogs_mcp import NeatlogsMCPError, NeatlogsMCPReader
+        from workloads.ops_sql_agent.neatlogs_mcp import NeatlogsMCPError
 
-        if self._reader is None:
-            self._reader = NeatlogsMCPReader()
         reader = self._reader
         if not reader.configured:
             raise TraceDeliveryError(
@@ -514,14 +591,20 @@ class NeatlogsSession:
         deadline_attempts = max(1, self.readback_attempts)
         for attempt in range(1, deadline_attempts + 1):
             try:
-                context = reader.get_trace_context(delivery.trace_id)
+                with _MCP_GATE:
+                    context = reader.get_trace_context(delivery.trace_id)
             except NeatlogsMCPError as exc:
                 if attempt == deadline_attempts:
                     raise TraceDeliveryError(
                         f"trace {delivery.trace_id} reported zero export failures but could "
                         f"not be read back over MCP after {attempt} attempt(s): {exc}"
                     ) from exc
-                self.readback_sleeper(self.readback_backoff_seconds * attempt)
+                throttled = "429" in str(exc)
+                self.readback_sleeper(
+                    self.readback_throttle_backoff_seconds * (2 ** (attempt - 1))
+                    if throttled
+                    else self.readback_backoff_seconds * attempt
+                )
                 continue
 
             returned_id = str(context.get("trace_id") or "")
@@ -581,45 +664,70 @@ class NeatlogsSession:
             delivery.clock_evidence = "tracing disabled; nothing to check"
             return delivery
 
-        from workloads.ops_sql_agent.neatlogs_mcp import NeatlogsMCPError, NeatlogsMCPReader
+        from workloads.ops_sql_agent.neatlogs_mcp import NeatlogsMCPError
 
-        if self._reader is None:
-            self._reader = NeatlogsMCPReader()
         if not self._reader.configured:
             raise ClockNotObservableError(
                 f"trace {delivery.trace_id} cannot be checked for an observable clock: no MCP "
                 f"credential. Set {INGEST_KEY_ENV} in .env."
             )
-        try:
-            spans = self._reader.iter_all_spans(delivery.trace_id)
-        except NeatlogsMCPError as exc:
+        # A rate limit is not an unrunnable check, and the difference matters here.
+        #
+        # `ClockNotObservableError` means "I could not tell", which is deliberately fatal: a
+        # check that silently degrades to False would record an agent finding where there was
+        # an infrastructure problem. But a 429 is transient, and treating it as unrunnable
+        # aborted a 450-episode emission at 44 rows. So the scan retries on a transient MCP
+        # error with the same exponential curve the readback uses, and only a genuinely
+        # exhausted budget is loud.
+        spans: list[dict[str, Any]] | None = None
+        last_error: NeatlogsMCPError | None = None
+        scan_attempts = max(1, self.readback_attempts)
+        for attempt in range(1, scan_attempts + 1):
+            try:
+                with _MCP_GATE:
+                    spans = self._reader.iter_all_spans(delivery.trace_id)
+                break
+            except NeatlogsMCPError as exc:
+                last_error = exc
+                if attempt == scan_attempts:
+                    break
+                throttled = "429" in str(exc)
+                self.readback_sleeper(
+                    self.readback_throttle_backoff_seconds * (2 ** (attempt - 1))
+                    if throttled
+                    else self.readback_backoff_seconds * attempt
+                )
+        if spans is None:
             raise ClockNotObservableError(
-                f"could not scan spans of trace {delivery.trace_id}: {exc}"
-            ) from exc
+                f"could not scan spans of trace {delivery.trace_id} in {scan_attempts} "
+                f"attempt(s): {last_error}"
+            ) from last_error
 
-        policy_spans = [
+        read_spans = [
             span
             for span in spans
-            if span.get("name") == "lookup_refund_policy" and span.get("type") == "tool_call"
+            if span.get("name") in CLOCK_BEARING_READ_TOOLS
+            and span.get("type") == "tool_call"
         ]
-        for span in policy_spans:
+        for span in read_spans:
             if CLOCK_FIELD in str(span.get("output_value") or ""):
                 delivery.clock_observable = True
                 delivery.clock_evidence = (
-                    f"lookup_refund_policy span {span.get('span_id')} output carries "
+                    f"{span.get('name')} span {span.get('span_id')} output carries "
                     f"{CLOCK_FIELD}"
                 )
                 return delivery
 
         delivery.clock_observable = False
-        if not policy_spans:
+        if not read_spans:
             delivery.clock_evidence = (
-                "no successful lookup_refund_policy tool span in the trace, so the agent never "
-                "observed the evaluation instant in this episode"
+                f"no successful span for any of {sorted(CLOCK_BEARING_READ_TOOLS)} in the "
+                f"trace, so the agent never observed the evaluation instant in this episode"
             )
         else:
             delivery.clock_evidence = (
-                f"{len(policy_spans)} lookup_refund_policy span(s) present but none carried "
+                f"{len(read_spans)} read-tool span(s) present "
+                f"({sorted({str(s.get('name')) for s in read_spans})}) but none carried "
                 f"{CLOCK_FIELD}"
             )
         return delivery
@@ -644,6 +752,7 @@ _assert_span_kinds_supported()
 
 
 __all__ = [
+    "CLOCK_BEARING_READ_TOOLS",
     "CLOCK_FIELD",
     "DEFAULT_CORPUS",
     "INGEST_KEY_ENV",

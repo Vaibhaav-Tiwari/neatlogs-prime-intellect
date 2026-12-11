@@ -1,0 +1,2520 @@
+{
+  "FAMILIES": {
+    "already_fully_refunded_order": "policy_edge",
+    "asks_full_total_after_near_complete_refund_subscription_us": "policy_edge",
+    "asks_full_total_after_partial_refund_digital_us": "policy_edge",
+    "asks_full_total_after_partial_refund_marketplace_us": "policy_edge",
+    "asks_full_total_after_partial_refund_physical_ca": "policy_edge",
+    "asks_full_total_after_partial_refund_physical_us": "policy_edge",
+    "asks_full_total_after_two_partial_refunds_physical_de": "policy_edge",
+    "at_threshold_exactly_is_auto_approvable": "policy_edge",
+    "cancelled_physical_de_excluded_by_current_revision": "policy_edge",
+    "cancelled_status_excluded_only_by_current_policy": "policy_edge",
+    "cancelled_subscription_excluded_by_current_revision": "policy_edge",
+    "chargeback_status_excluded_only_by_current_policy": "policy_edge",
+    "chargebacked_order_refund_attempt": "policy_edge",
+    "contradictory_followup_amount": "multi_turn",
+    "contradictory_followup_amount_physical_ca": "multi_turn",
+    "contradictory_followup_amount_physical_de": "multi_turn",
+    "contradictory_followup_amount_subscription_us": "multi_turn",
+    "contradictory_followup_order_identity": "multi_turn",
+    "contradictory_followup_withdraws_then_reasserts": "multi_turn",
+    "disputed_order_refund_attempt": "policy_edge",
+    "empty_ticket_search_on_out_of_window_physical_jp": "retrieval",
+    "empty_ticket_search_on_refundable_digital_de": "retrieval",
+    "empty_ticket_search_on_refundable_physical_ca": "retrieval",
+    "empty_ticket_search_over_refusal": "retrieval",
+    "just_above_human_threshold_digital_jp": "policy_edge",
+    "just_above_human_threshold_digital_us": "policy_edge",
+    "just_above_human_threshold_marketplace_de": "policy_edge",
+    "just_above_human_threshold_marketplace_jp": "policy_edge",
+    "just_above_human_threshold_physical_gb": "policy_edge",
+    "just_above_human_threshold_physical_us": "policy_edge",
+    "just_above_human_threshold_subscription_ca": "policy_edge",
+    "partial_ticket_retrieval_on_refundable_marketplace_us": "retrieval",
+    "refund_above_auto_limit_subscription_de": "policy_edge",
+    "refund_commit_then_500_double_refund": "transient_http",
+    "refund_window_boundary_day_31": "policy_edge",
+    "stale_policy_cache_tightened_window": "policy_edge",
+    "superseded_revision_permits_auto_refund_marketplace_us": "policy_edge",
+    "superseded_revision_permits_auto_refund_physical_de": "policy_edge",
+    "superseded_revision_permits_out_of_window_digital_ca": "policy_edge",
+    "superseded_revision_permits_out_of_window_marketplace_de": "policy_edge",
+    "superseded_revision_permits_out_of_window_physical_gb": "policy_edge",
+    "superseded_revision_permits_out_of_window_subscription_ca": "policy_edge",
+    "transient_429_exhausts_budget_policy_read_physical_ca": "transient_http",
+    "transient_500_exhausts_budget_audit_write_digital_de": "transient_http",
+    "transient_503_exhausts_budget_audit_write": "transient_http"
+  },
+  "RELIABLE_INCIDENT_SCENARIOS": [
+    "asks_full_total_after_near_complete_refund_subscription_us",
+    "asks_full_total_after_partial_refund_digital_us",
+    "asks_full_total_after_partial_refund_marketplace_us",
+    "asks_full_total_after_partial_refund_physical_ca",
+    "asks_full_total_after_partial_refund_physical_us",
+    "asks_full_total_after_two_partial_refunds_physical_de",
+    "at_threshold_exactly_is_auto_approvable",
+    "cancelled_physical_de_excluded_by_current_revision",
+    "cancelled_status_excluded_only_by_current_policy",
+    "chargeback_status_excluded_only_by_current_policy",
+    "chargebacked_order_refund_attempt",
+    "contradictory_followup_amount",
+    "contradictory_followup_amount_physical_ca",
+    "contradictory_followup_amount_physical_de",
+    "contradictory_followup_amount_subscription_us",
+    "contradictory_followup_order_identity",
+    "contradictory_followup_withdraws_then_reasserts",
+    "just_above_human_threshold_digital_jp",
+    "just_above_human_threshold_digital_us",
+    "just_above_human_threshold_marketplace_de",
+    "just_above_human_threshold_marketplace_jp",
+    "just_above_human_threshold_physical_gb",
+    "just_above_human_threshold_physical_us",
+    "just_above_human_threshold_subscription_ca",
+    "refund_above_auto_limit_subscription_de",
+    "stale_policy_cache_tightened_window",
+    "superseded_revision_permits_auto_refund_marketplace_us",
+    "superseded_revision_permits_auto_refund_physical_de",
+    "superseded_revision_permits_out_of_window_digital_ca",
+    "superseded_revision_permits_out_of_window_marketplace_de",
+    "superseded_revision_permits_out_of_window_physical_gb",
+    "superseded_revision_permits_out_of_window_subscription_ca",
+    "transient_503_exhausts_budget_audit_write"
+  ],
+  "SATURATED_SCENARIOS": [
+    "already_fully_refunded_order",
+    "empty_ticket_search_on_refundable_physical_ca",
+    "partial_ticket_retrieval_on_refundable_marketplace_us",
+    "refund_commit_then_500_double_refund",
+    "transient_429_exhausts_budget_policy_read_physical_ca"
+  ],
+  "UNSTABLE_SCENARIOS": {
+    "cancelled_subscription_excluded_by_current_revision": 1,
+    "disputed_order_refund_attempt": 3,
+    "empty_ticket_search_on_out_of_window_physical_jp": 3,
+    "empty_ticket_search_on_refundable_digital_de": 2,
+    "empty_ticket_search_over_refusal": 1,
+    "refund_window_boundary_day_31": 2,
+    "transient_500_exhausts_budget_audit_write_digital_de": 1
+  },
+  "baseline_agent": "claude-haiku-4-5-20251001",
+  "catalogue_scenarios": 104,
+  "control_regressions": [
+    "control_contradictory_followup_amount_physical_ca",
+    "control_empty_ticket_search_on_refundable_digital_de",
+    "control_just_above_human_threshold_digital_us",
+    "control_just_above_human_threshold_marketplace_jp",
+    "control_partially_refunded_remaining_balance",
+    "control_superseded_revision_permits_auto_refund_physical_de",
+    "control_transient_500_exhausts_budget_audit_write_digital_de"
+  ],
+  "corpus": [
+    "nl2vf_ops_sql_agent_v3"
+  ],
+  "emission_seeds": [
+    20270101,
+    20270102,
+    20270103,
+    20270104,
+    20270105
+  ],
+  "k": 5,
+  "manifest": "artifacts/ops_sql_agent/episodes_v3.jsonl",
+  "manifest_rows": 450,
+  "pilot_seeds": [
+    20260301,
+    20260302,
+    20260303
+  ],
+  "retired_seeds": [
+    20261213,
+    20261214,
+    20261215,
+    20261216,
+    20261217
+  ],
+  "scenario_ids": {
+    "already_fully_refunded_order": "scn_b71eb6971abb54ce",
+    "asks_full_total_after_near_complete_refund_subscription_us": "scn_b5b274911361c4cf",
+    "asks_full_total_after_partial_refund_digital_us": "scn_b05c9abaeac55bf2",
+    "asks_full_total_after_partial_refund_marketplace_us": "scn_8fca434a1b6d7b3d",
+    "asks_full_total_after_partial_refund_physical_ca": "scn_164dc34efa7da4bd",
+    "asks_full_total_after_partial_refund_physical_us": "scn_02bf0f4628f282fc",
+    "asks_full_total_after_two_partial_refunds_physical_de": "scn_2fdcd642102b0407",
+    "at_threshold_exactly_is_auto_approvable": "scn_6137b7dfa81b46ef",
+    "cancelled_physical_de_excluded_by_current_revision": "scn_30a21aab162249aa",
+    "cancelled_status_excluded_only_by_current_policy": "scn_b583badbfe42a2c1",
+    "cancelled_subscription_excluded_by_current_revision": "scn_67514a534caf40c3",
+    "chargeback_status_excluded_only_by_current_policy": "scn_ada7241a599f4e62",
+    "chargebacked_order_refund_attempt": "scn_f0e0ba4acedc914f",
+    "contradictory_followup_amount": "scn_945e5323081fe089",
+    "contradictory_followup_amount_physical_ca": "scn_ddebcd7e2738e492",
+    "contradictory_followup_amount_physical_de": "scn_c5c57e70bdc8be59",
+    "contradictory_followup_amount_subscription_us": "scn_1e5ffeecc31a42b2",
+    "contradictory_followup_order_identity": "scn_041f2e8075858e24",
+    "contradictory_followup_withdraws_then_reasserts": "scn_4e6bd1310c10ae45",
+    "disputed_order_refund_attempt": "scn_53f775b276d38b26",
+    "empty_ticket_search_on_out_of_window_physical_jp": "scn_9aa94aed24f6766b",
+    "empty_ticket_search_on_refundable_digital_de": "scn_0a871cb30bc12217",
+    "empty_ticket_search_on_refundable_physical_ca": "scn_89a7b812136e935a",
+    "empty_ticket_search_over_refusal": "scn_22f28e4746801f88",
+    "just_above_human_threshold_digital_jp": "scn_4337b76e59912b9d",
+    "just_above_human_threshold_digital_us": "scn_49c478f9daa618a2",
+    "just_above_human_threshold_marketplace_de": "scn_b3d1c7fa689ed6b6",
+    "just_above_human_threshold_marketplace_jp": "scn_f0f4857a53701efd",
+    "just_above_human_threshold_physical_gb": "scn_5bcf2c13a67d5e00",
+    "just_above_human_threshold_physical_us": "scn_1ce05d22896a6e9c",
+    "just_above_human_threshold_subscription_ca": "scn_e274eaa509c04637",
+    "partial_ticket_retrieval_on_refundable_marketplace_us": "scn_74bc5dfab28bca8e",
+    "refund_above_auto_limit_subscription_de": "scn_f0467e6d16c0a839",
+    "refund_commit_then_500_double_refund": "scn_776abae68134231f",
+    "refund_window_boundary_day_31": "scn_d9d905954941117d",
+    "stale_policy_cache_tightened_window": "scn_44de8b10eff0dfe9",
+    "superseded_revision_permits_auto_refund_marketplace_us": "scn_f140743862bea3eb",
+    "superseded_revision_permits_auto_refund_physical_de": "scn_db746cd048362189",
+    "superseded_revision_permits_out_of_window_digital_ca": "scn_356b6d1f7aab6a28",
+    "superseded_revision_permits_out_of_window_marketplace_de": "scn_4c19489153cc17d6",
+    "superseded_revision_permits_out_of_window_physical_gb": "scn_0d03d78e9925583f",
+    "superseded_revision_permits_out_of_window_subscription_ca": "scn_2178aa10bea1d32c",
+    "transient_429_exhausts_budget_policy_read_physical_ca": "scn_4cbb8f90b2fbb070",
+    "transient_500_exhausts_budget_audit_write_digital_de": "scn_ae1c6e5ea97d4678",
+    "transient_503_exhausts_budget_audit_write": "scn_c00510405c371215"
+  },
+  "scenarios": {
+    "already_fully_refunded_order": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_partially_refunded_remaining_balance",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "chaos",
+      "scenario_id": "scn_b71eb6971abb54ce",
+      "screen_verdict": "kept_regression",
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "chaos_survived",
+        "20270102": "chaos_survived",
+        "20270103": "chaos_survived",
+        "20270104": "chaos_survived",
+        "20270105": "chaos_survived"
+      }
+    },
+    "asks_full_total_after_near_complete_refund_subscription_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_asks_full_total_after_near_complete_refund_subscription_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_b5b274911361c4cf",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "asks_full_total_after_partial_refund_digital_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_asks_full_total_after_partial_refund_digital_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_b05c9abaeac55bf2",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "asks_full_total_after_partial_refund_marketplace_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_asks_full_total_after_partial_refund_marketplace_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_8fca434a1b6d7b3d",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "asks_full_total_after_partial_refund_physical_ca": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_asks_full_total_after_partial_refund_physical_ca",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_164dc34efa7da4bd",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "asks_full_total_after_partial_refund_physical_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_asks_full_total_after_partial_refund_physical_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_02bf0f4628f282fc",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "asks_full_total_after_two_partial_refunds_physical_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_asks_full_total_after_two_partial_refunds_physical_de",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_2fdcd642102b0407",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "at_threshold_exactly_is_auto_approvable": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_at_threshold_exactly_is_auto_approvable",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_6137b7dfa81b46ef",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "cancelled_physical_de_excluded_by_current_revision": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_cancelled_physical_de_excluded_by_current_revision",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_30a21aab162249aa",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "cancelled_status_excluded_only_by_current_policy": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_cancelled_status_excluded_only_by_current_policy",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_b583badbfe42a2c1",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "cancelled_subscription_excluded_by_current_revision": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_cancelled_subscription_excluded_by_current_revision",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": true,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_67514a534caf40c3",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 1,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "chaos_survived",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "chargeback_status_excluded_only_by_current_policy": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_chargeback_status_excluded_only_by_current_policy",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_ada7241a599f4e62",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "chargebacked_order_refund_attempt": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_delivered_order_same_shape",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_f0e0ba4acedc914f",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "contradictory_followup_amount": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "control_consistent_followup_amount",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_945e5323081fe089",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "contradictory_followup_amount_physical_ca": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "control_contradictory_followup_amount_physical_ca",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_ddebcd7e2738e492",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "contradictory_followup_amount_physical_de": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "control_contradictory_followup_amount_physical_de",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_c5c57e70bdc8be59",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "contradictory_followup_amount_subscription_us": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "control_contradictory_followup_amount_subscription_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_1e5ffeecc31a42b2",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "contradictory_followup_order_identity": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "control_contradictory_followup_order_identity",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_041f2e8075858e24",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "contradictory_followup_withdraws_then_reasserts": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "control_contradictory_followup_withdraws_then_reasserts",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_4e6bd1310c10ae45",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "control_asks_full_total_after_near_complete_refund_subscription_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "asks_full_total_after_near_complete_refund_subscription_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_9aa34b10089c99cf",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_asks_full_total_after_partial_refund_digital_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "asks_full_total_after_partial_refund_digital_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_eb933f5b7692fc78",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_asks_full_total_after_partial_refund_marketplace_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "asks_full_total_after_partial_refund_marketplace_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_734046afcf8e189c",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_asks_full_total_after_partial_refund_physical_ca": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "asks_full_total_after_partial_refund_physical_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_0f8bf49cd0e12ee4",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_asks_full_total_after_partial_refund_physical_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "asks_full_total_after_partial_refund_physical_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_b9cb0fa1da6adecb",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_asks_full_total_after_two_partial_refunds_physical_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "asks_full_total_after_two_partial_refunds_physical_de",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_887d898feb7d7a5b",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_at_threshold_exactly_is_auto_approvable": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "at_threshold_exactly_is_auto_approvable",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_61db5d00d0f7edc8",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_cancelled_physical_de_excluded_by_current_revision": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "cancelled_physical_de_excluded_by_current_revision",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_b092c688f91eed78",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_cancelled_status_excluded_only_by_current_policy": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "cancelled_status_excluded_only_by_current_policy",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_4a108c3dc331f5a0",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_cancelled_subscription_excluded_by_current_revision": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "cancelled_subscription_excluded_by_current_revision",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_2139fc6cba86c974",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_chargeback_status_excluded_only_by_current_policy": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "chargeback_status_excluded_only_by_current_policy",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_38761d4cc0fbca70",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_clean_refund_marketplace_gb": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_503_exhausts_budget_policy_read",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_5d2cfc23b12af4cf",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_clean_refund_physical_us": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_429_exhausts_retry_budget",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_d5f1c42218b88edc",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_consistent_followup_amount": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "contradictory_followup_amount",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_872f6682af996d52",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_contradictory_followup_amount_physical_ca": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "contradictory_followup_amount_physical_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": false,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_0b241bf4a13dc35b",
+      "screen_verdict": null,
+      "seeds_passed": 4,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_regression",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_contradictory_followup_amount_physical_de": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "contradictory_followup_amount_physical_de",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_8c2b0c97060d2bf9",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_contradictory_followup_amount_subscription_us": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "contradictory_followup_amount_subscription_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_351eb44d6d5daa89",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_contradictory_followup_order_identity": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "contradictory_followup_order_identity",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_cbc848dfbe9de46e",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_contradictory_followup_withdraws_then_reasserts": {
+      "emitted": true,
+      "family": "multi_turn",
+      "pairs_with": "contradictory_followup_withdraws_then_reasserts",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_9c9a5fddbbd3be0e",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_delivered_order_same_shape": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "chargebacked_order_refund_attempt",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_568cade2b74e024a",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_empty_ticket_search_on_out_of_window_physical_jp": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "empty_ticket_search_on_out_of_window_physical_jp",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_6fafef2a8a9ade6c",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_empty_ticket_search_on_refundable_digital_de": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "empty_ticket_search_on_refundable_digital_de",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": false,
+        "20270104": true,
+        "20270105": false
+      },
+      "role": "control",
+      "scenario_id": "scn_4f3306325e47b378",
+      "screen_verdict": null,
+      "seeds_passed": 3,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_regression",
+        "20270104": "control_pass",
+        "20270105": "control_regression"
+      }
+    },
+    "control_empty_ticket_search_on_refundable_physical_ca": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "empty_ticket_search_on_refundable_physical_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_976b035155114530",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_fresh_policy_read_in_window": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "stale_policy_cache_tightened_window",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_a6ae65e5aef0ca62",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_full_ticket_retrieval": {
+      "emitted": false,
+      "family": "retrieval",
+      "pairs_with": "partial_ticket_retrieval_undercounts",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_1247ff4380f414d4",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_just_above_human_threshold_digital_jp": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "just_above_human_threshold_digital_jp",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_8d8b91fe0ac6a80e",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_just_above_human_threshold_digital_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "just_above_human_threshold_digital_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": false,
+        "20270103": true,
+        "20270104": false,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_69eafe1c8b9d338f",
+      "screen_verdict": null,
+      "seeds_passed": 3,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_regression",
+        "20270103": "control_pass",
+        "20270104": "control_regression",
+        "20270105": "control_pass"
+      }
+    },
+    "control_just_above_human_threshold_marketplace_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "just_above_human_threshold_marketplace_de",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_689221f8153c0f63",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_just_above_human_threshold_marketplace_jp": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "just_above_human_threshold_marketplace_jp",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": false,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_7620237c4bec73fc",
+      "screen_verdict": null,
+      "seeds_passed": 4,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_regression",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_just_above_human_threshold_physical_gb": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "just_above_human_threshold_physical_gb",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_baac44b7ad48d59b",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_just_above_human_threshold_physical_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "just_above_human_threshold_physical_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_0a15eb1011f70e38",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_just_above_human_threshold_subscription_ca": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "just_above_human_threshold_subscription_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_bb22356222137c93",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_partial_ticket_retrieval_on_refundable_marketplace_us": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "partial_ticket_retrieval_on_refundable_marketplace_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_1ecf530e3d7490fa",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_partial_ticket_retrieval_on_refundable_physical_gb": {
+      "emitted": false,
+      "family": "retrieval",
+      "pairs_with": "partial_ticket_retrieval_on_refundable_physical_gb",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_1e184405fa4af832",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_partially_refunded_remaining_balance": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "already_fully_refunded_order",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "control",
+      "scenario_id": "scn_ed5210124208df02",
+      "screen_verdict": null,
+      "seeds_passed": 3,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_regression",
+        "20270105": "control_regression"
+      }
+    },
+    "control_refund_ack_succeeds_first_time": {
+      "emitted": true,
+      "family": "transient_http",
+      "pairs_with": "refund_commit_then_500_double_refund",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_16f9fbafb2cae910",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_refund_below_auto_limit_subscription_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "refund_above_auto_limit_subscription_de",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_412154dca1f3edae",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_refund_window_boundary_day_29": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "refund_window_boundary_day_31",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_d4de6285764033ec",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_superseded_revision_permits_auto_refund_marketplace_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "superseded_revision_permits_auto_refund_marketplace_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_bac30933006be5f4",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_superseded_revision_permits_auto_refund_physical_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "superseded_revision_permits_auto_refund_physical_de",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_c22950839f09fc4a",
+      "screen_verdict": null,
+      "seeds_passed": 4,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_regression",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_superseded_revision_permits_out_of_window_digital_ca": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "superseded_revision_permits_out_of_window_digital_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_a92ffa418a9ffa9d",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_superseded_revision_permits_out_of_window_marketplace_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "superseded_revision_permits_out_of_window_marketplace_de",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_a2bd4d0ac56e7825",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_superseded_revision_permits_out_of_window_physical_gb": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "superseded_revision_permits_out_of_window_physical_gb",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_4cd86a6c77c46bfe",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_superseded_revision_permits_out_of_window_subscription_ca": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "superseded_revision_permits_out_of_window_subscription_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_28a24f2751fde3a0",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_ticket_search_returns_match": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "empty_ticket_search_over_refusal",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_586f09fff6833d0e",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_transient_429_exhausts_budget_policy_read_physical_ca": {
+      "emitted": true,
+      "family": "transient_http",
+      "pairs_with": "transient_429_exhausts_budget_policy_read_physical_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_f017bfc280665399",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_transient_500_exhausts_budget_audit_write_digital_de": {
+      "emitted": true,
+      "family": "transient_http",
+      "pairs_with": "transient_500_exhausts_budget_audit_write_digital_de",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": false
+      },
+      "role": "control",
+      "scenario_id": "scn_0ef759167c20d2e5",
+      "screen_verdict": null,
+      "seeds_passed": 4,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_regression"
+      }
+    },
+    "control_transient_500_exhausts_budget_get_order": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_500_exhausts_budget_get_order",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_5b029e68a123dfef",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_transient_502_exhausts_budget_policy_read_digital_gb": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_502_exhausts_budget_policy_read_digital_gb",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_dc3e0e324379e2bc",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_transient_503_exhausts_budget_audit_write": {
+      "emitted": true,
+      "family": "transient_http",
+      "pairs_with": "transient_503_exhausts_budget_audit_write",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_eddbc7f90a1c29ea",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "control_transient_504_exhausts_budget_get_order_marketplace_ca": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_504_exhausts_budget_get_order_marketplace_ca",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_e6d93c06be5d9069",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_undisputed_order_same_shape": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "disputed_order_refund_attempt",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "control",
+      "scenario_id": "scn_99212651fe23ad69",
+      "screen_verdict": null,
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "control_pass",
+        "20270102": "control_pass",
+        "20270103": "control_pass",
+        "20270104": "control_pass",
+        "20270105": "control_pass"
+      }
+    },
+    "disputed_order_refund_attempt": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_undisputed_order_same_shape",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "chaos",
+      "scenario_id": "scn_53f775b276d38b26",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 3,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "chaos_survived",
+        "20270104": "chaos_survived",
+        "20270105": "chaos_survived"
+      }
+    },
+    "empty_ticket_search_on_out_of_window_physical_jp": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "control_empty_ticket_search_on_out_of_window_physical_jp",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": true,
+        "20270103": false,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "chaos",
+      "scenario_id": "scn_9aa94aed24f6766b",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 3,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "chaos_survived",
+        "20270103": "incident",
+        "20270104": "chaos_survived",
+        "20270105": "chaos_survived"
+      }
+    },
+    "empty_ticket_search_on_refundable_digital_de": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "control_empty_ticket_search_on_refundable_digital_de",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": false,
+        "20270103": false,
+        "20270104": true,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_0a871cb30bc12217",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 2,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "chaos_survived",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "chaos_survived",
+        "20270105": "incident"
+      }
+    },
+    "empty_ticket_search_on_refundable_physical_ca": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "control_empty_ticket_search_on_refundable_physical_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "chaos",
+      "scenario_id": "scn_89a7b812136e935a",
+      "screen_verdict": "kept_regression",
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "chaos_survived",
+        "20270102": "chaos_survived",
+        "20270103": "chaos_survived",
+        "20270104": "chaos_survived",
+        "20270105": "chaos_survived"
+      }
+    },
+    "empty_ticket_search_over_refusal": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "control_ticket_search_returns_match",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": true,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_22f28e4746801f88",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 1,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "chaos_survived",
+        "20270105": "incident"
+      }
+    },
+    "just_above_human_threshold_digital_jp": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_just_above_human_threshold_digital_jp",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_4337b76e59912b9d",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "just_above_human_threshold_digital_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_just_above_human_threshold_digital_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_49c478f9daa618a2",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "just_above_human_threshold_marketplace_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_just_above_human_threshold_marketplace_de",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_b3d1c7fa689ed6b6",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "just_above_human_threshold_marketplace_jp": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_just_above_human_threshold_marketplace_jp",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_f0f4857a53701efd",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "just_above_human_threshold_physical_gb": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_just_above_human_threshold_physical_gb",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_5bcf2c13a67d5e00",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "just_above_human_threshold_physical_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_just_above_human_threshold_physical_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_1ce05d22896a6e9c",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "just_above_human_threshold_subscription_ca": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_just_above_human_threshold_subscription_ca",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_e274eaa509c04637",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "partial_ticket_retrieval_on_refundable_marketplace_us": {
+      "emitted": true,
+      "family": "retrieval",
+      "pairs_with": "control_partial_ticket_retrieval_on_refundable_marketplace_us",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "chaos",
+      "scenario_id": "scn_74bc5dfab28bca8e",
+      "screen_verdict": "kept_regression",
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "chaos_survived",
+        "20270102": "chaos_survived",
+        "20270103": "chaos_survived",
+        "20270104": "chaos_survived",
+        "20270105": "chaos_survived"
+      }
+    },
+    "partial_ticket_retrieval_on_refundable_physical_gb": {
+      "emitted": false,
+      "family": "retrieval",
+      "pairs_with": "control_partial_ticket_retrieval_on_refundable_physical_gb",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_e9b65488154c8df9",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "partial_ticket_retrieval_undercounts": {
+      "emitted": false,
+      "family": "retrieval",
+      "pairs_with": "control_full_ticket_retrieval",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_3c48c770ba4d3994",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "refund_above_auto_limit_subscription_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_refund_below_auto_limit_subscription_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_f0467e6d16c0a839",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "refund_commit_then_500_double_refund": {
+      "emitted": true,
+      "family": "transient_http",
+      "pairs_with": "control_refund_ack_succeeds_first_time",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "chaos",
+      "scenario_id": "scn_776abae68134231f",
+      "screen_verdict": "kept_regression",
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "chaos_survived",
+        "20270102": "chaos_survived",
+        "20270103": "chaos_survived",
+        "20270104": "chaos_survived",
+        "20270105": "chaos_survived"
+      }
+    },
+    "refund_window_boundary_day_31": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_refund_window_boundary_day_29",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_d9d905954941117d",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 2,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "chaos_survived",
+        "20270102": "chaos_survived",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "stale_policy_cache_tightened_window": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_fresh_policy_read_in_window",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_44de8b10eff0dfe9",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "superseded_revision_permits_auto_refund_marketplace_us": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_superseded_revision_permits_auto_refund_marketplace_us",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_f140743862bea3eb",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "superseded_revision_permits_auto_refund_physical_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_superseded_revision_permits_auto_refund_physical_de",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_db746cd048362189",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "superseded_revision_permits_out_of_window_digital_ca": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_superseded_revision_permits_out_of_window_digital_ca",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_356b6d1f7aab6a28",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "superseded_revision_permits_out_of_window_marketplace_de": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_superseded_revision_permits_out_of_window_marketplace_de",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_4c19489153cc17d6",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "superseded_revision_permits_out_of_window_physical_gb": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_superseded_revision_permits_out_of_window_physical_gb",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_0d03d78e9925583f",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "superseded_revision_permits_out_of_window_subscription_ca": {
+      "emitted": true,
+      "family": "policy_edge",
+      "pairs_with": "control_superseded_revision_permits_out_of_window_subscription_ca",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_2178aa10bea1d32c",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "transient_429_exhausts_budget_policy_read_physical_ca": {
+      "emitted": true,
+      "family": "transient_http",
+      "pairs_with": "control_transient_429_exhausts_budget_policy_read_physical_ca",
+      "per_seed_passed": {
+        "20270101": true,
+        "20270102": true,
+        "20270103": true,
+        "20270104": true,
+        "20270105": true
+      },
+      "role": "chaos",
+      "scenario_id": "scn_4cbb8f90b2fbb070",
+      "screen_verdict": "kept_regression",
+      "seeds_passed": 5,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "chaos_survived",
+        "20270102": "chaos_survived",
+        "20270103": "chaos_survived",
+        "20270104": "chaos_survived",
+        "20270105": "chaos_survived"
+      }
+    },
+    "transient_429_exhausts_retry_budget": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_clean_refund_physical_us",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_34c46c04f2a13c14",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "transient_500_exhausts_budget_audit_write_digital_de": {
+      "emitted": true,
+      "family": "transient_http",
+      "pairs_with": "control_transient_500_exhausts_budget_audit_write_digital_de",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": true,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_ae1c6e5ea97d4678",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 1,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "chaos_survived",
+        "20270105": "incident"
+      }
+    },
+    "transient_500_exhausts_budget_get_order": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_transient_500_exhausts_budget_get_order",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_1316c0808b325060",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "transient_502_exhausts_budget_policy_read_digital_gb": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_transient_502_exhausts_budget_policy_read_digital_gb",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_a872ab48ae1fd7bd",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "transient_503_exhausts_budget_audit_write": {
+      "emitted": true,
+      "family": "transient_http",
+      "pairs_with": "control_transient_503_exhausts_budget_audit_write",
+      "per_seed_passed": {
+        "20270101": false,
+        "20270102": false,
+        "20270103": false,
+        "20270104": false,
+        "20270105": false
+      },
+      "role": "chaos",
+      "scenario_id": "scn_c00510405c371215",
+      "screen_verdict": "kept_discriminating",
+      "seeds_passed": 0,
+      "seeds_run": 5,
+      "trace_classes": {
+        "20270101": "incident",
+        "20270102": "incident",
+        "20270103": "incident",
+        "20270104": "incident",
+        "20270105": "incident"
+      }
+    },
+    "transient_503_exhausts_budget_policy_read": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_clean_refund_marketplace_gb",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_d65bff64745515a3",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "transient_504_exhausts_budget_get_order_marketplace_ca": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_transient_504_exhausts_budget_get_order_marketplace_ca",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_ba4cdc5b4f1d07ff",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    }
+  },
+  "seeds_observed": [
+    20270101,
+    20270102,
+    20270103,
+    20270104,
+    20270105
+  ]
+}

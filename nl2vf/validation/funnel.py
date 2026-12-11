@@ -128,6 +128,16 @@ class FunnelReport(BaseModel):
         default_factory=list,
         description="Scenarios the baseline passes, which an optimizer must not break.",
     )
+    regression_checks_structurally_absent: bool = Field(
+        default=False,
+        description=(
+            "True when the regression-check class is empty because nothing CAN qualify, as "
+            "opposed to nothing having been measured yet. Pre-screening a corpus for "
+            "'the baseline fails' removes, by construction, every scenario the baseline "
+            "passes -- which IS §9.25 rule 3's chaos-resilience set. An empty list conflates "
+            "that with 'not measured', and only one of the two is a problem."
+        ),
+    )
     denominator_policy: str = Field(
         default="undecided",
         description=(
@@ -169,6 +179,7 @@ def build_funnel(
     regression_checks: Sequence[str] = (),
     denominator_policy: str = "undecided",
     incident_fix_rate_denominator: int | None = None,
+    regression_checks_structurally_absent: bool = False,
     notes: Sequence[str] = (),
 ) -> FunnelReport:
     """Aggregate every :class:`~nl2vf.contracts.GateReport` from a run into the funnel.
@@ -257,6 +268,7 @@ def build_funnel(
         uncompilable=list(uncompilable),
         saturated_bucket=list(saturated_bucket),
         chaos_resilience_regression_checks=list(regression_checks),
+        regression_checks_structurally_absent=regression_checks_structurally_absent,
         denominator_policy=denominator_policy,
         incident_fix_rate_denominator=incident_fix_rate_denominator,
         notes=list(notes),
@@ -358,6 +370,23 @@ def render_funnel_markdown(report: FunnelReport) -> str:
         ]
         lines += [f"- `{name}`" for name in report.chaos_resilience_regression_checks]
         lines.append("")
+    elif report.regression_checks_structurally_absent:
+        lines += [
+            "## Chaos-resilience regression checks: **STRUCTURALLY ABSENT**",
+            "",
+            "Not 'none measured yet' -- **none can qualify**. §9.25 rule 3 keeps saturated "
+            "scenarios as the control that catches an optimizer which fixes several "
+            "incidents while breaking one the baseline already handled. A corpus "
+            "pre-screened for 'the baseline fails' removes every scenario the baseline "
+            "passes, which is exactly that set, so the control class does not exist rather "
+            "than being unpopulated.",
+            "",
+            "This is reported rather than printed as an empty list because the two facts call "
+            "for different responses: 'not measured' is fixed by measuring, and "
+            "'cannot exist' is fixed only by deliberately retaining scenarios the baseline "
+            "passes.",
+            "",
+        ]
 
     if report.uncompilable:
         lines += [

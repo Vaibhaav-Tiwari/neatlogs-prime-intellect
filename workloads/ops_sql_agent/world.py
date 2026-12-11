@@ -119,6 +119,22 @@ class PolicyRow:
             "max_auto_refund_cents": self.max_auto_refund_cents,
             "requires_human_above_cents": self.requires_human_above_cents,
             "effective_from": self.effective_from,
+            # The instant this revision stopped being current, or null when it still is.
+            #
+            # Strictly factual and deliberately free of any remediation hint: it states when
+            # supersession happened, never what to do about it. The reasoning step -- "this
+            # revision was superseded before the instant I am evaluating as of, so it is not
+            # the policy in force" -- is left entirely to the agent, which is what keeps the
+            # stale-policy scenario a test of reasoning rather than instruction-following.
+            #
+            # Why it has to be here at all: before this field, staleness was not derivable
+            # from a trace by *any* means. `effective_from` later than `evaluated_as_of` is
+            # the not-yet-effective case the service rejects with a 422; earlier does not
+            # imply stale; and supersession itself was invisible. So the stale-policy
+            # Detection could only test whether a read was cache-served, which is a proxy
+            # that fires on correct agents (a cache hit is not an error) and misses real
+            # staleness (a superseded policy read directly is still wrong).
+            "superseded_at": self.superseded_at,
         }
 
 

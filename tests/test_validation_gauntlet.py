@@ -81,8 +81,7 @@ def test_the_real_package_survives_every_blocking_gate(tmp_path: Path, bundle) -
         bundle=bundle,
     )
     assert result.blocking_failures() == [], [
-        (report.gate.value, report.task_id, report.reason)
-        for report in result.blocking_failures()
+        (report.gate.value, report.task_id, report.reason) for report in result.blocking_failures()
     ]
     funnel = result.funnel()
     assert funnel.tasks_total == 3
@@ -124,9 +123,7 @@ def test_gate_6_is_absent_from_the_blocking_set(tmp_path: Path) -> None:
 # ======================================================================================
 
 
-def test_the_repair_loop_compiles_gates_and_logs_every_attempt(
-    tmp_path: Path, bundle
-) -> None:
+def test_the_repair_loop_compiles_gates_and_logs_every_attempt(tmp_path: Path, bundle) -> None:
     """The real ``compile(bundle, attempt, prior_gate_reports)`` interface, driven end to end."""
     from nl2vf.validation import repair_and_validate
 
@@ -304,10 +301,16 @@ def test_a_gate_failure_after_the_budget_is_written_to_the_taxonomy(tmp_path: Pa
 # ======================================================================================
 
 
+def _derived_sid(name: str) -> str:
+    """A provenance-valid scenario id. Derived, because #31's checksum rejects a made-up one
+    -- which it did to the first version of these tests, correctly."""
+    from nl2vf.contracts import WorkloadId, derive_scenario_id
+
+    return derive_scenario_id(workload=WorkloadId.OPS_SQL_AGENT, scenario_name=name)
+
+
 def _report(task: str, gate: GateId, status: GateStatus, attempt: int = 1) -> GateReport:
-    return GateReport(
-        task_id=task, gate=gate, status=status, attempt=attempt, reason="synthetic"
-    )
+    return GateReport(task_id=task, gate=gate, status=status, attempt=attempt, reason="synthetic")
 
 
 def test_an_errored_gate_is_never_counted_as_a_pass() -> None:
@@ -383,8 +386,12 @@ def test_the_funnel_keeps_the_saturated_bucket_separate_from_the_refusals() -> N
         saturated_bucket=["already_fully_refunded_order"],
         regression_checks=["already_fully_refunded_order"],
         uncompilable=[
-            UncompilableEntry(subject="INC-9", gate=GateId.G2A_OFFLINE_RESCORE, attempts_spent=3,
-                              reason="judge-typed Detection")
+            UncompilableEntry(
+                subject="INC-9",
+                gate=GateId.G2A_OFFLINE_RESCORE,
+                attempts_spent=3,
+                reason="judge-typed Detection",
+            )
         ],
     )
     assert funnel.saturated_bucket == ["already_fully_refunded_order"]
@@ -400,7 +407,9 @@ def test_a_reason_containing_a_pipe_cannot_break_the_markdown_table() -> None:
         [],
         uncompilable=[
             UncompilableEntry(
-                subject="INC-9", gate=None, attempts_spent=1,
+                subject="INC-9",
+                gate=None,
+                attempts_spent=1,
                 reason="a | pipe and a\nnewline",
             )
         ],
@@ -468,8 +477,10 @@ def test_validate_runs_the_real_gauntlet_over_the_committed_package(tmp_path: Pa
         if line.strip()
     ]
     assert len(reports) == 21  # 3 tasks x 7 gate ids
-    assert (tmp_path / "funnel.md").read_text(encoding="utf-8").startswith(
-        "# Compiler Gate Survival Funnel"
+    assert (
+        (tmp_path / "funnel.md")
+        .read_text(encoding="utf-8")
+        .startswith("# Compiler Gate Survival Funnel")
     )
 
 
@@ -497,7 +508,20 @@ def test_validate_fails_closed_without_a_holdout_lock(tmp_path: Path) -> None:
 
 
 def test_validate_records_the_denominator_policy_it_was_given(tmp_path: Path) -> None:
-    for policy, expected in (("exclude_unstable", 5), ("include_unstable", 7)):
+    from nl2vf.validation.corpus import (
+        RELIABLE_INCIDENT_SCENARIOS,
+        UNSTABLE_SCENARIOS,
+    )
+
+    # Derived from the corpus: the property is that the two policies differ by exactly the
+    # unstable band, not that the denominator is any particular integer.
+    reliable, unstable = len(RELIABLE_INCIDENT_SCENARIOS), len(UNSTABLE_SCENARIOS)
+    assert unstable, "with an empty unstable band both policies agree and prove nothing"
+
+    for policy, expected in (
+        ("exclude_unstable", reliable),
+        ("include_unstable", reliable + unstable),
+    ):
         result = runner.invoke(
             app,
             [
@@ -988,3 +1012,313 @@ def test_the_manifest_and_the_plans_must_agree_on_the_join_key(tmp_path: Path) -
 
     with pytest.raises(PackageLayoutError, match="two sources of Gate 6's join key"):
         load_package(copy, lock_path=FIXTURE_LOCK)
+
+
+# ======================================================================================
+# (b) "none exist because none can" and "none measured yet" are different facts
+# ======================================================================================
+
+
+def test_the_funnel_says_the_regression_class_is_STRUCTURALLY_ABSENT() -> None:
+    """RED-first: an empty regression-check list must say WHY it is empty.
+
+    §9.25 rule 3 keeps saturated scenarios as chaos-resilience regression checks -- the
+    control that catches an optimizer which fixes seven incidents while breaking one the
+    baseline already handled. Pre-screening removes, BY CONSTRUCTION, every scenario the
+    baseline passes, which IS that set. So on a pre-screened corpus the list is empty not
+    because nothing was measured but because nothing can qualify.
+
+    Printing an empty list conflates that with "not measured yet", and only one of the two is
+    a problem. The funnel has to distinguish them.
+    """
+    funnel = build_funnel(
+        [_report("t1", GateId.G6_SIGNAL_BAND, GateStatus.PASSED)],
+        saturated_bucket=[],
+        regression_checks=[],
+        regression_checks_structurally_absent=True,
+    )
+    assert funnel.regression_checks_structurally_absent is True
+    markdown = render_funnel_markdown(funnel)
+    assert "STRUCTURALLY ABSENT" in markdown
+    assert "none can qualify" in markdown
+    # ...and the not-measured case must read differently.
+    unmeasured = build_funnel(
+        [_report("t1", GateId.G6_SIGNAL_BAND, GateStatus.SKIPPED)],
+        regression_checks=[],
+        regression_checks_structurally_absent=False,
+    )
+    assert "STRUCTURALLY ABSENT" not in render_funnel_markdown(unmeasured)
+
+
+# ======================================================================================
+# (c) Gate 1's gold check is the reference evidence Gate 6 lacks
+# ======================================================================================
+
+
+def test_gate1s_gold_verdict_becomes_gate6s_reference_evidence(tmp_path: Path) -> None:
+    """RED-first: the highest-value fix. Pre-screening admits IMPOSSIBLE tasks.
+
+    The pre-screen selects for "the baseline fails", and that is the same selection that
+    admits tasks no agent can solve. Those would sit in the Incident Fix Rate denominator
+    depressing every arm equally -- destroying the discrimination the expansion was meant to
+    buy. "Hard" and "discriminating" are not the same property.
+
+    Gate 1 already generates the missing evidence: `gold_reward == 1.0` proves a passing
+    trajectory EXISTS. So Gate 1's per-task verdict is exactly Gate 6's `reference_passed`,
+    and wiring it converts `impossibility_unmeasured` into measured.
+
+    Tri-state preserved: gold passing -> True; gold measurably failing -> False; gold check
+    unable to run -> absent, never False. A missing measurement must not become a claim.
+    """
+    from nl2vf.validation.gauntlet import reference_passed_from_gate1
+
+    sid = _derived_sid("some_scenario")
+    passing = _report("t1", GateId.G1_STRUCTURAL_PARITY, GateStatus.PASSED)
+    passing = passing.model_copy(update={"measurements": {"gold_reward": 1.0}})
+    assert reference_passed_from_gate1([passing], {"t1": sid}) == {sid: True}
+
+    failing = _report("t2", GateId.G1_STRUCTURAL_PARITY, GateStatus.FAILED)
+    failing = failing.model_copy(update={"measurements": {"gold_reward": 0.0}})
+    assert reference_passed_from_gate1([failing], {"t2": sid}) == {sid: False}
+
+    # Gold check could not run -> ABSENT, not False.
+    unrun = _report("t3", GateId.G1_STRUCTURAL_PARITY, GateStatus.FAILED)
+    assert reference_passed_from_gate1([unrun], {"t3": sid}) == {}
+
+    # A task with no scenario id contributes nothing, because the key is the join.
+    assert reference_passed_from_gate1([passing], {}) == {}
+
+
+def test_an_impossible_scenario_is_flagged_once_gate1_supplies_the_evidence() -> None:
+    """The consequence: a task the pre-screen let through is now caught rather than counted.
+
+    Without Gate 1's evidence a 0/5 scenario reads as a reliable incident -- the band Gate 6
+    wants. With it, a 0/5 scenario whose gold ALSO fails is flagged impossible and routed to
+    the taxonomy, instead of silently depressing every arm's fix rate.
+    """
+    from nl2vf.contracts import ScenarioBaselineSummary, TraceClass, WorkloadId
+    from nl2vf.validation.bands import Band, build_band_report
+
+    sid = _derived_sid("an_impossible_scenario")
+    summary = ScenarioBaselineSummary.from_classes(
+        scenario_id=sid,
+        baseline_agent="b",
+        classes=[TraceClass.INCIDENT] * 5,
+        seeds=[1, 2, 3, 4, 5],
+        workload=WorkloadId.OPS_SQL_AGENT,
+    )
+    # No evidence: a reliable incident, impossibility merely unmeasured.
+    bare = build_band_report([summary])
+    assert bare.scenarios[0].band is Band.RELIABLE_INCIDENT
+    assert bare.impossible == ()
+    assert len(bare.impossibility_unmeasured) == 1
+
+    # Gate 1 says the gold fails too -> impossible, and now visible.
+    measured = build_band_report([summary], reference_passed={sid: False})
+    assert len(measured.impossible) == 1
+    assert measured.impossibility_unmeasured == ()
+
+
+def test_the_wiring_fires_in_a_real_run_not_only_in_the_helper(tmp_path: Path, bundle) -> None:
+    """End to end: Gate 1's gold verdict reaches Gate 6's measurements in a real gauntlet run.
+
+    A helper that works in isolation while nothing calls it is the gap agent5 documented when
+    its five call sites reported NOT VERIFIED against a function that did not exist. So this
+    drives `validate_package` and reads Gate 6's own report rather than the helper.
+
+    The committed package maps to no scenario, so the evidence has nowhere to land -- which is
+    itself the assertion: `impossibility_unmeasured` stays honest rather than being filled in
+    with a guess. With a scenario mapping supplied, the evidence lands.
+    """
+    from nl2vf.contracts import GateId
+    from nl2vf.validation import load_package
+    from nl2vf.validation.corpus import (
+        RELIABLE_INCIDENT_SCENARIOS,
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
+
+    package = load_package(PACKAGE_DIR, lock_path=FIXTURE_LOCK)
+    incident = package.incidents()[0]
+    # Any reliable incident will do, chosen from the corpus rather than named: on the v2
+    # corpus `refund_window_boundary_day_31` was 0/5, and on v3 it is 2/5 and therefore
+    # UNSTABLE. Naming it here would have made this test a claim about one scenario's seed
+    # luck instead of about the wiring.
+    scenario = sorted(RELIABLE_INCIDENT_SCENARIOS)[0]
+    sid = _derived_sid(scenario)
+
+    # Measure the SAME run without the mapping first, so the assertion below is a difference
+    # rather than a literal. A literal was what made the superseded version of this test
+    # depend on the corpus having 5 reliable incidents.
+    unmapped = validate_package(
+        PACKAGE_DIR,
+        config=_config(
+            tmp_path,
+            summaries=measured_summaries(),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
+        ),
+        bundle=bundle,
+    )
+    before = next(
+        r
+        for r in unmapped.reports
+        if r.gate is GateId.G6_SIGNAL_BAND and r.task_id == incident.task_id
+    ).measurements["impossibility_unmeasured"]
+
+    config = _config(
+        tmp_path,
+        summaries=measured_summaries(),
+        families=families_by_id(),
+        scenario_names=scenario_names(),
+        scenario_for_task={incident.task_id: sid},
+    )
+    result = validate_package(PACKAGE_DIR, config=config, bundle=bundle)
+
+    gate1 = next(
+        r
+        for r in result.reports
+        if r.gate is GateId.G1_STRUCTURAL_PARITY and r.task_id == incident.task_id
+    )
+    assert gate1.measurements["gold_reward"] == 1.0, "premise: this task's gold passes"
+
+    gate6 = next(
+        r
+        for r in result.reports
+        if r.gate is GateId.G6_SIGNAL_BAND and r.task_id == incident.task_id
+    )
+    # The scenario is a 0/5 reliable incident, and Gate 1 proved a passing trajectory exists,
+    # so impossibility is now MEASURED (and negative) rather than unmeasured.
+    assert gate6.measurements["impossible_scenarios"] == 0.0
+    assert gate6.measurements["impossibility_unmeasured"] == before - 1.0, (
+        f"Gate 1's gold verdict should have converted exactly this scenario from unmeasured: "
+        f"{before} unmeasured without the mapping, "
+        f"{gate6.measurements['impossibility_unmeasured']} with it"
+    )
+    assert gate6.status is GateStatus.PASSED, gate6.reason
+
+
+def test_the_gauntlet_itself_decides_whether_the_class_is_structurally_absent(
+    tmp_path: Path, bundle
+) -> None:
+    """RED-first: fix (b) was declared and unit-tested but NOTHING SET IT in a real run.
+
+    `FunnelReport.regression_checks_structurally_absent` existed and `build_funnel` accepted
+    it, and my own unit test passed it directly -- so the STRUCTURALLY ABSENT message could
+    only ever fire in that test. In a real gauntlet run the flag was permanently False, which
+    happened to be right on a corpus that retains a saturated set and would have been
+    silently wrong on a fully pre-screened one.
+
+    That is the same "wired is not checked" gap agent5 documented: a helper nobody calls
+    refuses nothing, and a flag nobody sets reports nothing. Found in my own work, which is
+    why this end-to-end assertion exists alongside the unit one.
+
+    The decision belongs to the gauntlet because only it sees the band report. Absent means
+    chaos scenarios WERE measured at k >= MIN_SATURATION_SEEDS and none saturated; no chaos
+    measured at all is "not measured", a different fact that must not read as absence.
+    """
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
+
+    result = validate_package(
+        PACKAGE_DIR,
+        config=_config(
+            tmp_path,
+            summaries=measured_summaries(),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
+        ),
+        bundle=bundle,
+    )
+    assert result.regression_checks, "premise: this corpus retains saturated scenarios"
+    assert result.regression_checks_structurally_absent is False
+    assert "STRUCTURALLY ABSENT" not in render_funnel_markdown(result.funnel())
+
+
+def test_a_fully_pre_screened_corpus_sets_structurally_absent(tmp_path: Path, bundle) -> None:
+    """And the True branch fires on the corpus shape that produces it.
+
+    Pre-screening for "the baseline fails" removes every scenario the baseline passes, which
+    IS §9.25 rule 3's regression set -- so zero saturated among measured chaos scenarios
+    means the class cannot exist, not that it was never looked for.
+    """
+    from nl2vf.contracts import ScenarioBaselineSummary, TraceClass, WorkloadId
+
+    screened = [
+        ScenarioBaselineSummary.from_classes(
+            scenario_id=_derived_sid(f"screened_{index:02d}"),
+            baseline_agent="claude-haiku-4-5-20251001",
+            classes=[TraceClass.INCIDENT] * 5,
+            seeds=[1, 2, 3, 4, 5],
+            workload=WorkloadId.OPS_SQL_AGENT,
+        )
+        for index in range(8)
+    ]
+    result = validate_package(
+        PACKAGE_DIR, config=_config(tmp_path, summaries=screened), bundle=bundle
+    )
+    assert result.regression_checks == []
+    assert result.regression_checks_structurally_absent is True
+    markdown = render_funnel_markdown(result.funnel())
+    assert "STRUCTURALLY ABSENT" in markdown
+    assert "none can qualify" in markdown
+
+
+def test_a_real_run_records_the_corpus_provenance_and_refuses_a_mixed_one(
+    tmp_path: Path, bundle
+) -> None:
+    """RED-first, end-to-end. The guard must fire through `validate_package`, not only alone.
+
+    This is the fourth instance of a defect family already recorded three times in
+    `research_log/`: a guard that passes its tests while never being reached. `label_boundary`
+    reported NOT VERIFIED against a helper that did not exist; Gate 2B's relaxed control
+    comparison was unreachable on this taskset; `regression_checks_structurally_absent` was
+    declared, accepted and unit-tested while nothing in a real run ever set it. Each time the
+    unit test passed by supplying the value directly. So the assertion here drives the real
+    path and reads the real result.
+    """
+    from nl2vf.validation.corpus import (
+        BASELINE_AGENT,
+        EMISSION_SEEDS,
+        K,
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
+    from nl2vf.validation.gauntlet import CorpusProvenanceError
+
+    result = validate_package(
+        PACKAGE_DIR,
+        config=_config(
+            tmp_path,
+            summaries=measured_summaries(),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
+        ),
+        bundle=bundle,
+    )
+    assert result.corpus_baseline_agent == BASELINE_AGENT
+    assert result.corpus_k == K
+    assert tuple(result.corpus_seeds) == EMISSION_SEEDS
+    assert any(
+        BASELINE_AGENT in note and str(EMISSION_SEEDS[0]) in note for note in result.notes
+    ), "the run must SAY what it measured; provenance in a docstring is not provenance"
+
+    # And a corpus spanning two baselines must stop the run rather than average them. It is
+    # re-raised past the broad gate handler for the same reason the holdout errors are: an
+    # ERRORED row is something a caller can read past.
+    mixed = (
+        *measured_summaries()[:4],
+        *measured_summaries(baseline_agent="some-other-baseline")[4:8],
+    )
+    with pytest.raises(CorpusProvenanceError, match="baseline"):
+        validate_package(
+            PACKAGE_DIR,
+            config=_config(
+                tmp_path,
+                summaries=mixed,
+                families=families_by_id(),
+                scenario_names=scenario_names(),
+            ),
+            bundle=bundle,
+        )

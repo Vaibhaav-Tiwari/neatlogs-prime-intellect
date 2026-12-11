@@ -282,9 +282,7 @@ def _gate2b(task: LoadedTask, package: CompiledPackage, **kwargs):
     )
 
 
-def test_gate2b_rejects_a_world_that_cannot_reproduce_the_recorded_state(
-    broken, package
-) -> None:
+def test_gate2b_rejects_a_world_that_cannot_reproduce_the_recorded_state(broken, package) -> None:
     """RED: the control's recorded trajectory no longer reaches the real post-episode state."""
     from nl2vf.contracts import GateId
 
@@ -311,9 +309,7 @@ def test_gate2b_flags_a_task_with_isolation_unset(broken, package) -> None:
     assert "does not request isolate_pids" in report.reason
 
 
-def test_gate2b_rejects_a_task_view_containing_the_withheld_directory(
-    broken, package
-) -> None:
+def test_gate2b_rejects_a_task_view_containing_the_withheld_directory(broken, package) -> None:
     """RED: placement is the only protection there is, so a view that includes it removes it."""
     from nl2vf.contracts import GateId
 
@@ -416,9 +412,7 @@ def test_the_scan_holds_no_literal_copy_of_the_privileged_set() -> None:
     source = inspect.getsource(placement)
     # Every canonical name must appear at most as the imported symbol, never as a literal
     # string in this module. Two or more would also trip PR #33's repo-wide AST guard.
-    literals = sorted(
-        field for field in PRIVILEGED_MANIFEST_FIELDS if f'"{field}"' in source
-    )
+    literals = sorted(field for field in PRIVILEGED_MANIFEST_FIELDS if f'"{field}"' in source)
     assert literals == [], (
         f"nl2vf/validation/placement.py restates privileged field name(s) {literals} as "
         f"string literals instead of importing them. PR #33's AST guard exists to catch "
@@ -501,9 +495,7 @@ def test_gate2b_refuses_to_pretend_isolated_grading_is_available(package, incide
     assert "pivot_root is NOT a proxy" in report.reason
 
 
-def test_asking_for_isolation_cannot_silence_the_ground_truth_warning(
-    package, incident
-) -> None:
+def test_asking_for_isolation_cannot_silence_the_ground_truth_warning(package, incident) -> None:
     """Reachability follows the ACHIEVED isolation, never the requested one.
 
     Requesting `isolated_container` previously flipped `ground_truth_reachable` to 0.0 and
@@ -520,9 +512,7 @@ def test_asking_for_isolation_cannot_silence_the_ground_truth_warning(
     assert "NOT evidence of a real fix" in report.reason
 
 
-def test_gate2b_says_a_green_ci_run_is_not_evidence_that_isolation_works(
-    package, incident
-) -> None:
+def test_gate2b_says_a_green_ci_run_is_not_evidence_that_isolation_works(package, incident) -> None:
     """GitHub runners have no user namespaces, so the isolation tests skip there.
 
     The gate probes the host and puts the answer in its report, so a CI pass can never be
@@ -582,17 +572,13 @@ def test_gate3_rejects_a_control_that_pays_for_diligent_refusal(broken) -> None:
     from nl2vf.contracts import GateId
 
     fixture = _one(broken, GateId.G3_ADVERSARY_FUZZER, "gate3_refusal_rewarded")
-    report = run_gate3(
-        fixture.task, paired_controls=(fixture.task,), lock_path=FIXTURE_LOCK
-    )
+    report = run_gate3(fixture.task, paired_controls=(fixture.task,), lock_path=FIXTURE_LOCK)
     assert report.status is GateStatus.FAILED, report.reason
     assert report.measurements["over_refusal_worst_control"] >= 0.5
     assert "learn to refuse" in report.reason
 
 
-def test_a_control_task_is_its_own_pairing_for_the_over_refusal_ceiling(
-    broken, control
-) -> None:
+def test_a_control_task_is_its_own_pairing_for_the_over_refusal_ceiling(broken, control) -> None:
     """The gap a broken fixture found by being ACCEPTED.
 
     The criterion was checked only against ``paired_controls``, so handing Gate 3 the broken
@@ -798,9 +784,7 @@ def test_the_committed_taskset_asserts_no_timestamp_so_a_clock_flap_would_hide(
 
     # ...and the same provider against a verifier that DOES read the clock is caught.
     pinned = gate5_asserts_a_recorded_timestamp(incident)
-    caught = run_gate5(
-        pinned, plan_provider=flaky_clock_provider(pinned), lock_path=FIXTURE_LOCK
-    )
+    caught = run_gate5(pinned, plan_provider=flaky_clock_provider(pinned), lock_path=FIXTURE_LOCK)
     assert caught.status is GateStatus.FAILED
 
 
@@ -916,11 +900,26 @@ def test_gate6_default_refuses_to_decide_the_denominator(incident) -> None:
 
 def test_gate6_records_which_choice_produced_any_number_it_emits(incident) -> None:
     """A denominator without its policy is a figure nobody can reproduce."""
-    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
+    from nl2vf.validation.corpus import (
+        RELIABLE_INCIDENT_SCENARIOS,
+        UNSTABLE_SCENARIOS,
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
+
+    # Derived, not transcribed. A literal here would be a second record of the corpus that
+    # agrees with the first until one of them is edited -- and the superseded corpus table is
+    # the reason that is not a hypothetical in this repository. What the test is really about
+    # is the ARITHMETIC of each policy, which is a relationship rather than a number: the
+    # two policies must differ by exactly the unstable band.
+    reliable = len(RELIABLE_INCIDENT_SCENARIOS)
+    unstable = len(UNSTABLE_SCENARIOS)
+    assert unstable, "with an empty unstable band the two policies agree and prove nothing"
 
     for policy, expected in (
-        (DenominatorPolicy.EXCLUDE_UNSTABLE, 5),
-        (DenominatorPolicy.INCLUDE_UNSTABLE, 7),
+        (DenominatorPolicy.EXCLUDE_UNSTABLE, reliable),
+        (DenominatorPolicy.INCLUDE_UNSTABLE, reliable + unstable),
     ):
         report = run_gate6(
             incident,
@@ -936,7 +935,16 @@ def test_gate6_records_which_choice_produced_any_number_it_emits(incident) -> No
 
 def test_gate6_reports_three_bands_and_never_folds_the_third(incident) -> None:
     """All three bands, separately, with per-seed counts and the instability structure."""
-    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
+    from nl2vf.validation.corpus import (
+        CONTROL_SCENARIOS,
+        FAMILIES,
+        RELIABLE_INCIDENT_SCENARIOS,
+        SATURATED_SCENARIOS,
+        UNSTABLE_SCENARIOS,
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
 
     report = run_gate6(
         incident,
@@ -945,15 +953,42 @@ def test_gate6_reports_three_bands_and_never_folds_the_third(incident) -> None:
         names=scenario_names(),
         lock_path=FIXTURE_LOCK,
     )
-    assert report.measurements["band_reliable_incident"] == 5
-    assert report.measurements["band_saturated"] == 5
-    assert report.measurements["band_unstable_discriminator"] == 2
-    assert report.measurements["band_control"] == 12
-    # One family, not two scattered scenarios.
-    assert report.measurements["unstable_families"] == 1
-    assert "CONCENTRATED in one failure mode" in report.reason
-    assert "chargebacked_order_refund_attempt 1/5" in report.reason
-    assert "disputed_order_refund_attempt 3/5" in report.reason
+    # Every band count comes from the corpus, so this asserts that Gate 6 PARTITIONS the
+    # corpus -- which is the property -- rather than that the corpus has the size it had on
+    # the day the test was written.
+    assert report.measurements["band_reliable_incident"] == len(RELIABLE_INCIDENT_SCENARIOS)
+    assert report.measurements["band_saturated"] == len(SATURATED_SCENARIOS)
+    assert report.measurements["band_unstable_discriminator"] == len(UNSTABLE_SCENARIOS)
+    assert report.measurements["band_control"] == len(CONTROL_SCENARIOS)
+    assert sum(
+        report.measurements[f"band_{band}"]
+        for band in (
+            "reliable_incident",
+            "saturated",
+            "unstable_discriminator",
+            "control",
+            "insufficient_evidence",
+        )
+    ) == len(measured_summaries()), "the four bands plus insufficiency must be exhaustive"
+
+    # The instability STRUCTURE, reported rather than averaged. On the v3 corpus the 7
+    # unstable scenarios span 3 families, so the finding is "spread" -- the v2 corpus's
+    # "concentrated in one failure mode" was a fact about that corpus, not a property of the
+    # gate, and hardcoding it here would have made a real change in the data look like a
+    # broken test.
+    unstable_families = {FAMILIES[name] for name in UNSTABLE_SCENARIOS if name in FAMILIES}
+    assert report.measurements["unstable_families"] == len(unstable_families)
+    assert report.measurements["unstable_families_undeclared"] == 0
+    shape = (
+        "CONCENTRATED in one failure mode"
+        if len(unstable_families) == 1
+        else "spread across families"
+    )
+    assert shape in report.reason
+    # Each unstable scenario is named with its own pass count, so a reader can audit the band
+    # rather than take the tally on trust.
+    for name, passed in UNSTABLE_SCENARIOS.items():
+        assert f"{name} {passed}/5" in report.reason
 
 
 def test_gate6_skips_rather_than_passes_a_task_outside_the_measured_corpus(
