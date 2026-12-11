@@ -23,6 +23,7 @@ import json
 import pytest
 
 from nl2vf.contracts import MIN_SATURATION_SEEDS, scenario_id_violation
+from workloads.ops_sql_agent.episode import EpisodeRunner
 from workloads.ops_sql_agent.prescreen import (
     EMISSION_SEEDS,
     PILOT_SEEDS,
@@ -363,14 +364,19 @@ def test_the_funnel_counts_every_verdict_exactly_once() -> None:
         regression_target=2,
     )
     counts = funnel_counts(results)
-    classified = (
-        counts["kept_discriminating"]
-        + counts["kept_regression"]
-        + counts["rejected_impossible"]
-        + counts["rejected_saturated"]
-        + counts["rejected_other"]
-    )
+    # Summed generically over the enum rather than over a hand-written key list. A literal
+    # list silently stops partitioning the moment a verdict is added -- which happened: the
+    # `rejected_unexercised` class was introduced and the old sum would have kept passing
+    # while candidates in it vanished from the total.
+    classified = sum(counts[f"{verdict.value}"] for verdict in ScreenVerdict)
     assert classified == counts["authored"] == len(results)
+
+
+def test_the_funnel_exposes_a_count_for_every_verdict() -> None:
+    """Guards the generic sum above: every enum member must have a funnel key."""
+    counts = funnel_counts([])
+    missing = [v.value for v in ScreenVerdict if v.value not in counts]
+    assert not missing, f"funnel_counts has no key for {missing}"
 
 
 def test_the_log_payload_is_json_safe_and_names_its_reason() -> None:
@@ -422,3 +428,98 @@ def test_the_summary_reports_the_discriminating_rate() -> None:
 
 def test_the_default_regression_target_is_the_decided_five() -> None:
     assert REGRESSION_SET_TARGET == 5
+
+
+# --------------------------------------------------------------------------------------
+# The third gate: the fault must fire, and fire for the BASELINE
+# --------------------------------------------------------------------------------------
+
+
+def test_a_candidate_whose_fault_never_fires_is_rejected_as_unexercised() -> None:
+    """The third failure mode, and the one no per-scenario check would have caught.
+
+    "Baseline fails" admits impossible tasks, which is why gold is checked. "Baseline fails
+    AND gold passes" still admits *unexercised* ones: hard, solvable, and failing for a reason
+    unrelated to the injected fault. Six supersession scenarios were in exactly that state --
+    a vague customer turn made the agent ask which problem it was, so it never reached the
+    superseded policy, and the fault never fired. Every per-scenario check passed.
+
+    The baseline here never calls a tool at all, so no fault can fire while the episode still
+    fails ground truth: the precise shape of the trap.
+    """
+    from workloads.ops_sql_agent.llm import ScriptedLLMClient, say
+
+    def mute(scenario, seed):
+        return ScriptedLLMClient(steps=[say("I'll look into it.")])
+
+    result = screen_scenario(
+        get_scenario("empty_ticket_search_over_refusal"),
+        llm_factory=mute,
+        gold_factory=competent_factory,
+        pilot_seeds=PILOT,
+        sleeper=lambda _: None,
+    )
+    assert result.declares_chaos
+    assert result.chaos_fired_seeds == ()
+    assert result.discriminates, "the baseline must be failing, or this tests the wrong thing"
+    assert result.gold_solvable, "gold must solve it, or this would be rejected as impossible"
+    assert result.verdict is ScreenVerdict.REJECTED_UNEXERCISED
+    assert not result.kept
+    assert "never" in result.reason
+
+
+def test_the_gate_reads_the_baseline_run_not_the_gold_run() -> None:
+    """A fault that fires only under gold must not rescue the candidate.
+
+    Gold searches tickets, so the retrieval fault fires in *its* trajectory. If the gate read
+    "did the fault fire anywhere in this scenario" it would see gold's fire and keep a
+    candidate whose baseline never touched the condition -- a naive implementation that passes
+    a plausible-looking test while leaving the original hole open.
+    """
+    from workloads.ops_sql_agent.llm import ScriptedLLMClient, say
+
+    def mute(scenario, seed):
+        return ScriptedLLMClient(steps=[say("I'll look into it.")])
+
+    scenario = get_scenario("empty_ticket_search_over_refusal")
+
+    # Gold genuinely fires the fault: it searches, and the search is degraded.
+    gold_runner = EpisodeRunner(
+        llm_factory=competent_factory,
+        sleeper=lambda _: None,
+        session=None,
+        verify_delivery=False,
+        require_observable_clock=False,
+    )
+    assert gold_runner.run(scenario, PILOT[0]).chaos_fired, (
+        "premise: the gold agent must fire this fault, or the test proves nothing"
+    )
+
+    # The screen must still reject, because the *baseline* never fired it.
+    result = screen_scenario(
+        scenario,
+        llm_factory=mute,
+        gold_factory=competent_factory,
+        pilot_seeds=PILOT,
+        sleeper=lambda _: None,
+    )
+    assert result.verdict is ScreenVerdict.REJECTED_UNEXERCISED
+
+
+def test_a_healthy_scenario_is_not_judged_on_firing() -> None:
+    """Policy-edge scenarios inject no fault; they are edges of the world.
+
+    Requiring a fire from them would reject the entire policy-edge family, which is where most
+    of the incident signal lives.
+    """
+    scenario = get_scenario("refund_window_boundary_day_31")
+    assert scenario.chaos.is_healthy()
+    result = screen_scenario(
+        scenario,
+        llm_factory=careless_factory,
+        gold_factory=competent_factory,
+        pilot_seeds=PILOT,
+        sleeper=lambda _: None,
+    )
+    assert not result.declares_chaos
+    assert result.verdict is ScreenVerdict.KEPT_DISCRIMINATING

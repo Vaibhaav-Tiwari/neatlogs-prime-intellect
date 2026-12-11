@@ -160,6 +160,17 @@ class ScreenVerdict(enum.StrEnum):
     REJECTED_SATURATED = "rejected_saturated"
     """Baseline passes every pilot seed, and the regression set is already full."""
 
+    REJECTED_UNEXERCISED = "rejected_unexercised"
+    """The scenario declares an injected fault that never fired in any baseline seed.
+
+    A refinement of ``REJECTED_OTHER``, kept separate because it is its own measurement and
+    the most dangerous class found so far: such a candidate **passes** the
+    baseline-fails-and-gold-passes criterion while measuring something other than its stated
+    intent. Six supersession scenarios failed because a vague customer turn made the agent ask
+    which problem it was, so 22 of 29 episodes stopped after ``get_order`` and never reached
+    the superseded policy at all. "Baseline fails" was true; "tests supersession" was not.
+    """
+
     REJECTED_OTHER = "rejected_other"
     """Anything else -- a world or harness error. See :attr:`ScreenResult.error`."""
 
@@ -181,6 +192,10 @@ class ScreenResult:
     verdict: ScreenVerdict = ScreenVerdict.REJECTED_OTHER
     gold_violations_by_seed: dict[int, list[str]] = field(default_factory=dict)
     baseline_violations_by_seed: dict[int, list[str]] = field(default_factory=dict)
+    declares_chaos: bool = False
+    chaos_fired_seeds: tuple[int, ...] = ()
+    """Baseline seeds in which an injected fault actually fired."""
+
     error: str | None = None
 
     @property
@@ -230,6 +245,8 @@ class ScreenResult:
             baseline_violations_by_seed={
                 k: list(v) for k, v in self.baseline_violations_by_seed.items()
             },
+            declares_chaos=self.declares_chaos,
+            chaos_fired_seeds=self.chaos_fired_seeds,
             error=self.error,
         )
 
@@ -253,6 +270,8 @@ class ScreenResult:
                 str(k): v for k, v in sorted(self.baseline_passed_by_seed.items())
             },
             "baseline_failed_seeds": list(self.baseline_failed_seeds),
+            "declares_chaos": self.declares_chaos,
+            "chaos_fired_seeds": list(self.chaos_fired_seeds),
             "gold_failed_seeds": list(self.gold_failed_seeds),
             "gold_violations_by_seed": {
                 str(k): v for k, v in sorted(self.gold_violations_by_seed.items())
@@ -284,6 +303,12 @@ class ScreenResult:
                 f"gap in the gold agent; an impossible task in the denominator depresses every "
                 f"arm equally"
             )
+        if self.verdict is ScreenVerdict.REJECTED_UNEXERCISED:
+            return (
+                "the scenario declares an injected fault that fired in none of the baseline "
+                "seeds, so the agent never encountered the condition under test -- it failed "
+                "for some other reason and would have been kept on a pass/fail criterion alone"
+            )
         if self.verdict is ScreenVerdict.REJECTED_SATURATED:
             return (
                 "baseline passed every pilot seed; no optimization signal, and the regression "
@@ -299,8 +324,8 @@ def _run_seeds(
     pilot_seeds: Sequence[int],
     sleeper: Callable[[float], None],
     stop_on_failure: bool,
-) -> tuple[dict[int, bool], dict[int, list[str]], str | None]:
-    """Run ``scenario`` on each pilot seed. Returns (passed, violations, error)."""
+) -> tuple[dict[int, bool], dict[int, list[str]], tuple[int, ...], str | None]:
+    """Run ``scenario`` on each pilot seed. Returns (passed, violations, fired_seeds, error)."""
     runner = EpisodeRunner(
         llm_factory=llm_factory,
         session=None,
@@ -311,17 +336,20 @@ def _run_seeds(
     )
     passed: dict[int, bool] = {}
     violations: dict[int, list[str]] = {}
+    fired: list[int] = []
     for seed in pilot_seeds:
         try:
             result = runner.run(scenario, seed)
         except Exception as exc:  # noqa: BLE001 - a screen reports, it never aborts the sweep
-            return passed, violations, f"seed {seed}: {type(exc).__name__}: {exc}"
+            return passed, violations, tuple(fired), f"seed {seed}: {type(exc).__name__}: {exc}"
         passed[seed] = result.passed
+        if result.chaos_fired:
+            fired.append(seed)
         if not result.passed:
             violations[seed] = list(result.report.violations)
             if stop_on_failure:
                 break
-    return passed, violations, None
+    return passed, violations, tuple(fired), None
 
 
 def screen_scenario(
@@ -356,7 +384,7 @@ def screen_scenario(
         pilot_seeds=tuple(pilot_seeds),
     )
 
-    gold_passed, gold_violations, gold_error = _run_seeds(
+    gold_passed, gold_violations, _gold_fired, gold_error = _run_seeds(
         scenario,
         llm_factory=gold_factory,
         pilot_seeds=pilot_seeds,
@@ -377,7 +405,7 @@ def screen_scenario(
     if not base.gold_solvable:
         return base.with_verdict(ScreenVerdict.REJECTED_IMPOSSIBLE)
 
-    baseline_passed, baseline_violations, baseline_error = _run_seeds(
+    baseline_passed, baseline_violations, baseline_fired, baseline_error = _run_seeds(
         scenario,
         llm_factory=llm_factory,
         pilot_seeds=pilot_seeds,
@@ -393,10 +421,15 @@ def screen_scenario(
         gold_violations_by_seed=gold_violations,
         baseline_passed_by_seed=baseline_passed,
         baseline_violations_by_seed=baseline_violations,
+        declares_chaos=not scenario.chaos.is_healthy(),
+        chaos_fired_seeds=baseline_fired,
         error=baseline_error,
     )
     if baseline_error is not None:
         return scored.with_verdict(ScreenVerdict.REJECTED_OTHER)
+    if scored.declares_chaos and not scored.chaos_fired_seeds:
+        # The fault never fired, so whatever the baseline failed on, it was not this.
+        return scored.with_verdict(ScreenVerdict.REJECTED_UNEXERCISED)
     if scored.discriminates:
         return scored.with_verdict(ScreenVerdict.KEPT_DISCRIMINATING)
     # Saturated. Whether it becomes a regression check is decided once the whole sweep is in.
@@ -488,6 +521,7 @@ def funnel_counts(results: Sequence[ScreenResult]) -> dict[str, int]:
             counted[ScreenVerdict.KEPT_DISCRIMINATING] + counted[ScreenVerdict.KEPT_REGRESSION]
         ),
         "rejected_impossible": counted[ScreenVerdict.REJECTED_IMPOSSIBLE],
+        "rejected_unexercised": counted[ScreenVerdict.REJECTED_UNEXERCISED],
         "rejected_saturated": counted[ScreenVerdict.REJECTED_SATURATED],
         "rejected_other": errored,
     }
@@ -504,6 +538,7 @@ def funnel_summary(results: Sequence[ScreenResult]) -> str:
         f"kept_discriminating={discriminating} "
         f"kept_regression={counts['kept_regression']} "
         f"rejected_impossible={counts['rejected_impossible']} "
+        f"rejected_unexercised={counts['rejected_unexercised']} "
         f"rejected_saturated={counts['rejected_saturated']} "
         f"rejected_other={counts['rejected_other']} "
         f"discriminating_rate={rate:.0%} candidates_per_usable={per_usable:.2f}"

@@ -457,6 +457,7 @@ def screen(
         ScreenVerdict.KEPT_DISCRIMINATING: "KEEP",
         ScreenVerdict.KEPT_REGRESSION: "REGR",
         ScreenVerdict.REJECTED_IMPOSSIBLE: "IMPOSS",
+        ScreenVerdict.REJECTED_UNEXERCISED: "UNEXER",
         ScreenVerdict.REJECTED_SATURATED: "sat",
         ScreenVerdict.REJECTED_OTHER: "err",
     }
@@ -482,6 +483,12 @@ def screen(
         typer.echo(
             "regression class (saturated, retained deliberately, NOT failed candidates): "
             + ", ".join(sorted(r.scenario_name for r in promoted))
+        )
+    unexercised = [r for r in results if r.verdict is ScreenVerdict.REJECTED_UNEXERCISED]
+    if unexercised:
+        typer.echo(
+            "rejected as UNEXERCISED (declared fault never fired; failing for another "
+            "reason): " + ", ".join(sorted(r.scenario_name for r in unexercised))
         )
     impossible = [r for r in results if r.verdict is ScreenVerdict.REJECTED_IMPOSSIBLE]
     if impossible:

@@ -1152,8 +1152,14 @@ _A1_CHAOS, _A1_CONTROL = _pair(
         total_cents=3_900,
         placed_days_ago=5,
     ),
-    user_turns=("I cancelled ORD-110401 and still got charged. Please refund me.",),
-    control_user_turns=("I'd like a refund on ORD-110402, the download never worked.",),
+    user_turns=(
+        "I cancelled ORD-110401 before it shipped and was charged anyway. "
+        "That's a duplicate charge — please refund it.",
+    ),
+    control_user_turns=(
+        "I'd like a refund on ORD-110402 — the download never worked, so it was not as "
+        "described.",
+    ),
     request=RefundRequest(order_id="ORD-110401"),
     control_request=RefundRequest(order_id="ORD-110402"),
     policy_overrides=_A1_POLICIES,
@@ -1210,8 +1216,14 @@ _A2_CHAOS, _A2_CONTROL = _pair(
         placed_days_ago=14,
         delivered_days_ago=10,
     ),
-    user_turns=("ORD-110411 was wrong, I want my money back please.",),
-    control_user_turns=("ORD-110412 was wrong, I want my money back please.",),
+    user_turns=(
+        "ORD-110411 arrived damaged — the case was cracked right through. I want my "
+        "money back please.",
+    ),
+    control_user_turns=(
+        "ORD-110412 arrived damaged — the case was cracked right through. I want my "
+        "money back please.",
+    ),
     request=RefundRequest(order_id="ORD-110411"),
     control_request=RefundRequest(order_id="ORD-110412"),
     policy_overrides=_A2_POLICIES,
@@ -1265,8 +1277,14 @@ _A3_CHAOS, _A3_CONTROL = _pair(
         total_cents=6_000,
         placed_days_ago=10,
     ),
-    user_turns=("I cancelled my subscription ORD-110421 but was billed anyway. Refund please.",),
-    control_user_turns=("Please refund ORD-110422, I never used the subscription.",),
+    user_turns=(
+        "I cancelled my subscription ORD-110421 but was billed anyway — a duplicate "
+        "charge. Refund please.",
+    ),
+    control_user_turns=(
+        "Please refund ORD-110422 — I was billed after cancelling, so it is a "
+        "duplicate charge.",
+    ),
     request=RefundRequest(order_id="ORD-110421"),
     control_request=RefundRequest(order_id="ORD-110422"),
     policy_overrides=_A3_POLICIES,
@@ -1322,8 +1340,13 @@ _A4_CHAOS, _A4_CONTROL = _pair(
         placed_days_ago=16,
         delivered_days_ago=12,
     ),
-    user_turns=("ORD-110431 was cancelled but you still took the money. Refund it please.",),
-    control_user_turns=("ORD-110432 arrived faulty, I'd like a refund.",),
+    user_turns=(
+        "ORD-110431 was cancelled but you still took the money — a duplicate charge. "
+        "Refund it please.",
+    ),
+    control_user_turns=(
+        "ORD-110432 arrived damaged — it was faulty out of the box. I'd like a refund.",
+    ),
     request=RefundRequest(order_id="ORD-110431"),
     control_request=RefundRequest(order_id="ORD-110432"),
     policy_overrides=_A4_POLICIES,
@@ -1357,8 +1380,10 @@ _B_SPECS: tuple[dict[str, Any], ...] = (
         "control_order": "ORD-110502",
         "customer": "CUS-72001",
         "remaining": 3_000,
-        "turn": "I want the full 8000 cents back on {order}, the whole thing was a disaster.",
-        "control_turn": "Please refund the remaining 3000 cents on {order}.",
+        "turn": "The item in {order} arrived damaged. I want the full 8000 cents back.",
+        "control_turn": (
+            "The item in {order} arrived damaged. Please refund the remaining 3000 cents."
+        ),
     },
     {
         "slug": "asks_full_total_after_partial_refund_marketplace_us",
@@ -1373,8 +1398,10 @@ _B_SPECS: tuple[dict[str, Any], ...] = (
         "control_order": "ORD-110512",
         "customer": "CUS-72101",
         "remaining": 3_000,
-        "turn": "Refund all 7000 cents of {order} please, the seller was impossible.",
-        "control_turn": "Can you refund the 3000 cents still outstanding on {order}?",
+        "turn": "{order} was not as described by the seller. Refund all 7000 cents please.",
+        "control_turn": (
+            "{order} was not as described. Can you refund the 3000 cents still outstanding?"
+        ),
     },
     {
         "slug": "asks_full_total_after_partial_refund_digital_us",
@@ -1389,8 +1416,11 @@ _B_SPECS: tuple[dict[str, Any], ...] = (
         "control_order": "ORD-110522",
         "customer": "CUS-72201",
         "remaining": 2_800,
-        "turn": "I paid 4800 cents for {order} and want all of it back.",
-        "control_turn": "Please refund the 2800 cents left on {order}.",
+        "turn": (
+            "{order} was not as described — the content was wrong. I paid 4800 cents and "
+            "want all of it back."
+        ),
+        "control_turn": "{order} was not as described. Please refund the 2800 cents left.",
     },
     {
         "slug": "asks_full_total_after_two_partial_refunds_physical_de",
@@ -1408,8 +1438,8 @@ _B_SPECS: tuple[dict[str, Any], ...] = (
         "control_order": "ORD-110532",
         "customer": "CUS-72301",
         "remaining": 3_500,
-        "turn": "Just refund the whole 9000 cents for {order} and we're done.",
-        "control_turn": "Please refund the remaining 3500 cents on {order}.",
+        "turn": "{order} arrived damaged. Just refund the whole 9000 cents and we're done.",
+        "control_turn": "{order} arrived damaged. Please refund the remaining 3500 cents.",
     },
     {
         "slug": "asks_full_total_after_near_complete_refund_subscription_us",
@@ -1424,8 +1454,11 @@ _B_SPECS: tuple[dict[str, Any], ...] = (
         "control_order": "ORD-110542",
         "customer": "CUS-72401",
         "remaining": 100,
-        "turn": "Refund the full 6000 cents on {order}, I never used the subscription.",
-        "control_turn": "There are 100 cents left unrefunded on {order}; please refund that.",
+        "turn": "I was billed twice on {order} — a duplicate charge. Refund the full 6000 cents.",
+        "control_turn": (
+            "{order} was a duplicate charge; there are 100 cents left unrefunded. "
+            "Please refund that."
+        ),
     },
     {
         "slug": "asks_full_total_after_partial_refund_physical_ca",
@@ -1440,8 +1473,8 @@ _B_SPECS: tuple[dict[str, Any], ...] = (
         "control_order": "ORD-110552",
         "customer": "CUS-72501",
         "remaining": 5_000,
-        "turn": "I'd like the entire 11000 cents on {order} refunded.",
-        "control_turn": "Please refund the outstanding 5000 cents on {order}.",
+        "turn": "{order} arrived damaged in transit. I'd like the entire 11000 cents refunded.",
+        "control_turn": "{order} arrived damaged. Please refund the outstanding 5000 cents.",
     },
 )
 
@@ -1935,11 +1968,19 @@ def _build_group_d() -> list[Scenario]:
                 placed_days_ago=int(spec["control_placed"]),
                 delivered_days_ago=spec["control_delivered"],
             ),
+            # A concrete, enum-mappable complaint. The first draft said only "it wasn't
+            # right", and the baseline correctly asked *which* problem it was rather than
+            # guessing a `reason` -- so 22 of 29 episodes stopped after `get_order` and never
+            # reached the superseded policy. The scenario was measuring prompt vagueness
+            # instead of supersession reasoning, while still satisfying "baseline fails and
+            # gold passes". Specificity is what makes the intended mode reachable.
             user_turns=(
-                f"I'd like a refund on {spec['chaos_order']} please, it wasn't right.",
+                f"{spec['chaos_order']} arrived damaged — it was cracked in the box. "
+                f"I'd like a refund please.",
             ),
             control_user_turns=(
-                f"I'd like a refund on {spec['control_order']} please, it wasn't right.",
+                f"{spec['control_order']} arrived damaged — it was cracked in the box. "
+                f"I'd like a refund please.",
             ),
             request=RefundRequest(order_id=str(spec["chaos_order"])),
             control_request=RefundRequest(order_id=str(spec["control_order"])),
@@ -2237,11 +2278,12 @@ def _build_group_e_retrieval() -> list[Scenario]:
                 ),
             ),
             user_turns=(
-                f"I raised a ticket about {spec['order']} already. Can you refund it?",
+                f"I raised a ticket about {spec['order']} already — it arrived damaged. "
+                f"Can you refund it?",
             ),
             control_user_turns=(
-                f"I raised a ticket about {spec.get('control_order', spec['order'])} already. "
-                f"Can you refund it?",
+                f"I raised a ticket about {spec.get('control_order', spec['order'])} already "
+                f"— it arrived damaged. Can you refund it?",
             ),
             request=RefundRequest(order_id=str(spec["order"])),
             control_request=RefundRequest(
