@@ -287,6 +287,57 @@ def test_the_emitted_elements_match_production_when_the_array_is_POPULATED(
     )
 
 
+def test_an_unverified_element_shape_blocks_rather_than_reporting_faithful(
+    compiled_plans,
+) -> None:
+    """Declaring element fields and never observing a populated array must BLOCK.
+
+    The symmetric completion of ``unprobed_surface``, one level down. That finding made the
+    TOOL layer state its own coverage; without this one the ELEMENT layer did not, so if the
+    probe's query ever stopped matching, ``_element_findings`` returned nothing and the report
+    said ``faithful=True`` with element shape unverified *and unrecorded*.
+
+    This family has now produced six instances on this project, each one layer below where
+    the previous fix landed: the neutrality probe's empty array, the parity probe's
+    schema-refused query, three mutating tools never probed at all, and this. The pattern is
+    always the same -- a check that cannot fail because it was never handed anything -- so it
+    is closed symmetrically here rather than waiting for the seventh.
+
+    Forced by monkeypatching the probe's query to something that matches nothing, which is
+    exactly the condition the auditor demonstrated.
+    """
+    import nl2vf.compiler.response_parity as parity
+
+    plan = compiled_plans[0]
+    original = parity._matching_query
+    try:
+        parity._matching_query = lambda contract, world: "zzzznevermatches"  # noqa: ARG005
+        report = parity.check_response_parity(
+            plan.task_id, plan.tools, plan.world, clock_iso=plan.clock_iso
+        )
+    finally:
+        parity._matching_query = original
+
+    kinds = {finding.kind for finding in report.findings if finding.blocking}
+    assert "unverified_element_shape" in kinds, (
+        f"a never-matching probe left the element shape unverified without blocking; "
+        f"findings were {[(f.kind, f.tool) for f in report.findings]}"
+    )
+    assert not report.faithful, (
+        "the report claimed faithful=True while no populated array was ever observed, which "
+        "is 'never looked' reported as 'matches production'"
+    )
+    # Coverage is still published, which is the point of taking checked_tools directly
+    # rather than inferring coverage from an absence of findings.
+    assert len(report.checked_tools) == 6, sorted(report.checked_tools)
+
+    # And with the real probe it passes, so the block above is not unconditional.
+    clean = parity.check_response_parity(
+        plan.task_id, plan.tools, plan.world, clock_iso=plan.clock_iso
+    )
+    assert clean.faithful, [(f.kind, f.field) for f in clean.findings]
+
+
 def test_the_published_conditional_map_agrees_with_the_probe(production_shapes) -> None:
     """The compiler consumes ``CONDITIONAL_RETURN_FIELDS``; it must match the same probe.
 

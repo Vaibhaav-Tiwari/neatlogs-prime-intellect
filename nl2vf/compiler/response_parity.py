@@ -76,8 +76,9 @@ class ParityFinding(BaseModel):
     tool: str
     kind: str = Field(
         description=(
-            "'missing_key' | 'undeclared_key' | 'missing_element_key' | "
-            "'undeclared_element_key' | 'unobserved_value'"
+            "'unprobed_surface' | 'unverified_element_shape' | 'missing_key' | "
+            "'undeclared_key' | 'missing_element_key' | 'undeclared_element_key' | "
+            "'unobserved_value'"
         )
     )
     field: str
@@ -90,6 +91,7 @@ class ParityFinding(BaseModel):
         """Whether this finding makes the task unfaithful rather than merely degraded."""
         return self.kind in {
             "unprobed_surface",
+            "unverified_element_shape",
             "missing_key",
             "undeclared_key",
             "missing_element_key",
@@ -102,6 +104,12 @@ class ParityFinding(BaseModel):
         if self.kind == "missing_key":
             return (
                 f"{self.tool} does not return {self.field!r}{where}, but production does"
+            )
+        if self.kind == "unverified_element_shape":
+            return (
+                f"{self.tool} declares element fields but no probe observed a populated "
+                f"array, so its element shape was NOT verified -- and an unverified element "
+                f"shape is exactly where a field production projects away survived before"
             )
         if self.kind == "unprobed_surface":
             return (
@@ -326,7 +334,7 @@ def _element_findings(
     surface: ResponseSurface,
     payload: dict[str, Any],
     gates: dict[str, bool],
-) -> list[ParityFinding]:
+) -> tuple[list[ParityFinding], bool]:
     """Verify the ELEMENT shape of an array-valued response, against the real elements.
 
     This check did not exist, and its absence was a live leak rather than a gap in coverage.
@@ -344,12 +352,14 @@ def _element_findings(
     carry an undeclared one, so nothing is lost.
     """
     if not surface.data_conditional:
-        return []
+        return [], True
     declared = set(surface.data_conditional)
     findings: list[ParityFinding] = []
+    saw_populated = False
     for key, value in payload.items():
         if not isinstance(value, list) or not value:
             continue
+        saw_populated = True
         for element in value:
             if not isinstance(element, dict):
                 continue
@@ -373,7 +383,7 @@ def _element_findings(
                     )
                 )
             break  # one populated element is enough to establish the shape
-    return findings
+    return findings, saw_populated
 
 
 def check_response_parity(
@@ -408,6 +418,7 @@ def check_response_parity(
                     continue
                 observed_null: dict[str, bool] = {}
                 probed_any = False
+                saw_populated_array = False
                 for gates in _gate_combinations(_gate_arguments(contract)):
                     arguments = probe_arguments(contract, world, gates=gates)
                     if arguments is None:
@@ -446,10 +457,28 @@ def check_response_parity(
                                 gates=gates,
                             )
                         )
-                    findings += _element_findings(contract, surface, response.payload, gates)
+                    element_findings, populated = _element_findings(
+                        contract, surface, response.payload, gates
+                    )
+                    findings += element_findings
+                    saw_populated_array = saw_populated_array or populated
                     for field in sorted(expected & returned):
                         is_null = response.payload.get(field) is None
                         observed_null[field] = observed_null.get(field, True) and is_null
+                if probed_any and surface.data_conditional and not saw_populated_array:
+                    # The symmetric completion of `unprobed_surface`, one level down. The
+                    # TOOL layer states its own coverage; without this the ELEMENT layer did
+                    # not, so if the probe's query ever stopped matching, `_element_findings`
+                    # returned nothing and the report said faithful=True with element shape
+                    # unverified AND unrecorded. Declaring `data_conditional` and never
+                    # observing a populated array is "never looked", not "matches".
+                    findings.append(
+                        ParityFinding(
+                            tool=contract.name,
+                            kind="unverified_element_shape",
+                            field="(no populated array observed)",
+                        )
+                    )
                 if probed_any:
                     checked.append(contract.name)
                     findings += [
