@@ -65,11 +65,13 @@ from nl2vf.validation.gates import (
     run_gate6,
 )
 from nl2vf.validation.gates.common import GateExecutionError, gate_report
+from nl2vf.validation.gates.gate2b import CONTROL_REPLAY_POPULATION_FLOOR
 from nl2vf.validation.guard import guard_trace_ids, load_verified_lock
 from nl2vf.validation.package import CompiledPackage, LoadedTask, load_package
 
 __all__ = [
     "BLOCKING_GATES",
+    "control_replay_population_rate",
     "GauntletConfig",
     "GauntletResult",
     "repair_and_validate",
@@ -152,6 +154,12 @@ class GauntletResult:
     packages: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     attempts_spent: dict[str, int] = field(default_factory=dict)
+    control_replay_population_rate: float | None = None
+    """Gate 2B's population half: fraction of controls whose replay scored exactly 1.0.
+
+    ``None`` means not measured -- never read as satisfied. See
+    :func:`control_replay_population_rate`.
+    """
 
     def failed(self) -> list[GateReport]:
         return [report for report in self.reports if report.status is GateStatus.FAILED]
@@ -364,6 +372,7 @@ def validate_package(
         result.attempts_spent[task.task_id] = attempt
 
     _record_band_outputs(result, config)
+    _record_control_population(result, package)
     if bundle is None:
         result.notes.append(
             "Gate 2A was SKIPPED: no incident bundle was supplied, so Detection parity "
@@ -375,6 +384,60 @@ def validate_package(
         "the repair loop'."
     )
     return result
+
+
+def control_replay_population_rate(
+    reports: Sequence[GateReport], control_ids: Sequence[str]
+) -> float | None:
+    """Fraction of control tasks whose Gate 2B replay passed. ``None`` when there are none.
+
+    This is the other half of SPEC.md §5.E's Gate 2B criterion -- "**>= 95%** control
+    replays = 1.0" -- and it only exists at this level, because a per-task gate sees one
+    control at a time and cannot compute a proportion over a population it cannot see.
+    Splitting the criterion across the two levels is what keeps both halves honest: the
+    per-control pass is an exact ``1.0`` inside the gate
+    (:data:`~nl2vf.validation.gates.gate2b.CONTROL_REPLAY_PASS`), and the ``95%`` is measured
+    here.
+
+    ``None`` rather than ``1.0`` for an empty control set: a population rate over no
+    population is not a satisfied criterion, and reporting a perfect score for having nothing
+    to check is the shape this whole subsystem exists to refuse.
+    """
+    if not control_ids:
+        return None
+    wanted = set(control_ids)
+    verdicts = {
+        report.task_id: report.status
+        for report in reports
+        if report.gate is GateId.G2B_SANDBOX_REPLAY and report.task_id in wanted
+    }
+    if not verdicts:
+        return None
+    passed = sum(1 for status in verdicts.values() if status is GateStatus.PASSED)
+    return passed / len(verdicts)
+
+
+def _record_control_population(result: GauntletResult, package: CompiledPackage) -> None:
+    """Measure and report Gate 2B's population half across this package's controls."""
+    control_ids = [task.task_id for task in package.controls()]
+    rate = control_replay_population_rate(result.reports, control_ids)
+    if rate is None:
+        result.notes.append(
+            "Gate 2B's population criterion (>= 95% of control replays = 1.0) was NOT "
+            "measured: this package exposes no control task whose Gate 2B report exists. A "
+            "rate over no population is not a satisfied criterion."
+        )
+        return
+    result.control_replay_population_rate = rate
+    verdict = "meets" if rate >= CONTROL_REPLAY_POPULATION_FLOOR else "FAILS"
+    result.notes.append(
+        f"Gate 2B population criterion: {rate:.0%} of {len(control_ids)} control replay(s) "
+        f"scored exactly 1.0, which {verdict} the >= "
+        f"{CONTROL_REPLAY_POPULATION_FLOOR:.0%} floor (SPEC.md §5.E). Note the per-task gate "
+        f"is stricter than this floor -- a control whose replay is not exactly 1.0 fails its "
+        f"own gate outright -- so this figure is the criterion as SPEC states it rather than "
+        f"an additional way to pass."
+    )
 
 
 def _sufficiency_proof_available(package: CompiledPackage) -> bool:

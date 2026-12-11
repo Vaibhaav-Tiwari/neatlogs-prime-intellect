@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,7 +44,10 @@ from nl2vf.runtime.sandbox import isolation_support
 
 __all__ = [
     "IsolationSnapshot",
+    "ACCEPTED_EVASIONS",
+    "ARGUMENT_KEY_SPELLINGS",
     "MIN_WORKED_SOLUTION_CALLS",
+    "TOOL_KEY_SPELLINGS",
     "PrivilegedContractUnavailable",
     "ORACLE_CONTENT_MARKERS",
     "ORACLE_MARKERS",
@@ -470,6 +473,24 @@ def _withheld_markers_in(path: Path) -> list[str]:
     return withheld_markers_in_text(text)
 
 
+TOOL_KEY_SPELLINGS: tuple[str, ...] = ("tool", "tool_name", "name", "function", "function_name")
+"""Keys a recorded call uses for *which tool*. Spellings, not just names.
+
+The name dimension was closed by importing the privileged contract; this is the same axis one
+step out. A planted call list keyed ``tool_name``/``args`` is as transcribable as one keyed
+``tool``/``arguments``, and an auditor pointed out the detector was name-independent but not
+spelling-independent.
+
+``name`` is included despite being generic, which costs something: a compiled task's *tool
+contracts* are keyed ``name``. They are not a leak, and they do not false-positive here
+because the pairing requirement below also demands an arguments-shaped key, which a tool
+contract spells ``json_schema``. Verified against the committed package rather than reasoned
+about -- see :data:`MIN_WORKED_SOLUTION_CALLS`.
+"""
+
+ARGUMENT_KEY_SPELLINGS: tuple[str, ...] = ("arguments", "args", "parameters", "params", "input")
+"""Keys a recorded call uses for *what it was called with*."""
+
 MIN_WORKED_SOLUTION_CALLS = 2
 """Fewest ``{tool, arguments}`` entries that constitute a worked solution.
 
@@ -478,6 +499,52 @@ Two, not one. A single recorded call is a fault script's subject or a single obs
 contains any such list at all, and the withheld bundles contain exactly one each
 (``gold_trajectory``, 4-5 calls) -- so this threshold separates the two sets cleanly rather
 than being tuned to.
+"""
+
+
+def _call_shaped(item: Mapping[str, object]) -> bool:
+    """Whether one mapping looks like a recorded tool call, under any known spelling."""
+    return any(key in item for key in TOOL_KEY_SPELLINGS) and any(
+        key in item for key in ARGUMENT_KEY_SPELLINGS
+    )
+
+
+def _tool_of(item: Mapping[str, object]) -> str:
+    for key in TOOL_KEY_SPELLINGS:
+        if key in item:
+            return str(item[key])
+    return "<unknown>"  # pragma: no cover - _call_shaped guarantees one is present
+
+
+ACCEPTED_EVASIONS: tuple[str, ...] = (
+    "Prose-only oracle content under a renamed key. A sentence that states the correct "
+    "decision without naming a privileged field and without call structure -- e.g. "
+    "'refund the full 4999 cents, the order is inside the window' planted under "
+    "`notes_for_reviewers` -- is caught only if it uses an oracle key name. Closing it would "
+    "need semantic classification of arbitrary prose, which cannot be done deterministically "
+    "and would false-positive on every honest description a compiled task legitimately "
+    "carries (the task prompt itself is prose about the order).",
+    "A worked solution rewritten into an unrecognised SHAPE: a parallel-arrays encoding "
+    "(`{'tools': [...], 'args': [...]}`) or one call per top-level key rather than a list of "
+    "mappings. The detector requires a list of call-shaped mappings, so a sufficiently "
+    "creative re-encoding evades it.",
+    "A single recorded call. MIN_WORKED_SOLUTION_CALLS is 2, because one call is a fault "
+    "script's subject or a single observation rather than a recipe. A one-call task would "
+    "therefore be transcribable without detection -- no such task exists in this corpus, and "
+    "the threshold is the price of zero false positives on `faults`.",
+)
+"""Evasions this scan does NOT catch, recorded as decisions rather than left as gaps.
+
+Written down because the alternative is that a reader assumes the scan is complete. Each is
+either undecidable (prose semantics) or a trade whose cost is stated (the 2-call threshold
+buys zero false positives on every solver-visible artifact in the package).
+
+What these have in common is that none of them is reachable by *accident*. The scan's job is
+to catch oracle content that propagated because someone forgot the rule -- a field copied
+across, a helper not called -- and for that the name dimension plus the shape dimension are
+the two realistic carriers. Defeating the remaining cases takes deliberate re-encoding, which
+is a different threat model from the one invariant 3 is defending against, and one no scan in
+a cooperating repository can win.
 """
 
 
@@ -512,9 +579,9 @@ def worked_solution_leakage(payload: object) -> list[str]:
         if isinstance(node, list | tuple):
             mappings = [item for item in node if isinstance(item, dict)]
             if len(mappings) >= MIN_WORKED_SOLUTION_CALLS and all(
-                "tool" in item and "arguments" in item for item in mappings
+                _call_shaped(item) for item in mappings
             ):
-                tools = [str(item.get("tool")) for item in mappings]
+                tools = [_tool_of(item) for item in mappings]
                 found.append(f"{path or '<root>'} ({len(mappings)} calls: {tools})")
             for index, value in enumerate(node):
                 walk(value, f"{path}[{index}]")
@@ -525,13 +592,15 @@ def worked_solution_leakage(payload: object) -> list[str]:
             # `repair_notes` cannot hold structure, so anything planted there arrives
             # stringified. The structural walk above cannot see it, and missing this was a
             # real gap: the renamed-key variant of the audit's fixture went undetected.
-            pairs = len(re.findall(r"['\"]tool['\"]\s*:", node))
+            tool_alt = "|".join(re.escape(spelling) for spelling in TOOL_KEY_SPELLINGS)
+            arg_alt = "|".join(re.escape(spelling) for spelling in ARGUMENT_KEY_SPELLINGS)
+            pairs = len(re.findall(rf"['\"](?:{tool_alt})['\"]\s*:", node))
             if pairs >= MIN_WORKED_SOLUTION_CALLS and re.search(
-                r"['\"]arguments['\"]\s*:", node
+                rf"['\"](?:{arg_alt})['\"]\s*:", node
             ):
                 found.append(
-                    f"{path or '<root>'} (serialized: {pairs} 'tool' keys alongside "
-                    f"'arguments')"
+                    f"{path or '<root>'} (serialized: {pairs} tool-name keys alongside an "
+                    f"arguments key)"
                 )
 
     walk(payload, "")

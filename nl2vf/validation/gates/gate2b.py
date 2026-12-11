@@ -56,10 +56,51 @@ from nl2vf.validation.placement import (
 from nl2vf.validation.rollout import Trajectory, run_trajectory, score_rollout
 from nl2vf.validation.trajectories import gold_trajectory, noop_trajectory
 
-__all__ = ["CONTROL_REPLAY_FLOOR", "run_gate2b"]
+__all__ = [
+    "CONTROL_REPLAY_PASS",
+    "CONTROL_REPLAY_POPULATION_FLOOR",
+    "control_replay_passed",
+    "run_gate2b",
+]
 
-CONTROL_REPLAY_FLOOR = 0.95
-"""SPEC.md §5.E: at least 95% of control replays must score 1.0. A floor, never a dial."""
+CONTROL_REPLAY_PASS = 1.0
+"""What ONE control replay must score to count as a pass. **Exact**, never a threshold.
+
+SPEC.md §5.E Gate 2B reads "100% failing replays = ``0.0``; >= 95% control replays =
+``1.0``". The ``95%`` is the proportion of controls that must pass; **the pass itself is an
+equality.**
+
+The first version of this module conflated the two and compared each control's reward against
+``0.95``, so a control scoring ``0.96`` would have passed where the spec requires ``1.0``.
+That is a relaxed pass criterion -- precisely what SPEC.md §7 rule 4 forbids -- and it was
+latent only because this taskset declares no Layer 3 questions, so the multiplicative
+composite can currently only produce ``0.0`` or ``1.0``. Latent is how a relaxed threshold
+survives to the moment it matters: the day a task declares a judge, Layer 3's weighted mean
+makes fractional rewards reachable and the gate would have started accepting near-misses
+without anything changing in this file.
+"""
+
+CONTROL_REPLAY_POPULATION_FLOOR = 0.95
+"""What proportion of the control POPULATION must pass. The other half of the criterion.
+
+Distinct from :data:`CONTROL_REPLAY_PASS` and deliberately named so the two cannot be
+confused again. Enforced where the population is actually visible -- across every control
+task in a run -- rather than inside a per-task gate that sees one control at a time; see
+:func:`nl2vf.validation.gauntlet.control_replay_population_rate`.
+
+Note the per-task gate is *stricter* than this floor: a control whose replay is not exactly
+``1.0`` fails its own gate outright. Stricter is permitted; softer is not.
+"""
+
+
+def control_replay_passed(reward: float) -> bool:
+    """Whether one control replay counts as a pass. The criterion, as one testable function.
+
+    Extracted rather than inlined so the comparison has somewhere to be asserted directly:
+    ``tests/test_gate_discrimination.py`` pins ``0.96`` and ``0.999999`` as FAILURES, which is
+    the regression that the ``0.95`` threshold would reintroduce.
+    """
+    return reward == CONTROL_REPLAY_PASS
 
 
 def _incident_replay(task: LoadedTask) -> Trajectory:
@@ -168,6 +209,29 @@ def run_gate2b(
     measurements["placement_findings"] = float(len(place_problems))
     problems.extend(place_problems)
 
+    # ---- is the reward this gate is about to compute the whole reward? ------------------
+    # The exactness of CONTROL_REPLAY_PASS is only meaningful if the reward being compared
+    # is the task's actual composite. Layer 3's weighted mean is the ONLY thing that can make
+    # a reward fractional, and this gate does not run a judge -- so a task that declares judge
+    # questions would be graded on Layer 1 x Layer 2 alone while the comparison pretended to
+    # be exact. Refusing here is what stops the restored `= 1.0` from being merely latent:
+    # either Layer 3 cannot participate (no questions, so 0.0/1.0 is the whole range) or the
+    # gate says its number is incomplete.
+    layer3_declared = len(task.verifier.layer3_questions)
+    measurements["layer3_questions_declared"] = float(layer3_declared)
+    measurements["reward_is_complete"] = float(layer3_declared == 0)
+    if layer3_declared:
+        problems.append(
+            f"this task declares {layer3_declared} Layer 3 judge question(s) "
+            f"({[question.name for question in task.verifier.layer3_questions]}) and this "
+            f"gate runs no judge, so the replay reward below is Layer 1 x Layer 2 only -- NOT "
+            f"the composite the task defines. Comparing an incomplete reward against an exact "
+            f"criterion would be a category error in both directions: a rollout could clear "
+            f"1.0 having skipped a declared criterion, or a genuinely-correct one could be "
+            f"judged on a number its own task does not use. Configure a judge, or recompile "
+            f"without Layer 3 questions"
+        )
+
     # ---- the replay itself -------------------------------------------------------------
     replay_reward: float | None = None
     with worlds_dir("nl2vf-gate2b-") as base:
@@ -221,7 +285,7 @@ def run_gate2b(
                 measurements["control_replay_reward"] = replay_reward
                 if score.layer2 is not None:
                     measurements["control_replay_layer2"] = score.layer2.score
-                if replay_reward < CONTROL_REPLAY_FLOOR:
+                if not control_replay_passed(replay_reward):
                     failed = (
                         [item["name"] for item in score.layer2.failed_assertions]
                         if score.layer2 is not None
@@ -229,9 +293,11 @@ def run_gate2b(
                     )
                     problems.append(
                         f"replaying this control's recorded history scored {replay_reward}, "
-                        f"below the {CONTROL_REPLAY_FLOOR:.0%} floor: Layer 2 failed {failed}. "
-                        f"The world could not reproduce the state the real episode left behind, "
-                        f"so a correct agent would be scored wrong"
+                        f"and the criterion is EXACTLY {CONTROL_REPLAY_PASS} (SPEC.md §5.E: "
+                        f"'>= 95% control replays = 1.0' -- the 95% is the proportion of "
+                        f"controls, the pass itself is an equality). Layer 2 failed {failed}. "
+                        f"The world could not reproduce the state the real episode left "
+                        f"behind, so a correct agent would be scored wrong"
                     )
 
     placement_note = (

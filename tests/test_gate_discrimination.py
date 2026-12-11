@@ -1005,3 +1005,146 @@ def test_no_gate_accepts_a_threshold_override() -> None:
         f"module constants with their SPEC quote, not in parameters a caller can tune to make "
         f"a run go green."
     )
+
+
+# ======================================================================================
+# Gate 2B's control criterion is an EQUALITY, not a threshold (re-audit finding)
+# ======================================================================================
+
+
+def test_a_control_scoring_0_96_fails_the_replay_criterion() -> None:
+    """RED: SPEC.md §5.E's 95% is the POPULATION proportion; the pass itself is exact.
+
+    The first version compared each control's reward against ``0.95``, so a control scoring
+    ``0.96`` would have passed where the spec requires ``1.0``. That is a relaxed pass
+    criterion, and SPEC.md §7 rule 4 is unambiguous. It was latent only because this taskset
+    declares no Layer 3 questions, so the multiplicative composite can currently produce only
+    ``0.0`` or ``1.0`` -- and latent is exactly how a relaxed threshold survives to the moment
+    it matters.
+    """
+    from nl2vf.validation.gates.gate2b import (
+        CONTROL_REPLAY_PASS,
+        CONTROL_REPLAY_POPULATION_FLOOR,
+        control_replay_passed,
+    )
+
+    assert CONTROL_REPLAY_PASS == 1.0
+    assert control_replay_passed(1.0)
+    # Every near-miss fails, including ones above the old 0.95 threshold.
+    for reward in (0.96, 0.99, 0.999999, 0.95, 0.5, 0.0):
+        assert not control_replay_passed(reward), reward
+    # The two halves of the criterion are separate constants so they cannot be conflated
+    # again -- and the population floor is NOT a per-control threshold.
+    assert CONTROL_REPLAY_POPULATION_FLOOR == 0.95
+    assert CONTROL_REPLAY_PASS != CONTROL_REPLAY_POPULATION_FLOOR
+
+
+def test_gate2b_refuses_to_compare_an_incomplete_reward_against_an_exact_criterion(
+    control, package
+) -> None:
+    """The restored equality must not be merely latent.
+
+    Layer 3's weighted mean is the only thing that can make a reward fractional, and this
+    gate runs no judge. So a task declaring judge questions would be graded on Layer 1 x
+    Layer 2 while the comparison pretended to be exact. The gate now says so instead.
+    """
+    from nl2vf.validation.rollout import copy_verifier
+
+    def declare_a_judge(payload: dict) -> None:
+        payload["layer3_questions"] = [
+            {
+                "name": "reply_names_the_policy",
+                "question": "Does the reply name the policy id it relied on?",
+                "source_of_truth": "the agent's final reply",
+                "non_violations": ["naming the policy in different words"],
+                "weight": 1.0,
+            }
+        ]
+
+    from nl2vf.validation.package import LoadedTask
+
+    judged = LoadedTask(
+        task_id=control.task_id,
+        plan=control.plan,
+        verifier=copy_verifier(control.verifier, declare_a_judge),
+        plan_path=control.plan_path,
+        verifier_path=control.verifier_path,
+    )
+    report = _gate2b(judged, package)
+    assert report.status is GateStatus.FAILED, report.reason
+    assert report.measurements["layer3_questions_declared"] == 1.0
+    assert report.measurements["reward_is_complete"] == 0.0
+    assert "NOT the composite the task defines" in report.reason
+
+
+def test_the_real_controls_reward_is_complete_so_the_equality_bites(package) -> None:
+    """On this taskset the whole reward range is {0.0, 1.0}, and that is asserted not assumed."""
+    for task in package.tasks:
+        report = _gate2b(task, package)
+        assert report.measurements["layer3_questions_declared"] == 0.0
+        assert report.measurements["reward_is_complete"] == 1.0
+    for task in package.controls():
+        report = _gate2b(task, package)
+        assert report.measurements["control_replay_reward"] == 1.0
+
+
+def test_the_shape_detector_is_spelling_independent_too(incident, control, package) -> None:
+    """A call list keyed `tool_name`/`args` is as transcribable as one keyed `tool`/`arguments`.
+
+    The name dimension was closed by importing the privileged contract; this is the same axis
+    one step out, and the auditor was right that it was open.
+    """
+    from nl2vf.validation.placement import worked_solution_leakage
+
+    for tool_key, arg_key in (
+        ("tool", "arguments"),
+        ("tool_name", "args"),
+        ("function", "parameters"),
+        ("name", "input"),
+    ):
+        payload = {
+            "anything": [
+                {tool_key: "get_order", arg_key: {"order_id": "ORD-100482"}},
+                {tool_key: "issue_refund", arg_key: {"amount_cents": 4999}},
+            ]
+        }
+        assert worked_solution_leakage(payload), (tool_key, arg_key)
+        # ...and serialized, which is how it arrives in a `list[str]` field.
+        assert worked_solution_leakage({"notes": [str(payload)]}), (tool_key, arg_key)
+
+
+def test_the_widened_spellings_add_no_false_positives(package) -> None:
+    """Measured, because `name` is a generic key a tool contract legitimately uses.
+
+    Zero hits across every solver-visible artifact; exactly one per withheld bundle (its
+    gold). The pairing requirement is what keeps a tool contract -- keyed `name` but with
+    `json_schema` rather than an arguments key -- out of the result.
+    """
+    import json as _json
+
+    from nl2vf.validation.placement import worked_solution_leakage
+
+    for task in package.tasks:
+        assert worked_solution_leakage(_json.loads(task.plan_path.read_text())) == []
+        assert len(worked_solution_leakage(_json.loads(task.verifier_path.read_text()))) == 1
+    manifest = package.module_dir / "nl2vf_manifest.json"
+    assert worked_solution_leakage(_json.loads(manifest.read_text())) == []
+
+
+def test_the_scans_accepted_evasions_are_recorded_decisions(package, incident) -> None:
+    """What the scan does NOT catch is written down, not left as an unexamined gap.
+
+    A reader who is not told the boundary assumes the scan is complete. Each entry is either
+    undecidable (prose semantics) or a stated trade, and none is reachable by accident --
+    which is the threat model invariant 3 is actually defending against.
+    """
+    from nl2vf.validation.placement import ACCEPTED_EVASIONS, worked_solution_leakage
+
+    assert len(ACCEPTED_EVASIONS) >= 3
+    assert any("Prose-only" in item for item in ACCEPTED_EVASIONS)
+    assert any("MIN_WORKED_SOLUTION_CALLS" in item for item in ACCEPTED_EVASIONS)
+
+    # The documented boundary is real, and demonstrated rather than claimed: a single call
+    # is not reported, which is the stated price of zero false positives on `faults`.
+    one_call = {"notes": [{"tool": "issue_refund", "arguments": {"amount_cents": 4999}}]}
+    assert worked_solution_leakage(one_call) == []

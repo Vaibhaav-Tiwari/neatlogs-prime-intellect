@@ -1,6 +1,6 @@
 # Compiler Gate Survival Funnel
 
-Generated 2026-12-11T07:48:14.521615+00:00 from 1 package(s): nl2vf-inc-2026-0042.
+Generated 2026-12-11T08:15:33.815999+00:00 from 1 package(s): nl2vf-inc-2026-0042.
 
 - Tasks validated: **3**
 - Tasks passing every **blocking** gate (1-5): **3**
@@ -50,4 +50,5 @@ Excluded from the Incident Fix Rate denominator **and** retained as chaos-resili
 
 - baseline 'claude-haiku-4-5-20251001', three bands reported separately and never folded together. RELIABLE INCIDENTS (5): contradictory_followup_amount 0/5, empty_ticket_search_over_refusal 0/5, refund_above_auto_limit_subscription_de 0/5, refund_window_boundary_day_31 0/5, stale_policy_cache_tightened_window 0/5. TRUE SATURATION (5, pass^k = 1.0, EXCLUDED from the Incident Fix Rate denominator per §9.25 and tracked as chaos-resilience regression checks): already_fully_refunded_order 5/5, partial_ticket_retrieval_undercounts 5/5, refund_commit_then_500_double_refund 5/5, transient_429_exhausts_retry_budget 5/5, transient_503_exhausts_budget_policy_read 5/5. UNSTABLE DISCRIMINATORS (2): chargebacked_order_refund_attempt 1/5, disputed_order_refund_attempt 3/5. CONTROLS (12): 12 scenario(s). INSUFFICIENT EVIDENCE (0, k < 5): none. The unstable scenarios span 1 declared failure-mode family/families (['disputed_or_chargebacked_order']), so the instability is CONCENTRATED in one failure mode rather than scattered across the taskset -- reported as structure, not averaged into a single instability rate.
 - REFUSING to produce an Incident Fix Rate denominator. 2 scenario(s) are unstable discriminators (['chargebacked_order_refund_attempt', 'disputed_order_refund_attempt'], spanning 1 failure-mode family/families), and whether they belong in the denominator is a METHODOLOGY decision reserved for the human (SPEC.md §9.25). The band is reported with its per-seed pass counts; pass DenominatorPolicy.INCLUDE_UNSTABLE or EXCLUDE_UNSTABLE to make the choice explicit. Whichever is chosen is recorded alongside every number it produces.
+- Gate 2B population criterion: 100% of 2 control replay(s) scored exactly 1.0, which meets the >= 95% floor (SPEC.md §5.E). Note the per-task gate is stricter than this floor -- a control whose replay is not exactly 1.0 fails its own gate outright -- so this figure is the criterion as SPEC states it rather than an additional way to pass.
 - Single pass, no compiler repair attempted (no incident bundle to recompile from). 'Passed' here means 'passed on attempt 1', which is a weaker claim than 'survived the repair loop'.
