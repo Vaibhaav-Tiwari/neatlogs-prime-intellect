@@ -57,6 +57,7 @@ from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH
 from nl2vf.optimize.admission import AdmittedInputs
 from nl2vf.optimize.backends.base import RolloutBackend
 from nl2vf.optimize.budget import Budget
+from nl2vf.optimize.label_guard import OptimizerSurface, assert_surface_clean
 from nl2vf.optimize.metrics import CandidateScore, score_candidate
 from nl2vf.optimize.pareto import AcceptanceRule, ParetoFrontier
 from nl2vf.optimize.parity import b3_surfaces_at_risk
@@ -466,6 +467,13 @@ class B3Result:
     rule_description: str = ""
     reachability: dict[str, object] = field(default_factory=dict)
     sensitivity: dict[str, object] = field(default_factory=dict)
+    label_boundary_verified: bool = False
+    """Whether Subsystem E's boundary actually ran over B3's candidate surfaces.
+
+    ``False`` is the live state until ``nl2vf.validation.label_boundary`` lands, not a
+    violation. Carried so a B3 number cannot be read as boundary-verified.
+    """
+
     surfaces_at_risk: tuple[Surface, ...] = ()
     """Surfaces whose effect differs between production and the evaluated harness.
 
@@ -510,6 +518,7 @@ def run_b3(
     budget: Budget | None = None,
     out_spec: Path | str | None = DEFAULT_HARNESS_SPEC_PATH,
     sensitivity: SensitivityReport | None = None,
+    check_label_boundary: bool = True,
 ) -> B3Result:
     """Run the co-evolution loop and write the frontier's winner back into the artifact.
 
@@ -576,6 +585,7 @@ def run_b3(
     best: tuple[CandidateScore, SurfaceMutation] | None = None
     evaluated = 0
     used: list[str] = []
+    boundary_verified = False
 
     for generation in range(1, max(1, generations) + 1):
         generation_best: tuple[CandidateScore, HarnessSpec] | None = None
@@ -600,6 +610,16 @@ def run_b3(
             candidate_spec, combined = _compose(parent_spec, proposals)
             if not combined.surfaces:
                 continue
+            # B3's four co-evolved surfaces are model-visible by definition. The operators are
+            # programmatic and draw from hand-written clauses, so a label can only arrive here
+            # via a future operator that reads the corpus -- which is exactly the change that
+            # would not announce itself.
+            boundary_verified = assert_surface_clean(
+                OptimizerSurface.B3_HARNESS_SURFACES,
+                candidate_spec.model_dump(mode="json"),
+                check=check_label_boundary,
+                context=f"run_b3 candidate {generation}/{index}",
+            )
             candidate_id = f"B3-g{generation}c{index}"
             batch = backend.run(
                 candidate_spec,
@@ -657,6 +677,7 @@ def run_b3(
         reachability=reachability.as_payload(),
         sensitivity=sensitivity.as_payload() if sensitivity else {},
         surfaces_at_risk=b3_surfaces_at_risk(spec),
+        label_boundary_verified=boundary_verified,
     )
 
 

@@ -41,6 +41,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from nl2vf.contracts import HarnessSpec, IncidentBundle
+from nl2vf.optimize.label_guard import OptimizerSurface, assert_surface_clean
 
 __all__ = [
     "BriefProvenance",
@@ -305,8 +306,22 @@ def brief_from_scenarios(
     incident_id: str = "scenario:nl2vf_ops_sql_agent:chaos_cluster",
     workflow_name: str = "nl2vf_ops_sql_agent",
     symptoms: Sequence[str] = (),
+    i_accept_this_leaks_labels_and_intent: bool = False,
 ) -> IncidentBrief:
-    """Construct a B1 brief from Workload 1's own scenario catalogue.
+    """Construct a B1 brief from Workload 1's own scenario catalogue. **Opt-in; it leaks.**
+
+    Requires ``i_accept_this_leaks_labels_and_intent=True``, because it puts two privileged
+    things on Subsystem F's ``b1_incident_brief`` surface and there is no version of it that
+    does not:
+
+    * **Readable scenario labels.** ``refund_window_boundary_day_31`` states the failure mode.
+    * **``scenario_intent`` and ``expected_failure``**, both on the project's
+      privileged-manifest list: authored prose stating the correct recovery, or naming the
+      wrong behaviour and so the right one by complement.
+
+    It therefore cannot pass the label boundary, and the flag exists so that is a decision
+    rather than an accident. :func:`brief_from_observables` is the brief that *can* pass, and
+    is what the CLI uses.
 
     The honest fallback while Neatlogs has no Incident for our workflow, and it is explicitly
     :attr:`BriefProvenance.LOCALLY_CONSTRUCTED`.
@@ -319,6 +334,15 @@ def brief_from_scenarios(
     """
     from workloads.ops_sql_agent.scenarios import get_scenario
 
+    if not i_accept_this_leaks_labels_and_intent:
+        raise ValueError(
+            "brief_from_scenarios() puts readable scenario labels AND the privileged "
+            "`scenario_intent` / `expected_failure` prose on Variant B1's brief surface, so it "
+            "cannot pass the label boundary and makes B1 an upper bound rather than a "
+            "baseline. Use brief_from_observables() -- production-observable signals only, "
+            "which is what the CLI does -- or pass "
+            "i_accept_this_leaks_labels_and_intent=True and disclose it in the report."
+        )
     scenarios = [get_scenario(name) for name in scenario_names]
     if not scenarios:
         raise ValueError("brief_from_scenarios() needs at least one scenario")
@@ -357,6 +381,7 @@ def brief_from_observables(
     *,
     incident_id: str = "scenario:nl2vf_ops_sql_agent:observed_cluster",
     workflow_name: str = "nl2vf_ops_sql_agent",
+    check_label_boundary: bool = True,
 ) -> IncidentBrief:
     """Construct a B1 brief from **production-observable signals only**.
 
@@ -422,6 +447,15 @@ def brief_from_observables(
         "Production telemetry on the Orders & Refunds agent is showing a cluster of "
         "mishandled requests. These are the signals the runtime recorded; no one has yet "
         "established what the correct outcome in each case was.\n\n" + "\n".join(lines)
+    )
+    # The brief is Subsystem F's `b1_incident_brief` surface. Checked rather than reasoned
+    # about: the symptom strings are assembled from validator names and runtime counters, and
+    # the next signal added to ObservableSignals would land here without anyone noticing.
+    assert_surface_clean(
+        OptimizerSurface.B1_BRIEF,
+        narrative,
+        check=check_label_boundary,
+        context="brief_from_observables narrative",
     )
     return IncidentBrief(
         incident_id=incident_id,

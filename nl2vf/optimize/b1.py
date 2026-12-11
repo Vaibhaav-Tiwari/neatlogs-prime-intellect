@@ -53,6 +53,7 @@ from nl2vf.optimize.admission import AdmittedInputs
 from nl2vf.optimize.backends.base import RolloutBackend
 from nl2vf.optimize.brief import IncidentBrief
 from nl2vf.optimize.budget import Budget
+from nl2vf.optimize.label_guard import OptimizerSurface, assert_surface_clean
 from nl2vf.optimize.llm import DEFAULT_MAX_TOKENS, TextCompleter
 from nl2vf.optimize.metrics import CandidateScore, score_candidate
 from nl2vf.optimize.surfaces import B3_SURFACES, Surface, probe_reachability
@@ -343,6 +344,14 @@ class B1Result:
     rejections: list[str] = field(default_factory=list)
     prompt_chars: int = 0
     cost_usd: float = 0.0
+    label_boundary_verified: bool = False
+    """Whether Subsystem E's boundary actually ran over B1's brief surface.
+
+    ``False`` means not verified, which is the live state until
+    ``nl2vf.validation.label_boundary`` lands -- not that a violation was found. Carried on the
+    result so a B1 number cannot be read as boundary-verified when nothing checked it.
+    """
+
     reachability: dict[str, object] = field(default_factory=dict)
     """The surface-reachability probe for the evaluating backend, carried into the report.
 
@@ -403,6 +412,7 @@ def run_b1(
     out_spec: Path | str | None = DEFAULT_HARNESS_SPEC_PATH,
     max_tokens: int = DEFAULT_MAX_TOKENS,
     baseline_batch: object | None = None,
+    check_label_boundary: bool = True,
 ) -> B1Result:
     """Run Variant B1: brief in, patched harness out, measured both before and after.
 
@@ -450,6 +460,15 @@ def run_b1(
     baseline = score_candidate(batch, baseline_agent=backend.capabilities.name)
 
     prompt = brief.render(spec)
+    # The whole model input for Variant B1, checked as one surface rather than per-part: the
+    # brief and the harness are each individually fine and the concatenation is what reaches
+    # the coding agent.
+    boundary_verified = assert_surface_clean(
+        OptimizerSurface.B1_BRIEF,
+        prompt,
+        check=check_label_boundary,
+        context=f"run_b1 rendered prompt for {brief.incident_id}",
+    )
     rejections: list[str] = []
     mutation: SurfaceMutation | None = None
     rationale = ""
@@ -487,6 +506,7 @@ def run_b1(
             prompt_chars=len(prompt),
             cost_usd=cost,
             reachability=reachability.as_payload(),
+            label_boundary_verified=boundary_verified,
         )
 
     patched = mutation.apply_to(spec)
@@ -524,4 +544,5 @@ def run_b1(
         prompt_chars=len(prompt),
         cost_usd=cost,
         reachability=reachability.as_payload(),
+        label_boundary_verified=boundary_verified,
     )

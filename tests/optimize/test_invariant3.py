@@ -144,8 +144,13 @@ def test_observable_view_drops_the_graded_verdict() -> None:
     assert "layer_scores" not in serialized
 
 
-def test_assert_answer_blind_catches_an_oracle_key_name() -> None:
-    for key in sorted(ORACLE_BEARING_KEYS):
+def test_assert_answer_blind_catches_every_scanned_oracle_key_name() -> None:
+    """Every oracle name except the one documented exclusion."""
+    from nl2vf.optimize.b4 import KEY_SCAN_EXCLUSIONS
+
+    scanned = sorted(ORACLE_BEARING_KEYS - KEY_SCAN_EXCLUSIONS)
+    assert len(scanned) == len(ORACLE_BEARING_KEYS) - 1, KEY_SCAN_EXCLUSIONS
+    for key in scanned:
         with pytest.raises(AnswerLeakError):
             assert_answer_blind(f"here is the {key} for this task")
 
@@ -338,30 +343,52 @@ def test_b4_labels_a_degenerate_run_rather_than_hiding_it(
 # --------------------------------------------------------------------------------------
 
 
-def test_our_scanner_knows_every_field_agent_1_classifies_as_privileged() -> None:
-    """Agent 1 owns the episode manifest's privileged-field list; we must not fall behind it.
+def test_the_scanner_composes_the_canonical_set_rather_than_restating_it() -> None:
+    """``ORACLE_BEARING_KEYS`` must be a superset of the contract's set, by composition.
 
-    Their side has a staleness test that fails the build when a manifest field is added
-    without being classified. This is the other half: a field they classify as privileged has
-    to reach our judge-prompt scanner, or the two subsystems agree on the rule and disagree on
-    the facts.
-
-    ``trajectory`` is the one deliberate exclusion from the *key* scan -- invariant 3
-    explicitly permits a B4 judge to read candidate trajectories, so scanning for the word
-    would forbid the arm's own design. The value scan still applies to it.
+    ``nl2vf.contracts`` owns ``PRIVILEGED_MANIFEST_FIELDS`` (#33). It had been independently
+    retyped in four subsystems and one hand-copy omitted ``trajectory``, which let a planted
+    worked solution through the gate whose entire job was catching it -- so this asserts not
+    merely that the names agree but that ours is *derived from* theirs. A restatement that
+    happened to match today would pass an equality check and drift tomorrow;
+    ``tests/test_privileged_field_guard.py`` fails the build on the literal as well.
     """
-    from nl2vf.optimize.b4 import AMBIGUOUS_ORACLE_KEYS, privileged_manifest_fields
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.optimize.b4 import _ADDITIONAL_ORACLE_KEYS, privileged_manifest_fields
 
-    theirs = privileged_manifest_fields()
-    assert theirs, "Agent 1's PRIVILEGED_MANIFEST_FIELDS is empty or unreadable"
-    ours = set(ORACLE_BEARING_KEYS) | set(AMBIGUOUS_ORACLE_KEYS) | {"trajectory"}
-    missing = sorted(theirs - ours)
-    assert missing == [], (
-        f"workloads.ops_sql_agent.episode.PRIVILEGED_MANIFEST_FIELDS classifies {missing} as "
-        f"privileged, but nl2vf.optimize.b4's scanner does not know about them. Add each to "
-        f"ORACLE_BEARING_KEYS (unambiguous) or AMBIGUOUS_ORACLE_KEYS (also ordinary "
-        f"vocabulary), with the reasoning."
+    assert PRIVILEGED_MANIFEST_FIELDS, "the contract's set is empty"
+    assert PRIVILEGED_MANIFEST_FIELDS <= ORACLE_BEARING_KEYS
+    assert privileged_manifest_fields() is PRIVILEGED_MANIFEST_FIELDS
+    # Our own additions must contain NONE of the canonical names -- that is what keeps this a
+    # composition rather than a copy with extras.
+    assert not (_ADDITIONAL_ORACLE_KEYS & PRIVILEGED_MANIFEST_FIELDS)
+    assert ORACLE_BEARING_KEYS == PRIVILEGED_MANIFEST_FIELDS | _ADDITIONAL_ORACLE_KEYS
+
+
+def test_trajectory_is_excluded_from_the_key_scan_on_purpose() -> None:
+    """Invariant 3 explicitly permits a B4 judge to read *candidate* trajectories.
+
+    The contract classifies the manifest's ``trajectory`` field as privileged, and rightly: a
+    passing source trace's trajectory is a worked solution with a prose ``final_response``, so
+    a leaked paired-control trajectory makes an incident task solvable by transcription. But
+    the attempts B4 ranks are produced at test time on the task at hand, so scanning the judge
+    prompt for the *word* would forbid the arm's own sanctioned design. The value scan still
+    applies, and the view the judge receives carries no tool results.
+    """
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.optimize.b4 import KEY_SCAN_EXCLUSIONS, assert_answer_blind
+
+    assert KEY_SCAN_EXCLUSIONS == {"trajectory"}, (
+        f"a name was added to the key-scan exclusions: {sorted(KEY_SCAN_EXCLUSIONS)}. Each one "
+        f"is a hole in the key scan and needs the same kind of justification trajectory has."
     )
+    assert "trajectory" in PRIVILEGED_MANIFEST_FIELDS
+    # A judge prompt naming the concept must not trip the key scan...
+    assert_answer_blind("## Attempt A\n- call 0: get_order(...) -> dispatched")
+    # ...while every other canonical field still does.
+    for field in sorted(PRIVILEGED_MANIFEST_FIELDS - {"trajectory"}):
+        with pytest.raises(AnswerLeakError):
+            assert_answer_blind(f"here is the {field}")
 
 
 def test_the_manifest_helper_is_reachable_and_drops_the_oracle() -> None:
@@ -383,6 +410,8 @@ def test_the_manifest_helper_is_reachable_and_drops_the_oracle() -> None:
         "chaos_fired": [{"attempt": 1}],
     }
     safe = propagation_safe_manifest_row(row)
+    # `solver_safe_mapping` drops the privileged set and keeps the rest, so the identifiers
+    # survive and every oracle-bearing aggregate is gone.
     assert set(safe) == {"episode_id", "scenario_name", "seed", "trace_class", "agent_id"}
     assert "refund in full" not in json.dumps(safe)
 

@@ -162,8 +162,14 @@ def run_optimize(
             brief = brief_from_observables(baseline_for_brief.rollouts)
         except ValueError as exc:
             echo(f"no observable incident to brief B1 with ({exc}); falling back")
+            echo(
+                "  WARNING: the fallback brief carries readable scenario labels and the "
+                "privileged scenario_intent / expected_failure prose, so this B1 number is an "
+                "UPPER BOUND on a brief-only baseline, not a measurement of one."
+            )
             brief = brief_from_scenarios(
-                [task.scenario_id for task in inputs.chaos_tasks if task.scenario_id]
+                [task.scenario_id for task in inputs.chaos_tasks if task.scenario_id],
+                i_accept_this_leaks_labels_and_intent=True,
             )
         echo(brief.provenance_disclosure())
         result = run_b1(

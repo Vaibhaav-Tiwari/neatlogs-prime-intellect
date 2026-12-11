@@ -53,6 +53,7 @@ from nl2vf.optimize.b4 import assert_answer_blind
 from nl2vf.optimize.backends.base import RolloutBackend, observable_view
 from nl2vf.optimize.budget import Budget
 from nl2vf.optimize.ids import B2_GEPA
+from nl2vf.optimize.label_guard import OptimizerSurface, assert_surface_clean
 from nl2vf.optimize.metrics import CandidateScore, score_candidate
 from nl2vf.optimize.pareto import AcceptanceRule, AcceptanceVerdict
 from nl2vf.optimize.sensitivity import SensitivityReport
@@ -137,6 +138,12 @@ class HarnessPromptAdapter:
     budget: Budget | None = None
     calls: int = 0
     scored: list[CandidateScore] = field(default_factory=list)
+    check_label_boundary: bool = True
+    """Route the reflective dataset through Subsystem E's boundary check. Off only to run
+    deliberately unverified, which the caller must then disclose."""
+
+    label_boundary_verified: bool = False
+    """Whether the boundary actually ran. ``False`` until it lands, not a violation."""
 
     propose_new_texts: Any = None
     """Opt into ``gepa``'s own instruction proposer by being present and ``None``.
@@ -223,9 +230,13 @@ class HarnessPromptAdapter:
                 view = observable_view(rollouts[0])
                 trajectories.append(
                     {
-                        "task_id": task.task_id,
+                        # NO scenario name and NO task id. A readable label like
+                        # `refund_window_boundary_day_31` states the failure mode, and this
+                        # structure is what `make_reflective_dataset` hands to the reflection
+                        # LM -- whose output is a prompt that then runs on the holdout. So the
+                        # label would cross the firewall inside an evolved artifact.
+                        # Measured: it did, until this line was removed.
                         "chaos": task.chaos,
-                        "scenario": task.scenario_id,
                         "passed": passed == len(rollouts),
                         "observable": view.observable.as_payload(),
                         "trajectory": view.trajectory.as_payload(),
@@ -249,6 +260,15 @@ class HarnessPromptAdapter:
         trajectory. Deliberately **not** the expected post-episode state, the ground-truth
         report, or its ``rationale`` prose -- see the module docstring on why a training-time
         entitlement would become a test-time leak once the prompt crosses the firewall.
+
+        And deliberately **not the scenario name**. This is Subsystem F's
+        ``b2_prompt_population`` surface, and a readable label states the failure mode:
+        ``refund_window_boundary_day_31`` tells the reflection LM what the answer is. The
+        resulting prompt is an artifact that runs on the holdout, so the label would cross the
+        firewall inside it. Measured: it did, until the name was dropped from the captured
+        trajectory. The whole structure is routed through
+        :func:`~nl2vf.optimize.label_guard.assert_surface_clean` as well, so the next field
+        added here is checked rather than trusted.
         """
         unknown = sorted(set(components_to_update) - {B2_COMPONENT})
         if unknown:
@@ -263,7 +283,8 @@ class HarnessPromptAdapter:
             records.append(
                 {
                     "Inputs": {
-                        "scenario": trajectory.get("scenario"),
+                        # "a fault was injected" is production-observable; WHICH fault is the
+                        # answer. The scenario name is deliberately absent.
                         "fault_injected": trajectory.get("chaos"),
                     },
                     "Generated Outputs": {
@@ -275,6 +296,12 @@ class HarnessPromptAdapter:
                     "Feedback": _feedback_for(observable),
                 }
             )
+        self.label_boundary_verified = assert_surface_clean(
+            OptimizerSurface.B2_PROMPT_POPULATION,
+            records,
+            check=self.check_label_boundary,
+            context="HarnessPromptAdapter.make_reflective_dataset -> gepa reflection LM",
+        )
         return {B2_COMPONENT: records}
 
 
@@ -351,6 +378,9 @@ class B2Result:
     generations: int = 0
     sensitivity: dict[str, object] = field(default_factory=dict)
     reachability: dict[str, object] = field(default_factory=dict)
+    label_boundary_verified: bool = False
+    """Whether Subsystem E's boundary ran over B2's prompt population. ``False`` until it lands."""
+
     note: str = ""
 
     @property

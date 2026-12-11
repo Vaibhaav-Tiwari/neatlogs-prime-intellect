@@ -73,6 +73,46 @@ def test_the_observable_brief_uses_no_privileged_prose(
     assert "upper bound" not in brief.provenance_disclosure().lower()
 
 
+def test_the_authored_brief_refuses_without_an_explicit_opt_in() -> None:
+    """It puts readable labels AND privileged prose on B1's brief surface, so it is opt-in.
+
+    ``refund_window_boundary_day_31`` states the failure mode, and ``scenario_intent`` /
+    ``expected_failure`` are on the contract's privileged-manifest list. There is no version of
+    this constructor that does not leak both, so the flag makes using it a decision.
+    """
+    with pytest.raises(ValueError, match="readable scenario labels"):
+        brief_from_scenarios(["transient_429_exhausts_retry_budget"])
+
+
+def test_the_authored_brief_really_does_carry_the_readable_label() -> None:
+    """Guard the gate: if the narrative stopped naming scenarios, the gate would be theatre."""
+    label = "refund_window_boundary_day_31"
+    brief = brief_from_scenarios([label], i_accept_this_leaks_labels_and_intent=True)
+    assert label in brief.narrative
+
+
+def test_the_observable_brief_carries_no_readable_label(
+    careless_backend, corpus, harness: HarnessSpec
+) -> None:
+    """The faithful brief, checked against the actual label vocabulary of the whole corpus.
+
+    Not a spot check: every scenario name in the catalogue is searched for, because the
+    symptom strings are assembled from validator names and runtime counters and a future
+    signal could carry one in.
+    """
+    from nl2vf.optimize.brief import brief_from_observables
+    from workloads.ops_sql_agent.scenarios import SCENARIOS
+
+    baseline = careless_backend.run(harness, corpus, trials=1, candidate_id="A")
+    brief = brief_from_observables(baseline.rollouts)
+    blob = f"{brief.narrative}\n{brief.construction_note}\n{' '.join(brief.observed_symptoms)}"
+    leaked = sorted(s.name for s in SCENARIOS if s.name in blob)
+    assert leaked == [], (
+        f"the observable brief names scenario(s) {leaked}; a readable label states the failure "
+        f"mode and this is Variant B1's model-visible surface"
+    )
+
+
 def test_an_authored_brief_is_labelled_an_upper_bound() -> None:
     """``scenario_intent`` and ``expected_failure`` are on the privileged-field list.
 
@@ -81,7 +121,10 @@ def test_an_authored_brief_is_labelled_an_upper_bound() -> None:
     for every other arm -- an inflated hard baseline makes B2/B3/B4 look worse -- which is
     exactly why it must be labelled rather than quietly enjoyed.
     """
-    brief = brief_from_scenarios(["transient_429_exhausts_retry_budget"])
+    brief = brief_from_scenarios(
+        ["transient_429_exhausts_retry_budget"],
+        i_accept_this_leaks_labels_and_intent=True,
+    )
     assert brief.uses_privileged_authored_prose is True
     assert "UPPER BOUND" in brief.provenance_disclosure()
     assert "PRIVILEGED" in brief.provenance_disclosure()
@@ -115,7 +158,10 @@ def test_the_brief_for_our_own_workflow_is_declared_locally_constructed() -> Non
     returns nothing for ``nl2vf_ops_sql_agent`` on every status. A B1 number presented as
     coming from a Neatlogs investigation would be claiming parity the data does not support.
     """
-    brief = brief_from_scenarios(["transient_429_exhausts_retry_budget"])
+    brief = brief_from_scenarios(
+        ["transient_429_exhausts_retry_budget"],
+        i_accept_this_leaks_labels_and_intent=True,
+    )
     assert brief.provenance is BriefProvenance.LOCALLY_CONSTRUCTED
     assert brief.implies_neatlogs_parity is False
     disclosure = brief.provenance_disclosure()
@@ -256,7 +302,10 @@ def test_malformed_json_is_a_recorded_rejection_not_a_crash(
     "the patch was applied and did not help", and collapsing them misreports the baseline."""
     completer = ScriptedCompleter(replies=["not json at all", "still not json"])
     result = run_b1(
-        brief_from_scenarios(["transient_429_exhausts_retry_budget"]),
+        brief_from_scenarios(
+            ["transient_429_exhausts_retry_budget"],
+            i_accept_this_leaks_labels_and_intent=True,
+        ),
         harness,
         small_corpus,
         careless_backend,
@@ -315,7 +364,10 @@ def test_b1_writes_its_accepted_patch_into_the_artifact(
 ) -> None:
     target = tmp_path / "harness_spec.yaml"
     result = run_b1(
-        brief_from_scenarios(["transient_429_exhausts_retry_budget"]),
+        brief_from_scenarios(
+            ["transient_429_exhausts_retry_budget"],
+            i_accept_this_leaks_labels_and_intent=True,
+        ),
         harness,
         small_corpus,
         careless_backend,

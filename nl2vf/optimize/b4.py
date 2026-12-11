@@ -52,7 +52,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from nl2vf.contracts import SplitName, VariantId, VariantResult, WorkloadId
+from nl2vf.contracts import (
+    PRIVILEGED_MANIFEST_FIELDS,
+    SplitName,
+    VariantId,
+    VariantResult,
+    WorkloadId,
+    solver_safe_mapping,
+)
 from nl2vf.optimize.admission import AdmittedInputs
 from nl2vf.optimize.backends.base import (
     CandidateView,
@@ -62,6 +69,7 @@ from nl2vf.optimize.backends.base import (
     observable_view,
 )
 from nl2vf.optimize.budget import Budget
+from nl2vf.optimize.label_guard import OptimizerSurface, assert_surface_clean
 from nl2vf.optimize.llm import TextCompleter
 from nl2vf.optimize.metrics import CandidateScore, PassRates, score_candidate
 
@@ -70,6 +78,7 @@ __all__ = [
     "ANSWER_BLIND_JUDGE_PROMPT",
     "AnswerLeakError",
     "B4Result",
+    "KEY_SCAN_EXCLUSIONS",
     "ORACLE_BEARING_KEYS",
     "ObservableSelector",
     "SIGNAL_TO_REWARD_METRIC",
@@ -82,15 +91,14 @@ __all__ = [
     "run_b4",
 ]
 
-ORACLE_BEARING_KEYS: frozenset[str] = frozenset(
+_ADDITIONAL_ORACLE_KEYS: frozenset[str] = frozenset(
     {
-        # The project owner's MUST-NOT-propagate list, minus the one ambiguous word.
-        "expected_post_episode_state",
-        "actual_post_episode_state",
-        "ground_truth_report",
-        "ground_truth",
-        # The oracle fields those aggregates are built from
-        # (workloads.ops_sql_agent.groundtruth.GroundTruth.as_manifest_payload).
+        # The oracle fields nested INSIDE `expected_post_episode_state` /
+        # `ground_truth_report` (workloads.ops_sql_agent.groundtruth.GroundTruth), plus two
+        # names from the compiled side. Deliberately none of the seven canonical privileged
+        # field names: those are imported below rather than retyped here, and
+        # `tests/test_privileged_field_guard.py` fails the build on any module outside
+        # contracts that spells them out in a literal.
         "expected_refunds",
         "expected_ticket_statuses",
         "required_audit_actions",
@@ -101,16 +109,25 @@ ORACLE_BEARING_KEYS: frozenset[str] = frozenset(
         "days_since_window_anchor",
         "world_snapshot",
         "private_tests",
-        # Authored prose that states the correct recovery, or names the wrong one and so the
-        # right one by complement (Agent 1's PRIVILEGED_MANIFEST_FIELDS).
-        "scenario_intent",
-        "expected_failure",
-        "chaos_fired",
+        "ground_truth",
     }
 )
+"""Oracle-bearing names that are *not* among the canonical privileged manifest fields.
+
+These are the sub-fields the privileged aggregates are built from, which a serialized oracle
+row would carry even if the aggregate's own key never appeared.
+"""
+
+ORACLE_BEARING_KEYS: frozenset[str] = PRIVILEGED_MANIFEST_FIELDS | _ADDITIONAL_ORACLE_KEYS
 """Unambiguous oracle field names, scanned in **every** context.
 
-Each one is specific enough that its appearance in any text is evidence of a leak rather than
+Composed from ``nl2vf.contracts.PRIVILEGED_MANIFEST_FIELDS`` rather than restating it. That
+set has been independently retyped in four subsystems and one hand-copy omitted
+``trajectory``, which let a planted worked solution through the gate whose entire job was
+catching it -- so composing is both the cheap option (zero marginal imports for a module
+already on the contract surface) and the only one that cannot drift.
+
+Each name is specific enough that its appearance in any text is evidence of a leak rather than
 a coincidence of vocabulary. The ambiguous ones are separated out below, because mixing them
 in produced false positives on text that was perfectly safe -- and a scanner that cries wolf
 is a scanner someone eventually deletes.
@@ -145,26 +162,25 @@ collision was removable at the source, which is better than weakening the check.
 
 
 def privileged_manifest_fields() -> frozenset[str]:
-    """Agent 1's machine-readable privileged-field list, if the workload is importable.
+    """The canonical privileged-field set, from ``nl2vf.contracts``.
 
-    The authority on which episode-manifest fields may not cross a solver- or judge-visible
-    boundary, with a staleness test on their side that fails the build when a field is added
-    without being classified. Read through here rather than copied, so a field added there
-    reaches this module's scanner without anyone remembering to mirror it --
-    ``tests/optimize/test_invariant3.py`` asserts the two stay aligned.
+    A thin accessor kept only so call sites read as a question rather than a constant. The set
+    moved out of ``workloads.ops_sql_agent.episode`` and into contracts in #33, because a field
+    set the compiler, the gauntlet and bench all need is a cross-subsystem contract by
+    definition -- and because four subsystems had each retyped it rather than import from a
+    workload.
     """
-    try:
-        from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
-    except ImportError:  # pragma: no cover - the workload ships with the project
-        return frozenset()
-    return frozenset(PRIVILEGED_MANIFEST_FIELDS)
+    return PRIVILEGED_MANIFEST_FIELDS
 
 
 def propagation_safe_manifest_row(row: dict[str, Any]) -> dict[str, Any]:
     """Strip an episode-manifest row to what may cross a solver- or judge-visible boundary.
 
-    Delegates to Agent 1's ``solver_safe_row``, which drops unknown keys rather than passing
-    them through, so a field added to the manifest later cannot reach a judge by default.
+    Delegates to ``nl2vf.contracts.solver_safe_mapping``, the canonical helper. Note the
+    difference from the workload's own ``solver_safe_row``: that one keeps a positive
+    allowlist and drops unknown keys, while this drops the privileged set and keeps the rest.
+    For a manifest row the two agree; for an arbitrary mapping the allowlist is stricter, so a
+    caller handling untrusted keys should prefer the workload's.
 
     **Nothing in Subsystem F reads the episode manifest today** -- the backend runs episodes
     with ``manifest_path=None`` and builds its views from the live ``Trajectory`` object -- and
@@ -172,9 +188,24 @@ def propagation_safe_manifest_row(row: dict[str, Any]) -> dict[str, Any]:
     is ever added, there is one obvious function to route it through instead of a rule to
     remember.
     """
-    from workloads.ops_sql_agent.episode import solver_safe_row
+    return solver_safe_mapping(row)
 
-    return solver_safe_row(row)
+KEY_SCAN_EXCLUSIONS: frozenset[str] = frozenset({"trajectory"})
+"""Oracle-bearing names the **key** scan deliberately skips. One, with a specific reason.
+
+The contract classifies the episode manifest's ``trajectory`` as privileged, and rightly: a
+passing source trace's trajectory is a worked solution with a prose ``final_response``, so a
+leaked paired-control trajectory makes an incident task solvable by transcription.
+
+But SPEC.md §3 invariant 3 explicitly permits Variant B4's judge to read "candidate
+trajectories" -- the attempts it is ranking, produced at test time on the task at hand by the
+agent whose work is being compared. Scanning the judge prompt for the *word* would forbid the
+arm's own sanctioned design. The **value** scan still applies to it, and the view the judge
+receives carries no tool results (:class:`~nl2vf.optimize.backends.base.TrajectoryView`).
+
+Named as a constant rather than inlined so the exclusion is visible to a reader and testable:
+a second entry appearing here should have to justify itself the way this one does.
+"""
 
 _MIN_ORACLE_VALUE_LENGTH = 12
 """Shortest oracle value worth scanning for. Below this, a match is coincidence, not a leak."""
@@ -235,15 +266,7 @@ def assert_answer_blind(
             own reply.
     """
     lowered = text.lower()
-    # `trajectory` is excluded from the KEY scan, deliberately. Agent 1 classifies the episode
-    # manifest's `trajectory` field as privileged, and rightly: a *passing source trace's*
-    # trajectory is a worked solution, so a compiled task carrying its paired control's
-    # trajectory would be solvable by transcription. But SPEC.md §3 invariant 3 explicitly
-    # permits B4's judge to read "candidate trajectories" -- the attempts it is ranking,
-    # produced at test time on the task at hand, by the agent whose work is being compared.
-    # Scanning for the word would forbid the arm's own sanctioned design. The VALUE scan still
-    # applies, and the view the judge receives carries no tool results (TrajectoryView).
-    keys = (set(ORACLE_BEARING_KEYS) | privileged_manifest_fields()) - {"trajectory"}
+    keys = set(ORACLE_BEARING_KEYS) - KEY_SCAN_EXCLUSIONS
     if controlled_vocabulary:
         keys |= AMBIGUOUS_ORACLE_KEYS
     found = [key for key in sorted(keys) if key in lowered]
@@ -439,6 +462,11 @@ class ObservableSelector:
     seed: int = 0
     shortlist: int = 4
     max_tokens: int = 256
+    check_label_boundary: bool = True
+    """Route the judge prompt through Subsystem E's boundary check as well as the oracle scan."""
+
+    label_boundary_verified: bool = False
+    """Set by :meth:`select` to whether the boundary actually ran. ``False`` until it lands."""
 
     def select(
         self,
@@ -510,6 +538,17 @@ class ObservableSelector:
                 prompt,
                 oracle_values=oracle_values,
                 where=f"the B4 judge prompt for task {views[0].task_id}",
+            )
+            # Subsystem E's boundary, in addition to the answer-blindness scan above. The two
+            # check different things: `assert_answer_blind` knows this episode's oracle
+            # VALUES, the boundary knows the shared field and label vocabulary. Neither
+            # subsumes the other, and B4's judge context is the surface where invariant 3 is
+            # the human's hard tripwire.
+            self.label_boundary_verified = assert_surface_clean(
+                OptimizerSurface.B4_JUDGE_CONTEXT,
+                prompt,
+                check=self.check_label_boundary,
+                context=f"ObservableSelector judge prompt, task {views[0].task_id}",
             )
             reply = self.judge.complete(
                 system=ANSWER_BLIND_JUDGE_PROMPT, prompt=prompt, max_tokens=self.max_tokens
