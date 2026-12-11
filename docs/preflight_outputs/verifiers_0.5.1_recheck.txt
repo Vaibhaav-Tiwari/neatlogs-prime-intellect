@@ -401,3 +401,26 @@ $ git log -1 --format=%cI 7bdd54c          # when #29 landed
   1. "`1545` ... `1570` ... for the same commit"  -> they were c8cee1a and 1fde821
   2. "15 passed, 22 skipped" (test_sandbox.py simulated) -> 14 passed, 24 skipped @ 947247b
   3. "947247b (b4c0e55 squashed)"                 -> different trees, differ by #29's 3
+
+== 17. the clean CI-vs-host comparison (same collected total, no confound) ==
+$ gh api .../actions/runs/48753967994 --jq '{event, head_sha}'
+  {"event":"push","head_sha":"8c79ff7"}
+$ gh run view 48753967994 --log | grep 'passed,'
+  1548 passed, 29 skipped, 3 warnings in 262.47s        @ 8c79ff7
+  collected = 1548 + 29 = 1577
+
+$ .venv/bin/python -m pytest -q --collect-only        # host, 947247b
+  1577 tests collected                                 @ 947247b
+$ .venv/bin/python -m pytest -q                       # host, uv on PATH
+  1576 passed, 1 skipped                               @ 947247b
+
+  => both trees collect 1577, so the difference IS the isolation gap:
+       1576 - 1548 = 28 passes
+         29 -    1 = 28 skips
+     which is exactly the 28 isolation-gated tests PREFLIGHT 12.9a tabulates.
+
+  contrast with the earlier run, same branch, six minutes earlier:
+    1545 passed, 29 skipped @ b4c0e55   (collected 1574, pre-#29)
+    1576 - 1545 = 31  <- would read as a 31-test isolation gap. It is 28 + 3 from #29.
+  This is why 12.9a pins its comparison to 8c79ff7 and keeps b4c0e55 only as the
+  worked example of the hazard.

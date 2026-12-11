@@ -2624,19 +2624,28 @@ Consequence: all the real isolation tests are skip-marked on the probed capabili
 therefore skip in CI. The same commit measured in both places, SHAs attached because the
 whole point is that these two numbers describe one tree and not two:
 
+Compared on trees that collect the same 1577 tests, so the gap is the isolation gap and
+nothing else:
+
 | Where | Result | SHA |
 | :-- | :-- | :-- |
-| GitHub runner (no user namespaces), CI run `48740235367` (`push`) | `1545 passed, 29 skipped` | `b4c0e55` |
+| GitHub runner (no user namespaces), CI run `48753967994` (`push`) | `1548 passed, 29 skipped` | `8c79ff7` |
 | A host that has them, `uv` on `PATH` | `1576 passed, 1 skipped` | `947247b` |
 
-**These two SHAs are not the same tree, and the difference is instructive.** `947247b` is
-this branch's work squashed onto a `main` that had meanwhile gained #29, which took
-`tests/test_withheld_placement.py` from 24 tests to 27. That CI run started at 07:54:49
-and #29 landed at 08:00:47 — six minutes later. Collected totals confirm it: 1574 at
-`b4c0e55`, 1577 at `947247b`. So the figures reconcile exactly as
-`1576 − 1545 = 31 = 28 isolation tests + 3 from #29`, and `29 − 1 = 28` skips. Had both
-counts been quoted bare, that 31 would have looked like a 31-test isolation gap instead
-of the real 28.
+`1576 − 1548 = 28` passes, `29 − 1 = 28` skips: **the 28 isolation-gated tests of the
+second table, exactly.**
+
+> **Why that row is pinned to `8c79ff7` and not to the earlier `b4c0e55` — a worked
+> example of why counts carry SHAs.** CI run `48740235367` measured
+> `1545 passed, 29 skipped @ b4c0e55`. Comparing *that* against the host's `1576` gives
+> 31, not 28, and a reader would reasonably conclude the isolation gap is 31 tests. It is
+> not: `b4c0e55` predates #29, which took `tests/test_withheld_placement.py` from 24
+> tests to 27. That run started at `07:54:49`; #29 landed at `08:00:47`, six minutes
+> later. Collected totals prove the trees differ — 1574 at `b4c0e55`, 1577 at `947247b` —
+> so `31 = 28 isolation + 3 from #29`. The later run `48753967994` sits on a base that
+> includes #29 and collects 1577, which is why it is the honest comparison. Two correct
+> measurements, one wrong conclusion, and the only thing that distinguishes them is
+> *when*.
 
 The gap is exactly the 28 isolation tests in the second table of §12.9a. What CI does
 check of §12.9 is the policy that holds everywhere: argument validation, the
