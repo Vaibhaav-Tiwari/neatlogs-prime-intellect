@@ -51,7 +51,9 @@ from nl2vf.validation.package import LoadedTask
 from nl2vf.validation.placement import (
     isolation_findings,
     isolation_support_summary,
+    oracle_markers,
     placement_findings,
+    solver_unsafe_contract_available,
 )
 from nl2vf.validation.rollout import Trajectory, run_trajectory, score_rollout
 from nl2vf.validation.trajectories import gold_trajectory, noop_trajectory
@@ -207,6 +209,14 @@ def run_gate2b(
         task_specs=task_specs,
     )
     measurements["placement_findings"] = float(len(place_problems))
+    measurements["oracle_markers_scanned"] = float(len(oracle_markers()))
+    # Reported, not assumed: PR #29's consuming-side SOLVER_UNSAFE_FIELDS lives in
+    # runtime_support, which imports the optional `verifiers` extra. When it is unavailable
+    # this scan runs narrower than it could, and that is a degradation to surface rather than
+    # absorb -- a reader must be able to see which contract the scan actually had.
+    measurements["solver_unsafe_contract_available"] = float(
+        solver_unsafe_contract_available()
+    )
     problems.extend(place_problems)
 
     # ---- is the reward this gate is about to compute the whole reward? ------------------

@@ -57,6 +57,7 @@ __all__ = [
     "isolation_support_summary",
     "oracle_leakage",
     "oracle_markers",
+    "solver_unsafe_contract_available",
     "placement_findings",
     "solver_visible_roots",
     "withheld_markers_in_json",
@@ -310,14 +311,54 @@ def _privileged_manifest_fields() -> tuple[str, ...]:
     return tuple(sorted(PRIVILEGED_MANIFEST_FIELDS))
 
 
-def oracle_markers() -> tuple[str, ...]:
-    """Every oracle-bearing key name, read from the contract on every call.
+def _solver_unsafe_fields() -> frozenset[str] | None:
+    """The CONSUMING-side closed field set from PR #29, or ``None`` if unavailable.
 
-    Not a module-level constant evaluated once at import: the contract is the workload's, and
-    reading it per call is what makes "imported rather than restated" true at the moment it
-    matters rather than at the moment this module happened to load.
+    ``nl2vf.compiler.runtime_support.SOLVER_UNSAFE_FIELDS`` is the stronger of the two
+    contracts: the workload's ``privileged`` marker is advisory -- nothing forces a consumer
+    to call ``solver_safe_row()`` -- while this one is enforced at ``IncidentTaskData``
+    construction, and it refuses names the workload classifies propagate-safe
+    (``scenario_name``, because ``refund_window_boundary_day_31`` states the failure mode
+    outright). Unioning it in is the same discipline as importing the workload's set: consume
+    the contract, never restate it.
+
+    ``None`` rather than a raise, and the asymmetry with
+    :func:`_privileged_manifest_fields` is deliberate. That module imports nothing optional,
+    so a failure there means something is badly wrong and must be fatal. This one lives in
+    ``runtime_support``, which imports ``verifiers.v1`` -- genuinely optional, and
+    :mod:`nl2vf.validation` must stay importable and runnable without the extra. So the
+    unavailability is **reported** rather than silently absorbed: callers surface
+    ``solver_unsafe_contract_available`` so a reader can see the scan ran narrower than it
+    could, which is a degradation this project records rather than hides.
     """
-    return tuple(sorted({*_privileged_manifest_fields(), *ORACLE_CONTENT_MARKERS}))
+    try:
+        from nl2vf.compiler.runtime_support import SOLVER_UNSAFE_FIELDS
+    except ImportError:
+        return None
+    return frozenset(SOLVER_UNSAFE_FIELDS)
+
+
+def solver_unsafe_contract_available() -> bool:
+    """Whether PR #29's consuming-side field set could be imported for this scan."""
+    return _solver_unsafe_fields() is not None
+
+
+def oracle_markers() -> tuple[str, ...]:
+    """Every oracle-bearing key name, read from the contracts on every call.
+
+    The union of three sources, two of them imported: the workload's
+    ``PRIVILEGED_MANIFEST_FIELDS``, the consuming side's ``SOLVER_UNSAFE_FIELDS`` (when the
+    optional extra makes it importable), and :data:`ORACLE_CONTENT_MARKERS` for the keys
+    nested inside privileged fields that can travel detached from them.
+
+    Not a module-level constant evaluated once at import: the contracts belong to other
+    modules, and reading them per call is what makes "imported rather than restated" true at
+    the moment it matters rather than at the moment this module happened to load.
+    """
+    consuming = _solver_unsafe_fields() or frozenset()
+    return tuple(
+        sorted({*_privileged_manifest_fields(), *consuming, *ORACLE_CONTENT_MARKERS})
+    )
 
 
 ORACLE_MARKERS: tuple[str, ...] = oracle_markers()

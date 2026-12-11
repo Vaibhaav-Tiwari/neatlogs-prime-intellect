@@ -416,22 +416,51 @@ def test_the_nested_oracle_keys_are_scanned_too() -> None:
     assert set(ORACLE_CONTENT_MARKERS).isdisjoint(PRIVILEGED_MANIFEST_FIELDS)
 
 
-def test_no_solver_safe_field_is_in_the_scan_list() -> None:
-    """The MAY/MUST-NOT split, taken from the workload's own two sets.
+def test_the_two_contracts_disagree_on_exactly_one_field_and_the_stricter_wins() -> None:
+    """The MAY/MUST-NOT split, and the one place the project's two contracts conflict.
 
-    A MAY-propagate field in the scan list would make every honest manifest consumer fail the
-    placement check -- a false positive that trains a reader to ignore the check, which is how
-    the one real finding later gets waved through.
+    The workload classifies ``scenario_name`` propagate-safe, and that is right *for its own
+    consumer*: the extractor needs it for pairing and stratification. PR #29 refuses it for
+    solver-visible task data anyway, because "safe to propagate" conflates safe-for-the-
+    extractor with safe-for-the-SOLVER -- and a name like ``refund_window_boundary_day_31``
+    states the failure mode outright.
+
+    For a *placement* scan the stricter contract is the correct one, so the overlap is
+    asserted rather than treated as a bug. Pinned to exactly that one field: any further
+    overlap would be a real false-positive source, which is how a reader learns to ignore a
+    check.
     """
     from workloads.ops_sql_agent.episode import SOLVER_SAFE_MANIFEST_FIELDS
 
-    assert set(ORACLE_MARKERS).isdisjoint(SOLVER_SAFE_MANIFEST_FIELDS), sorted(
-        set(ORACLE_MARKERS) & set(SOLVER_SAFE_MANIFEST_FIELDS)
-    )
-    # The specific fields Gate 6's measured corpus consumes must all be safe.
-    assert {"trace_class", "agent_id", "seed", "scenario_name"} <= set(
-        SOLVER_SAFE_MANIFEST_FIELDS
-    )
+    overlap = set(ORACLE_MARKERS) & set(SOLVER_SAFE_MANIFEST_FIELDS)
+    assert overlap == {"scenario_name"}, sorted(overlap)
+
+    # Everything Gate 6's measured corpus actually consumes stays safe on both readings.
+    safe_and_consumed = {"trace_class", "agent_id", "seed"}
+    assert safe_and_consumed <= set(SOLVER_SAFE_MANIFEST_FIELDS)
+    assert safe_and_consumed.isdisjoint(ORACLE_MARKERS)
+
+
+def test_the_widened_scan_still_has_no_false_positives(repo_root) -> None:
+    """Measured, because widening a content scan is exactly how false positives arrive.
+
+    22 markers now, including ``holds_when`` and ``scenario_name``. Zero hits across every
+    solver-visible artifact in the committed package; the withheld bundles hit, which is
+    where that content belongs.
+    """
+    import json
+
+    from nl2vf.validation.placement import withheld_markers_in_json
+
+    package = repo_root / "compiled_tasksets" / "nl2vf-inc-2026-0042"
+    module = next(p for p in package.iterdir() if (p / "nl2vf_manifest.json").is_file())
+
+    solver_visible = [module / "nl2vf_manifest.json", *sorted((module / "plans").glob("*.json"))]
+    for path in solver_visible:
+        assert withheld_markers_in_json(json.loads(path.read_text(encoding="utf-8"))) == [], path
+
+    for path in sorted((package / "verifier").glob("*.json")):
+        assert withheld_markers_in_json(json.loads(path.read_text(encoding="utf-8"))), path
 
 
 def test_the_corpus_consumes_only_solver_safe_manifest_fields() -> None:
@@ -537,3 +566,53 @@ def test_the_corpus_never_stamps_a_band_onto_a_scenario() -> None:
 
     assert not hasattr(ScenarioBaselineSummary, "band")
     assert not any("band" in name for name in corpus.__all__)
+
+
+def test_the_scan_also_consumes_the_consuming_side_closed_field_set() -> None:
+    """PR #29's ``SOLVER_UNSAFE_FIELDS`` is the stronger contract, so it is unioned in.
+
+    The workload's ``privileged`` marker is advisory -- nothing forces a consumer to call
+    ``solver_safe_row()`` -- while #29 enforces a closed field set at ``IncidentTaskData``
+    construction, and refuses names the workload classifies propagate-safe (``scenario_name``,
+    because ``refund_window_boundary_day_31`` states the failure mode outright). Consuming
+    both is the same discipline as consuming either: never restate a contract.
+    """
+    pytest.importorskip("verifiers.v1")
+    from nl2vf.compiler.runtime_support import SOLVER_UNSAFE_FIELDS
+    from nl2vf.validation.placement import oracle_markers, solver_unsafe_contract_available
+
+    assert solver_unsafe_contract_available()
+    assert set(SOLVER_UNSAFE_FIELDS) <= set(oracle_markers()), sorted(
+        set(SOLVER_UNSAFE_FIELDS) - set(oracle_markers())
+    )
+    # The names #29 adds beyond the workload's own privileged set.
+    for field in ("scenario_name", "holds_when"):
+        assert field in oracle_markers(), field
+
+
+def test_an_unavailable_consuming_contract_is_reported_not_absorbed(monkeypatch) -> None:
+    """Without the optional extra the scan is narrower, and that must be visible.
+
+    Deliberately NOT fatal, unlike a missing ``PRIVILEGED_MANIFEST_FIELDS``: that module
+    imports nothing optional, so its absence means something is badly wrong, whereas
+    ``runtime_support`` imports ``verifiers.v1`` and this subsystem must stay runnable
+    without it. The difference between the two is reported rather than papered over.
+    """
+    import builtins
+
+    from nl2vf.validation.placement import oracle_markers, solver_unsafe_contract_available
+
+    real_import = builtins.__import__
+
+    def deny(name, *args, **kwargs):
+        if name == "nl2vf.compiler.runtime_support":
+            raise ImportError("denied for this test")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", deny)
+    assert solver_unsafe_contract_available() is False
+    # Still works, still includes the workload's set -- narrower, not broken.
+    narrowed = set(oracle_markers())
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    assert set(PRIVILEGED_MANIFEST_FIELDS) <= narrowed

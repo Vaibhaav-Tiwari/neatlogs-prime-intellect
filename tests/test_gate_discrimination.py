@@ -369,12 +369,22 @@ def test_the_privileged_field_set_is_imported_not_restated(package, incident) ->
     hand-copied list in this gate defeats that mechanism, so the derivation is asserted here
     rather than trusted -- and there is no fallback list to drift from.
     """
-    from nl2vf.validation.placement import ORACLE_CONTENT_MARKERS, oracle_markers
+    from nl2vf.validation.placement import (
+        ORACLE_CONTENT_MARKERS,
+        _solver_unsafe_fields,
+        oracle_markers,
+    )
     from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
 
-    assert set(oracle_markers()) == set(PRIVILEGED_MANIFEST_FIELDS) | set(
-        ORACLE_CONTENT_MARKERS
-    ), "the scan's field set must be exactly the contract's union the nested content keys"
+    expected = (
+        set(PRIVILEGED_MANIFEST_FIELDS)
+        | set(_solver_unsafe_fields() or frozenset())
+        | set(ORACLE_CONTENT_MARKERS)
+    )
+    assert set(oracle_markers()) == expected, (
+        "the scan's field set must be exactly the union of the two imported contracts and "
+        "the nested content keys -- nothing hand-added, nothing missing"
+    )
     # Every field the contract classifies privileged, including the ones the hand-copied
     # list omitted.
     for field in ("trajectory", "scenario_intent", "expected_failure", "chaos_fired"):

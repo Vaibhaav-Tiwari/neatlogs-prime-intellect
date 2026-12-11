@@ -201,6 +201,119 @@ def test_the_generated_module_passes_the_projects_own_line_limit(package: Path) 
         )
 
 
+def test_the_task_data_field_set_is_closed_and_reviewed() -> None:
+    """Adding a field to solver-visible task data must FAIL until it is reviewed.
+
+    The reflection pattern from the holdout-firewall test, applied to the other end: that one
+    goes red when a new public entrypoint appears unguarded, this one goes red when a new
+    field appears on the model a solver can read. A field set that grows silently is how
+    something privileged arrives without anyone deciding it should.
+
+    The listed set is what the solver and -- through ``trace.task.data`` -- Variant B4's judge
+    can see. If this fails, the question to answer is not "add it to the list" but "should a
+    solver see this at all".
+    """
+    from nl2vf.compiler.runtime_support import IncidentTaskData
+
+    expected = {
+        # nl2vf's own, all identifying rather than oracle-bearing.
+        "nl2vf_task_id",
+        "incident_id",
+        "source_neatlogs_trace_id",  # §6.5 receipt; a trace id is not ground truth
+        "expected_outcome",
+        "grading_profile",
+        "max_turns",
+        # inherited from vf.TaskData
+        "agent_home",
+        "agent_user",
+        "artifact_max_bytes",
+        "artifacts",
+        "description",
+        "id",
+        "idx",
+        "image",
+        "name",
+        "network",
+        "prompt",
+        "resources",
+        "scoring",
+        "skills",
+        "system_prompt",
+        "timeout",
+        "workdir",
+    }
+    actual = set(IncidentTaskData.model_fields)
+    assert actual == expected, (
+        f"the solver-visible task-data field set changed.\n"
+        f"  added   : {sorted(actual - expected)}\n"
+        f"  removed : {sorted(expected - actual)}\n"
+        f"Decide whether a solver -- and Variant B4's answer-blind judge -- should see each "
+        f"added field before listing it here. Invariant 3 rests on placement alone, so this "
+        f"model is the boundary rather than a convenience."
+    )
+
+
+def test_task_data_refuses_every_privileged_field_by_name() -> None:
+    """The upstream ``privileged`` marker is advisory; this is the enforcement.
+
+    Its own author's closing line was that ``solver_safe_row()`` has to be CALLED and nothing
+    forces it. So the refusal lives here, on the consuming side, where forgetting is not an
+    option: a consumer writing ``IncidentTaskData(**episode_row)`` gets a hard failure.
+
+    Before this, pydantic's default ``extra="ignore"`` meant such a key was accepted and
+    silently dropped -- safe by accident, and indistinguishable from success to whoever wrote
+    it.
+    """
+    import pytest as _pytest
+
+    from nl2vf.compiler.runtime_support import SOLVER_UNSAFE_FIELDS, IncidentTaskData
+
+    base = {
+        "nl2vf_task_id": "t",
+        "incident_id": "i",
+        "source_neatlogs_trace_id": "x",
+        "expected_outcome": "failing",
+        "grading_profile": "shared_workspace",
+        "prompt": "My order ORD-100482 arrived smashed",
+    }
+    assert IncidentTaskData(**base).nl2vf_task_id == "t", (
+        "a legitimate construction must still work, or the guard would be removed"
+    )
+
+    for field in sorted(SOLVER_UNSAFE_FIELDS):
+        with _pytest.raises(ValueError):
+            IncidentTaskData(**base, **{field: "any value at all"})
+
+    # And an unknown key, which is the mechanism a future manifest field would arrive by.
+    with _pytest.raises(ValueError):
+        IncidentTaskData(**base, **{"a_field_added_next_quarter": 1})
+
+
+def test_scenario_name_is_refused_even_though_upstream_calls_it_propagate_safe() -> None:
+    """Extractor-safe and solver-safe are different questions.
+
+    The manifest classifies ``scenario_name`` propagate-safe and is right for its own
+    consumer -- the extractor needs it for pairing and stratification. It is refused here
+    because a name like ``refund_window_boundary_day_31`` states the failure mode outright, so
+    it may reach the compiler and must not reach a solver.
+    """
+    import pytest as _pytest
+
+    from nl2vf.compiler.runtime_support import SOLVER_UNSAFE_FIELDS, IncidentTaskData
+
+    assert "scenario_name" in SOLVER_UNSAFE_FIELDS
+    with _pytest.raises(ValueError, match="privileged field"):
+        IncidentTaskData(
+            nl2vf_task_id="t",
+            incident_id="i",
+            source_neatlogs_trace_id="x",
+            expected_outcome="failing",
+            grading_profile="shared_workspace",
+            prompt="p",
+            scenario_name="refund_window_boundary_day_31",
+        )
+
+
 def test_the_manifest_publishes_which_tool_surfaces_are_unverified(
     manifest: PackagePlan,
 ) -> None:
