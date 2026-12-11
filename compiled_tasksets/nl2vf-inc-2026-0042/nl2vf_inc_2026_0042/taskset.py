@@ -14,12 +14,19 @@ Trace receipts (SPEC.md §6.5) -- every task names the production trace it came 
 Grading profile as compiled: shared_workspace
   -> ScoringConfig(mode="shared")
 Properties NOT enforced under this profile:
+  - retry_cannot_recover_a_recorded_failure (Tier 1 / invariant 1 surface 4) -- restored by: a
+      corpus that records per-attempt upstream retries (Neatlogs RETRY-kind spans, or
+      retry_attempts on the tool span); then the frontier could be indexed by attempt and a
+      retried call could genuinely recover inside one model turn
   - layer2_anti_tampering (Layer 2) -- restored by: any image-capable runtime (docker group
       membership, a PRIME_API_KEY, or a custom backend with SUPPORTS_TASK_IMAGES); then compile
       with --grading isolated_container
   - tier4_network_isolation (Tier 4) -- restored by: a runtime that enforces egress (docker,
       prime, or a custom rootless-netns backend); then run with --taskset.enforce_network_policy
       true, which makes the policy a checked property
+  - tool_response_shape_unverified (Tier 2) -- restored by: declaring a ResponseSurface for each
+      listed tool, pinned to production's own payload seam by a drift test; the parity check
+      then refuses the package until every shape matches, and this record disappears
 
 Behaviour lives in `nl2vf.compiler.runtime_support`, which interprets `plans/*.json` and
 `verifier/*.json`. `plans/` is solver-visible; `verifier/` is withheld and never declared in

@@ -169,6 +169,69 @@ def test_the_generated_module_passes_the_projects_own_line_limit(package: Path) 
         )
 
 
+def test_the_manifest_publishes_which_tool_surfaces_are_unverified(
+    manifest: PackagePlan,
+) -> None:
+    """A degradation nobody can read is not a disclosure.
+
+    ``ResponseParityReport.unpinned_tools`` was computed and published nowhere, while its own
+    docstring said it existed "so an unchecked surface is visible as unchecked" -- a field
+    whose entire purpose is visibility, invisible. It now travels with the package, because
+    the manifest is the artifact an operator actually installs, and a caveat that lives only
+    in a PR description is a caveat that stops existing the moment the PR is merged.
+    """
+    records = {record.property_name: record for record in manifest.degradations}
+    assert "tool_response_shape_unverified" in records, (
+        f"the manifest does not disclose which tool response shapes are unverified; it "
+        f"records only {sorted(records)}"
+    )
+    reason = records["tool_response_shape_unverified"].reason
+    # It must NAME the tools, not merely assert that some exist.
+    for tool in ("search_tickets", "issue_refund", "write_audit_log", "escalate_to_human"):
+        assert tool in reason, f"{tool} is unpinned but the degradation does not name it"
+    assert "get_order" in reason, "the degradation should also say what IS verified"
+    assert records["tool_response_shape_unverified"].restored_by
+
+
+def test_the_unverified_surface_record_disappears_when_every_tool_is_pinned() -> None:
+    """The gap must shrink visibly, not become a permanent footnote.
+
+    A disclosure that cannot go away is one nobody rechecks. This is the property that makes
+    the record self-retiring: declare the last ``ResponseSurface`` and it stops being emitted,
+    so the manifest's degradation list is a live measure of how much of the response surface
+    is verified rather than a historical note.
+    """
+    from nl2vf.compiler.emit import unpinned_response_surfaces
+    from nl2vf.compiler.plan import ResponseSurface
+
+    paths = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
+    plans = [TaskPlan.model_validate_json(p.read_text(encoding="utf-8")) for p in paths]
+
+    assert unpinned_response_surfaces(plans) is not None, "today five tools are unpinned"
+
+    pinned = []
+    for plan in plans:
+        tools = [
+            contract.model_copy(
+                update={
+                    "binding": contract.binding.model_copy(
+                        update={
+                            "response_surface": contract.binding.response_surface
+                            or ResponseSurface(always=("placeholder",))
+                        }
+                    )
+                }
+            )
+            for contract in plan.tools
+        ]
+        pinned.append(plan.model_copy(update={"tools": tools}))
+
+    assert unpinned_response_surfaces(pinned) is None, (
+        "with every tool pinned the degradation must disappear, or it is a permanent "
+        "footnote rather than a shrinking known gap"
+    )
+
+
 def test_the_manifest_records_the_isolation(manifest: PackagePlan) -> None:
     """So an operator can read what the package demands without loading a plan."""
     assert manifest.solver_isolation.isolate_filesystem is True

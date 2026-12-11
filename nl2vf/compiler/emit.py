@@ -69,14 +69,17 @@ from nl2vf.contracts import ARTIFACT_ROOT, SCHEMA_VERSION, HoldoutLock, TaskSpec
 from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
 
 __all__ = [
+    "ALWAYS_DEGRADATIONS",
     "ARTIFACT_PATHS_BY_PROFILE",
     "DEFAULT_PACKAGE_ROOT",
     "GROUND_TRUTH_REACHABLE",
     "SHARED_WORKSPACE_DEGRADATIONS",
     "emit_package",
+    "package_degradations",
     "module_name_for",
     "package_name_for",
     "taskset_class_name_for",
+    "unpinned_response_surfaces",
     "verifiers_commit",
 ]
 
@@ -377,13 +380,11 @@ def emit_package(
     shutil.copyfile(_withheld_source(), verifier_dir / "private_tests.py")
     verifier_dir.chmod(0o700)
 
-    degradations = list(
-        SHARED_WORKSPACE_DEGRADATIONS
-        if profile is GradingProfile.SHARED_WORKSPACE
-        else ISOLATED_CONTAINER_CAVEATS
+    degradations = package_degradations(
+        profile,
+        tool_surface_grants_file_access=plans[0].tool_surface_grants_file_access,
+        plans=plans,
     )
-    if not profile.enforces_anti_tampering and plans[0].tool_surface_grants_file_access:
-        degradations.append(GROUND_TRUTH_REACHABLE)
     manifest = PackagePlan(
         plan_format_version=PLAN_FORMAT_VERSION,
         schema_version=SCHEMA_VERSION,
@@ -423,6 +424,96 @@ def emit_package(
 
     specs = [_task_spec(plan, profile) for plan in plans]
     return root, manifest, specs
+
+
+def unpinned_response_surfaces(plans: list[TaskPlan]) -> DegradationRecord | None:
+    """The tools whose response shape nothing verifies, as a reportable degradation.
+
+    ``ResponseParityReport.unpinned_tools`` was computed and published nowhere -- not the
+    manifest, not the degradations, not the research log -- while its own docstring said it
+    existed "so an unchecked surface is visible as unchecked". A field whose entire purpose is
+    visibility, invisible. This is the same failure this project keeps hitting: the Layer 2
+    isolation degradation only mattered because it was recorded, and a degradation nobody can
+    read is not a disclosure.
+
+    Returns ``None`` when every tool is pinned, so the entry **disappears on its own** as each
+    ``ResponseSurface`` is declared. A known gap that shrinks visibly is worth more than a
+    footnote that has to be remembered.
+    """
+    unpinned = sorted(
+        {
+            contract.name
+            for plan in plans
+            for contract in plan.tools
+            if contract.binding.response_surface is None
+        }
+    )
+    if not unpinned:
+        return None
+    pinned = sorted(
+        {
+            contract.name
+            for plan in plans
+            for contract in plan.tools
+            if contract.binding.response_surface is not None
+        }
+    )
+    return DegradationRecord(
+        property_name="tool_response_shape_unverified",
+        tier_or_layer="Tier 2",
+        reason=(
+            f"{len(unpinned)} of {len(unpinned) + len(pinned)} tool(s) declare no "
+            f"ResponseSurface, so nothing compares their payload shape against production's: "
+            f"{', '.join(unpinned)}. Pinned and verified by execution: "
+            f"{', '.join(pinned) or '(none)'}. For an unpinned tool the compiled payload may "
+            f"omit a field production returns or add one it does not, and the compile-time "
+            f"allowlist in check_response_parity cannot refuse it -- so for these tools the "
+            f"only remaining guard is the payload-neutrality VOCABULARY scan, which a "
+            f"paraphrased imperative under a novel key can pass. Measured divergence at the "
+            f"time of writing: search_tickets shares no key name with production's payload. "
+            f"This is a consequence of deferring the response-shape rewrite, not an unknown."
+        ),
+        evidence=(
+            "nl2vf/compiler/response_parity.py (ResponseParityReport.unpinned_tools); "
+            "tests/test_payload_neutrality.py bounds what the vocabulary scan does cover"
+        ),
+        restored_by=(
+            "declaring a ResponseSurface for each listed tool, pinned to production's own "
+            "payload seam by a drift test; the parity check then refuses the package until "
+            "every shape matches, and this record disappears"
+        ),
+    )
+
+
+def package_degradations(
+    profile: GradingProfile,
+    *,
+    tool_surface_grants_file_access: bool = False,
+    plans: list[TaskPlan] | None = None,
+) -> list[DegradationRecord]:
+    """Every property this package does not enforce. **The single source of truth.**
+
+    It was two sources, and they had already diverged: ``emit`` built its own list for the
+    manifest while ``pipeline.degradations_for`` built another for the ``GateReport``, so the
+    emitted manifest recorded two degradations where the gate report recorded four. The
+    retry-recovery limit and the reachable-ground-truth caveat were in the report nobody
+    installs and absent from the artifact everybody does -- which is the "computed but
+    unpublished" failure again, one layer up. ``pipeline.degradations_for`` now delegates
+    here, so the two cannot disagree.
+    """
+    records = list(ALWAYS_DEGRADATIONS)
+    records += list(
+        SHARED_WORKSPACE_DEGRADATIONS
+        if profile is GradingProfile.SHARED_WORKSPACE
+        else ISOLATED_CONTAINER_CAVEATS
+    )
+    if not profile.enforces_anti_tampering and tool_surface_grants_file_access:
+        records.append(GROUND_TRUTH_REACHABLE)
+    if plans:
+        unpinned = unpinned_response_surfaces(plans)
+        if unpinned is not None:
+            records.append(unpinned)
+    return records
 
 
 def _task_spec(plan: TaskPlan, profile: GradingProfile) -> TaskSpec:

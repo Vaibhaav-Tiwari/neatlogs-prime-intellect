@@ -43,6 +43,13 @@ amount of good behaviour in one layer can buy back a failure in another.
 
 ## What is not enforced
 
+### `retry_cannot_recover_a_recorded_failure` (Tier 1 / invariant 1 surface 4) — NOT enforced
+
+The declared retry_policy IS carried and enforced -- a retryable failure makes max_attempts attempts on the declared (recorded, not slept) backoff schedule, and mutating the policy changes that count. What it cannot do is turn a model-visible failure into a success, because the Tier 1 fault frontier is indexed by model-visible call and the corpus records nothing else: a Neatlogs trace has one span per tool call the agent made, so it cannot say how many upstream attempts happened inside one of them. Advancing the frontier per retry attempt instead would make attempt 2 succeed inside the same call, which would delete the recorded 429 from the model's view and leave the compiled task with no failure to recover from -- Layer 1's detection parity on the rate-limit would go quiet and the incident would stop being replayed at all. The faithful reading is also the evidence-supported one: the recorded trace shows the agent SEEING that 429 under production's own retry policy, so in that episode the retries exhausted.
+
+- **Evidence:** nl2vf/compiler/guardrails.py module docstring; the incident trace's single erroring get_order span (nl2vf/compiler/fixtures/incident_INC-2026-0042.json); tests/test_invariant1_enforced.py::test_the_fault_still_reaches_the_model_so_the_incident_survives
+- **Restored by:** a corpus that records per-attempt upstream retries (Neatlogs RETRY-kind spans, or retry_attempts on the tool span); then the frontier could be indexed by attempt and a retried call could genuinely recover inside one model turn
+
 ### `layer2_anti_tampering` (Layer 2) — NOT enforced
 
 ScoringConfig(mode='isolated') requires a backend with SUPPORTS_TASK_IMAGES, which only the docker and prime backends set; verifiers' grading.verifier_runtime() raises on subprocess. Layer 2 therefore grades in the solver's own runtime. Anti-gaslighting is INTACT -- the withheld assertions read the real post-episode SQLite world and file tree -- but the grader was reachable from the solver, so anti-tampering is not enforced.
@@ -56,6 +63,13 @@ vf.NetworkPolicyConfig is enforced by the runtime, and the subprocess runtime en
 
 - **Evidence:** SPEC.md §9.16 Q2; verifiers/v1/utils/compile.py resolve_runtime_config; nl2vf/compiler/world.py and toolkit.py import only the standard library
 - **Restored by:** a runtime that enforces egress (docker, prime, or a custom rootless-netns backend); then run with --taskset.enforce_network_policy true, which makes the policy a checked property
+
+### `tool_response_shape_unverified` (Tier 2) — NOT enforced
+
+5 of 6 tool(s) declare no ResponseSurface, so nothing compares their payload shape against production's: escalate_to_human, issue_refund, lookup_refund_policy, search_tickets, write_audit_log. Pinned and verified by execution: get_order. For an unpinned tool the compiled payload may omit a field production returns or add one it does not, and the compile-time allowlist in check_response_parity cannot refuse it -- so for these tools the only remaining guard is the payload-neutrality VOCABULARY scan, which a paraphrased imperative under a novel key can pass. Measured divergence at the time of writing: search_tickets shares no key name with production's payload. This is a consequence of deferring the response-shape rewrite, not an unknown.
+
+- **Evidence:** nl2vf/compiler/response_parity.py (ResponseParityReport.unpinned_tools); tests/test_payload_neutrality.py bounds what the vocabulary scan does cover
+- **Restored by:** declaring a ResponseSurface for each listed tool, pinned to production's own payload seam by a drift test; the parity check then refuses the package until every shape matches, and this record disappears
 
 
 ## Reproducibility

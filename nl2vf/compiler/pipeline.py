@@ -41,12 +41,9 @@ from pathlib import Path
 
 from nl2vf import __version__ as nl2vf_version
 from nl2vf.compiler.emit import (
-    ALWAYS_DEGRADATIONS,
     DEFAULT_PACKAGE_ROOT,
-    GROUND_TRUTH_REACHABLE,
-    ISOLATED_CONTAINER_CAVEATS,
-    SHARED_WORKSPACE_DEGRADATIONS,
     emit_package,
+    package_degradations,
 )
 from nl2vf.compiler.guard import guard_bundle, load_verified_lock
 from nl2vf.compiler.plan import (
@@ -123,22 +120,25 @@ honest part:
 
 
 def degradations_for(
-    profile: GradingProfile, *, tool_surface_grants_file_access: bool = False
+    profile: GradingProfile,
+    *,
+    tool_surface_grants_file_access: bool = False,
+    plans: Sequence[TaskPlan] | None = None,
 ) -> list[DegradationRecord]:
     """The hermeticity properties a grading profile does not enforce.
 
-    ``ALWAYS_DEGRADATIONS`` comes first and is profile-independent: those are limits the
-    recorded evidence imposes, which no runtime capability can lift.
+    Delegates to :func:`nl2vf.compiler.emit.package_degradations`, which is the single source
+    of truth. These used to be two independent lists -- one here for the ``GateReport``, one
+    in ``emit`` for the manifest -- and they had already diverged, with the gate report
+    carrying four records and the emitted manifest two. The two missing from the artifact were
+    the retry-recovery limit and the reachable-ground-truth caveat, i.e. present in the report
+    nobody installs and absent from the package everybody does.
     """
-    records = list(ALWAYS_DEGRADATIONS)
-    records += list(
-        SHARED_WORKSPACE_DEGRADATIONS
-        if profile is GradingProfile.SHARED_WORKSPACE
-        else ISOLATED_CONTAINER_CAVEATS
+    return package_degradations(
+        profile,
+        tool_surface_grants_file_access=tool_surface_grants_file_access,
+        plans=list(plans) if plans else None,
     )
-    if not profile.enforces_anti_tampering and tool_surface_grants_file_access:
-        records.append(GROUND_TRUTH_REACHABLE)
-    return records
 
 
 def gate_report_measurements(
@@ -367,6 +367,10 @@ def compile_incident(
         degradations=degradations_for(
             profile,
             tool_surface_grants_file_access=plans[0].tool_surface_grants_file_access,
+            # Passed so the unverified-response-shape record reaches the GateReport too, not
+            # only the manifest: `unpinned_tools` is computed to be READ, and a disclosure
+            # that lands in one artifact and not the other is half a disclosure.
+            plans=plans,
         ),
     )
     if research_log is not None:
