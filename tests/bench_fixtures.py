@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,13 @@ from nl2vf.contracts import (
     VariantId,
     WorkloadId,
 )
+
+
+def opaque_id(prefix: str, scenario: str, seed: int) -> str:
+    """Mirror of the fixture builder's opaque id, so helpers and fixtures agree."""
+    digest = hashlib.sha256(f"{prefix}\n{scenario}\n{seed}\n".encode()).hexdigest()
+    return f"{prefix}_{digest[:16]}"
+
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "bench"
@@ -137,8 +145,8 @@ def holdout_task(
     workload: WorkloadId = WorkloadId.OPS_SQL_AGENT,
 ) -> HoldoutTask:
     return HoldoutTask(
-        task_id=task_id or f"task.{scenario}.s{seed}",
-        source_neatlogs_trace_id=f"nltrc.{scenario}.s{seed}",
+        task_id=task_id or opaque_id("task", scenario, seed),
+        source_neatlogs_trace_id=opaque_id("nltrc", scenario, seed),
         scenario_id=scenario,
         seed=seed,
         workload=workload,

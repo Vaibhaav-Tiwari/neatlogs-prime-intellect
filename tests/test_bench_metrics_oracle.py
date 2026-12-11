@@ -33,7 +33,13 @@ from bench.oracle import (
     oracle_ceiling,
 )
 from nl2vf.contracts import VariantId, VariantResult
-from tests.bench_fixtures import candidate_rows, rollout, rollout_rows, trials
+from tests.bench_fixtures import (
+    candidate_rows,
+    opaque_id,
+    rollout,
+    rollout_rows,
+    trials,
+)
 
 # --------------------------------------------------------------------------------------
 # The arithmetic
@@ -325,8 +331,8 @@ def test_the_ceiling_sits_above_b4_on_the_fixture_pool() -> None:
 def test_the_ceiling_is_the_only_series_that_may_use_privileged_ground_truth() -> None:
     report = oracle_ceiling(
         candidate_rows(),
-        incident_task_ids=["task.transient_429_exhausts_retry_budget.s1001"],
-        control_task_ids=["task.transient_429_exhausts_retry_budget.s1001"],
+        incident_task_ids=[opaque_id("task", "transient_429_exhausts_retry_budget", 1001)],
+        control_task_ids=[opaque_id("task", "transient_429_exhausts_retry_budget", 1001)],
     )
     with pytest.raises(OracleConflationError, match="DASHED REFERENCE LINE"):
         assert_no_oracle_among_arms([report.result], context="test")

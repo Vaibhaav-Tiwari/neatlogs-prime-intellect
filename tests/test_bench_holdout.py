@@ -43,6 +43,7 @@ from tests.bench_fixtures import (
     control_scenario_rows,
     holdout_task,
     lock_path,
+    opaque_id,
     task_rows,
     taxonomy,
 )
@@ -99,6 +100,8 @@ def test_a_missing_lock_fails_closed(tmp_path: Path) -> None:
     """"No lock file" never means "no holdout to protect", and that applies to bench too."""
     with pytest.raises(HoldoutLockMissingError):
         assert_holdout_only(task_rows(), lock_path=tmp_path / "absent.json", context="fixtures")
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 # --------------------------------------------------------------------------------------
@@ -322,7 +325,10 @@ def test_a_chaos_survived_task_never_becomes_a_retention_control() -> None:
     assert len(selection.chaos_resilience_task_ids) == 5
     # Every saturated task is a resilience check, and none of them is a control.
     assert not set(selection.chaos_resilience_task_ids) & set(selection.control_task_ids)
-    assert all("chaos_saturated" in t for t in selection.chaos_resilience_task_ids)
+    saturated_ids = {
+        opaque_id("task", "chaos_saturated", 1000 + i) for i in range(5)
+    }
+    assert set(selection.chaos_resilience_task_ids) == saturated_ids
 
 
 # --------------------------------------------------------------------------------------
@@ -461,12 +467,12 @@ def test_losing_the_matched_control_hides_over_refusal_entirely() -> None:
         rollouts = []
         for i in range(5):
             rollouts += trials(
-                variant=VariantId.B3, task_id=f"task.{chaos}.s{1000 + i}", bits=[True] * 5
+                variant=VariantId.B3, task_id=opaque_id("task", chaos, 1000 + i), bits=[True] * 5
             )
             over_refuses = control == matched
             rollouts += trials(
                 variant=VariantId.B3,
-                task_id=f"task.{control}.s{1000 + i}",
+                task_id=opaque_id("task", control, 1000 + i),
                 bits=[False] * 5 if over_refuses else [True] * 5,
             )
         selection = resolve_selection(tasks, tax, DenominatorPolicy.RELIABLE_ONLY)
@@ -795,3 +801,103 @@ def test_a_detached_world_snapshot_is_caught() -> None:
             {"metadata": {"refunds": [{"amount_cents": 4999}], "audit_log": []}},
             context="test",
         )
+
+
+# --------------------------------------------------------------------------------------
+# Readable labels reach humans, never solvers and never optimizers
+# --------------------------------------------------------------------------------------
+
+
+def _all_scenario_names() -> set[str]:
+    """Every readable scenario name in the corpus. What must not escape."""
+    from tests.bench_fixtures import episode_rows
+
+    return {str(row["scenario_name"]) for row in episode_rows()}
+
+
+def _assert_no_label(payload: object, *, surface: str) -> None:
+    rendered = json.dumps(payload, default=str)
+    leaked = sorted(name for name in _all_scenario_names() if name in rendered)
+    assert not leaked, (
+        f"{surface} carries readable scenario name(s) {leaked[:3]}. A name like "
+        f"'refund_window_boundary_day_31' states the failure mode outright, so it may reach a "
+        f"human report and must never reach a solver or an optimizer."
+    )
+
+
+def test_no_readable_label_reaches_a_solver_visible_surface() -> None:
+    """The uploaded dataset and the uploaded run result both go where a judge can read them.
+
+    ``neatlogs evals run`` uploads these rows to a hosted dataset, and Variant B4's
+    answer-blind judge reads candidate traces from the same run. A scenario name here is the
+    answer in plain text.
+    """
+    from bench.eval_task import dataset_rows
+
+    _assert_no_label(
+        dataset_rows(task_rows(), variant=VariantId.B2), surface="eval_task.dataset_rows()"
+    )
+
+
+def test_no_readable_label_reaches_an_optimizer_visible_surface(tmp_path: Path) -> None:
+    """The half that is easy to miss, and the reason it is easy to miss.
+
+    B1 is defined as handing a coding agent the incident brief; B2/B3 mutate
+    ``harness_spec.yaml`` against compile-split material. So an optimizer input is a distinct
+    surface from a solver input, watched by a distinct guard -- and if a band report or a
+    taxonomy heading ever became optimizer input, the label would leak by a route the
+    placement scan does not look at.
+    """
+    from bench.worker_server import VariantRegistry, model_surface_digest
+    from nl2vf.firewall import load_holdout_lock
+
+    lock = load_holdout_lock(lock_path())
+    sidecar = tmp_path / "optimizer_inputs.json"
+    sidecar.write_text(
+        json.dumps({"variant": "B2", "trace_ids": lock.compile_trace_ids[:3]}), encoding="utf-8"
+    )
+    provenance = assert_arm_provenance_clean(
+        variant=VariantId.B2,
+        harness_version=3,
+        spec_digest="d" * 64,
+        surface_digest="s" * 64,
+        snapshot_dir=tmp_path,
+        lock=lock,
+    )
+    _assert_no_label(provenance.model_dump(mode="json"), surface="ArmProvenance")
+
+    # The four inference-time surfaces B2/B3 evolve, as the model actually receives them.
+    registry = VariantRegistry.from_paths(
+        {VariantId.A: REPO_ROOT / "harness_spec.yaml"}, allow_identical_snapshots=True
+    )
+    snapshot = registry.snapshot(VariantId.A)
+    _assert_no_label(snapshot.spec.model_dump(mode="json"), surface="harness_spec.yaml")
+    _assert_no_label(snapshot.describe(), surface="VariantSnapshot.describe()")
+    assert model_surface_digest(snapshot.spec)
+
+
+def test_fixture_task_and_trace_ids_are_opaque() -> None:
+    """Ids must not smuggle the label past a guard that only inspects named fields.
+
+    The real ``episode_id_for()`` is ``ops_sql_agent:{scenario_name}:seed{seed}`` -- the name
+    verbatim -- so anything deriving a task id from it would carry the failure mode into every
+    uploaded row and public trace receipt. The fixtures model the opaque shape, so this test
+    can stay green for the right reason rather than being weakened.
+    """
+    for task in task_rows():
+        _assert_no_label(
+            {"task_id": task.task_id, "trace": task.source_neatlogs_trace_id},
+            surface="fixture identifiers",
+        )
+
+
+def test_the_human_facing_report_DOES_keep_readable_labels() -> None:
+    """The other half of the boundary: §9.25 requires these scenarios to be RECORDED.
+
+    A band report headed ``scn_9f2c1a...`` satisfies the letter and defeats the purpose --
+    the whole point of surfacing the unstable discriminators is that a human can weigh them.
+    """
+    report = taxonomy().band_report()
+    unstable = report["bands"][ScenarioBand.UNSTABLE_DISCRIMINATOR.value]
+    labels = {entry["scenario_id"] for entry in unstable}
+    assert "disputed_order_refund_attempt" in labels

@@ -283,7 +283,6 @@ def task(input: Any, context: Any = None) -> dict[str, Any]:  # noqa: A002 - SDK
         "cost_usd": result.cost_usd,
         "latency_ms": result.latency_ms,
         "harness_version": result.harness_version,
-        "scenario_id": parsed.scenario_id,
         "seed": parsed.seed,
         "source_neatlogs_trace_id": parsed.source_neatlogs_trace_id,
     }
@@ -301,6 +300,13 @@ def dataset_rows(
     ``prompts`` maps task id to the replayed user request. Absent, the row carries an empty
     prompt and the worker is expected to source it from the compiled task -- which is the
     normal case, since the prompt lives in the compiled ``TaskSpec``.
+
+    **No scenario label is uploaded.** These rows go to a hosted dataset the eval runs over
+    and Variant B4's answer-blind judge reads candidate traces from, so a scenario name here
+    would be the failure mode in plain text on a solver-visible surface --
+    ``refund_window_boundary_day_31`` states the answer. The row carries ``task_id``, which is
+    the join key and the only identifier anything downstream needs; the readable name stays in
+    the local report, which is a human artifact.
     """
     rows = [
         {
@@ -308,7 +314,6 @@ def dataset_rows(
             "variant": variant.value,
             "trial_index": 0,
             "prompt": (prompts or {}).get(item.task_id, ""),
-            "scenario_id": item.scenario_id,
             "seed": item.seed,
             "source_neatlogs_trace_id": item.source_neatlogs_trace_id,
         }

@@ -42,6 +42,7 @@ them.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 from datetime import UTC, datetime
@@ -194,13 +195,26 @@ N_CANDIDATES = 4
 """N in B4's pass@N, and so in the oracle ceiling's."""
 
 
+def _opaque(prefix: str, scenario: str, seed: int) -> str:
+    """Deterministic, OPAQUE id. The readable name is hashed, never embedded.
+
+    Real Neatlogs trace ids are opaque and a compiled task id should be too, so the fixtures
+    must not model a shape that leaks. A fixture id of ``task.refund_window_boundary_day_31``
+    would put the failure mode into every uploaded dataset row and every public trace receipt,
+    and -- worse for a fixture -- it would make the leak test permanently red, which is how a
+    guard gets weakened instead of a bug fixed.
+    """
+    digest = hashlib.sha256(f"{prefix}\n{scenario}\n{seed}\n".encode()).hexdigest()
+    return f"{prefix}_{digest[:16]}"
+
+
 def trace_id_for(scenario: str, seed: int) -> str:
     """Deterministic stand-in for a Neatlogs trace id, in the allowed character set."""
-    return f"nltrc.{scenario}.s{seed}"
+    return _opaque("nltrc", scenario, seed)
 
 
 def task_id_for(scenario: str, seed: int) -> str:
-    return f"task.{scenario}.s{seed}"
+    return _opaque("task", scenario, seed)
 
 
 def _episode_rows() -> list[dict[str, Any]]:
