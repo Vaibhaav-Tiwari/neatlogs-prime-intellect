@@ -121,9 +121,25 @@ def find_restatements(path: Path) -> list[Restatement]:
     source = path.read_text(encoding="utf-8")
     lines = source.splitlines()
     opted_out = {number for number, text in enumerate(lines, start=1) if OPT_OUT_MARKER in text}
-    by_site: dict[int, frozenset[str]] = {}
-    for node in ast.walk(ast.parse(source, filename=str(path))):
+    tree = ast.parse(source, filename=str(path))
+
+    # `frozenset({...})` matches twice: once as the Call, once as the Set inside it. Dedupe
+    # by node identity rather than by line adjacency -- an earlier version compared adjacent
+    # lines and silently swallowed a second, genuinely distinct restatement that happened to
+    # sit on the next line and be a subset of the first. Structure, not proximity.
+    wrapped: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            callee = node.func
+            name = getattr(callee, "id", None) or getattr(callee, "attr", None)
+            if name in {"frozenset", "set"} and len(node.args) == 1:
+                wrapped.add(id(node.args[0]))
+
+    found: list[Restatement] = []
+    for node in ast.walk(tree):
         if not isinstance(node, ast.Set | ast.List | ast.Tuple | ast.Call):
+            continue
+        if id(node) in wrapped:
             continue
         names = _string_members(node) & PRIVILEGED_MANIFEST_FIELDS
         if len(names) < MIN_NAMES_FOR_A_RESTATEMENT:
@@ -133,12 +149,8 @@ def find_restatements(path: Path) -> list[Restatement]:
         # which for a multi-line set literal is the line above its first element.
         if line in opted_out or (line - 1) in opted_out:
             continue
-        # `frozenset({...})` yields both the Call and the inner Set at adjacent lines; keep
-        # the outermost so one literal is reported once.
-        if (line - 1) in by_site and by_site[line - 1] >= frozenset(names):
-            continue
-        by_site[line] = frozenset(names)
-    return [Restatement(path, line, names) for line, names in sorted(by_site.items())]
+        found.append(Restatement(path, line, frozenset(names)))
+    return sorted(found, key=lambda r: (r.line, sorted(r.names)))
 
 
 def scanned_files() -> list[Path]:
@@ -432,3 +444,35 @@ def test_an_existing_contracts_consumer_pays_nothing_extra() -> None:
         [sys.executable, "-c", probe], capture_output=True, text=True, check=True
     )
     assert json.loads(result.stdout)["extra"] == 0
+
+
+def test_two_distinct_restatements_on_adjacent_lines_are_both_reported(
+    tmp_path: Path,
+) -> None:
+    """Regression: line-adjacency dedupe swallowed the second of two real restatements.
+
+    The first version skipped a hit whose line was one past an existing hit and whose names
+    were a subset of it — intended to collapse `frozenset({...})`'s double match, but it also
+    hid a genuinely distinct literal that happened to sit on the next line. Deduping by node
+    identity instead means proximity no longer hides anything.
+    """
+    path = tmp_path / "adjacent.py"
+    path.write_text(
+        'A = {"trajectory", "ground_truth_report", "scenario_intent"}\n'
+        'B = {"trajectory", "ground_truth_report"}\n',
+        encoding="utf-8",
+    )
+    found = find_restatements(path)
+    assert [r.line for r in found] == [1, 2], f"both lines must be reported, got {found}"
+    assert found[1].names == frozenset({"trajectory", "ground_truth_report"})
+
+
+def test_a_wrapped_literal_is_still_reported_exactly_once(tmp_path: Path) -> None:
+    """The case the dedupe exists for, pinned so the fix did not reintroduce double-counting."""
+    path = tmp_path / "wrapped.py"
+    path.write_text(
+        'X = frozenset({\n    "trajectory",\n    "ground_truth_report",\n})\n',
+        encoding="utf-8",
+    )
+    found = find_restatements(path)
+    assert len(found) == 1, f"one literal, one report; got {found}"
