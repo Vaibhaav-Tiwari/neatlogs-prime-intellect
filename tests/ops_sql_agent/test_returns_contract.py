@@ -465,17 +465,16 @@ _KNOWN_GAPS: dict[tuple[str, str], str] = {
     # Declaring them cannot trivialise any scenario: `returns` is not prompt-visible, which
     # `test_model_surface.py::test_the_surface_does_not_change_when_returns_changes` proves
     # by digest. So the only thing blocked is the documentation, not the fairness.
-    ("get_order", "evaluated_as_of"): (
-        "UNDECLARED | live world clock, needed so a trace that never reads the policy still "
-        "has an observable instant; closes with one clause in harness_spec.yaml"
-    ),
-    ("search_tickets", "evaluated_as_of"): (
-        "UNDECLARED | live world clock, same reason as get_order; closes with one clause"
-    ),
-    ("lookup_refund_policy", "superseded_at"): (
-        "UNDECLARED | factual supersession instant, null when current; the only field that "
-        "makes staleness derivable from a trace; closes with one clause"
-    ),
+    # The three UNDECLARED entries that stood here -- get_order/evaluated_as_of,
+    # search_tickets/evaluated_as_of and lookup_refund_policy/superseded_at -- are CLOSED.
+    # Each was annotated "closes with one clause in harness_spec.yaml" with the request
+    # recorded as sitting with the harness owner; those clauses are now in the spec, so the
+    # debt these entries tracked no longer exists. Deleted rather than left in place because
+    # `test_recorded_gaps_still_exist_so_the_list_cannot_go_stale` is explicit that a fixed
+    # gap must not be "left as cover": every entry here EXCUSES a real mismatch, so a stale
+    # one is a hole, and it is the hole that hid get_order/evaluated_as_of for a while --
+    # the first spec wording did not parse in this module's bare-identifier style, and the
+    # entry made that look like success.
 }
 
 #: What PR #12 closed, kept only as a record of what this check is worth. Measured against the

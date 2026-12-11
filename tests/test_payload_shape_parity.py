@@ -358,3 +358,107 @@ def test_the_published_conditional_map_agrees_with_the_probe(production_shapes) 
             f"{tool}: CONDITIONAL_RETURN_FIELDS publishes {sorted(published)} as "
             f"argument-conditional, the probe measured {sorted(shape['conditional'])}"
         )
+
+
+# --------------------------------------------------------------------------------------
+# The clock field: pinned, not exempted
+# --------------------------------------------------------------------------------------
+
+
+def test_a_declared_clock_field_is_actually_returned(compiled_plans) -> None:
+    """A tool that declares ``exposes_clock_as`` must put the key in the real payload.
+
+    Every other test in this module compares DECLARATIONS against production. That is the
+    right reference set, but it cannot see a tool whose declaration is honest and whose
+    payload is not -- and that gap was real, not hypothetical. ``search_tickets`` was given
+    ``exposes_clock_as="evaluated_as_of"`` and declared it on the surface, while its
+    ``response_projection`` silently deleted the key again: ``_attach_clock`` runs inside
+    ``_execute`` and the projection is applied afterwards in ``_shape_response``, where it
+    acts as a filter. The compile passed, this module's comparison passed, and
+    ``check_response_parity`` passed because it discarded this exact field from both sides
+    of its own comparison as "a compiled addition".
+
+    So the clock is dispatched for real here. A declared decision input the solver cannot
+    read is the failure mode the whole module exists to prevent, and it reached the point of
+    being checked by nothing.
+    """
+    import tempfile
+
+    from nl2vf.compiler.faults import FaultReplayer
+    from nl2vf.compiler.response_parity import probe_arguments
+    from nl2vf.compiler.toolkit import dispatch
+    from nl2vf.compiler.world import World
+
+    checked: list[tuple[str, str]] = []
+    for plan in compiled_plans:
+        clock_tools = [t for t in plan.tools if t.binding.exposes_clock_as]
+        assert clock_tools, (
+            f"{plan.task_id} exposes the clock through no tool at all; the world's clock is a "
+            f"decision input and a task that cannot report it grades a guess"
+        )
+        with tempfile.TemporaryDirectory(prefix="nl2vf-clock-") as scratch:
+            with World.create(Path(scratch) / "world", plan.world, clock=plan.clock_iso) as live:
+                replayer = FaultReplayer([], {})
+                for contract in clock_tools:
+                    key = contract.binding.exposes_clock_as
+                    assert key is not None
+                    arguments = probe_arguments(contract, plan.world, gates={})
+                    assert arguments is not None, (
+                        f"{contract.name} could not be probed, so this assertion would pass "
+                        f"without measuring anything"
+                    )
+                    response = dispatch(contract, arguments, world=live, faults=replayer)
+                    assert response.record.ok, f"{contract.name} probe errored: {response.payload}"
+                    assert key in response.payload, (
+                        f"{contract.name} declares exposes_clock_as={key!r} but the dispatched "
+                        f"payload does not contain it: {sorted(response.payload)}. The clock "
+                        f"was attached and then filtered out again, so the solver cannot read "
+                        f"the instant its policy rule is stated in terms of."
+                    )
+                    assert response.payload[key] == plan.clock_iso, (
+                        f"{contract.name} returned {key}={response.payload[key]!r}, which is "
+                        f"not the task's pinned clock {plan.clock_iso!r}; a clock that is not "
+                        f"the frozen one makes the task non-deterministic"
+                    )
+                    checked.append((plan.task_id, contract.name))
+
+    assert len(checked) >= 3 * len(compiled_plans), (
+        f"expected all three READ tools to expose the clock on every task, measured "
+        f"{len(checked)} pairs across {len(compiled_plans)} task(s): {checked}"
+    )
+
+
+def test_a_projection_that_would_delete_the_clock_is_refused() -> None:
+    """``ToolBinding`` must refuse ``exposes_clock_as`` outside its own projection.
+
+    The configuration that shipped past three checks is rejected at construction now, so the
+    trap cannot be re-entered by anyone adding a clock to a projected tool.
+    """
+    from nl2vf.compiler.plan import ResponseSurface, ToolBinding, ToolBindingKind
+
+    with pytest.raises(ValueError, match="attached and then deleted"):
+        ToolBinding(
+            kind=ToolBindingKind.SEARCH,
+            table="tickets",
+            search_columns=["subject"],
+            query_argument="query",
+            exposes_clock_as="evaluated_as_of",
+            response_projection=("tickets", "returned"),
+            response_surface=ResponseSurface(
+                always=("tickets", "returned", "evaluated_as_of"),
+            ),
+        )
+
+
+def test_an_undeclared_clock_field_is_refused() -> None:
+    """A clock the surface does not declare is the state that made it uncomparable."""
+    from nl2vf.compiler.plan import ResponseSurface, ToolBinding, ToolBindingKind
+
+    with pytest.raises(ValueError, match="must list it in `always`"):
+        ToolBinding(
+            kind=ToolBindingKind.READ_ONE,
+            table="orders",
+            key_columns={"order_id": "order_id"},
+            exposes_clock_as="evaluated_as_of",
+            response_surface=ResponseSurface(always=("order_id",)),
+        )

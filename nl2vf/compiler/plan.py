@@ -857,6 +857,34 @@ class ToolBinding(PlanModel):
                 f"it would have to act before it could learn the date it is deciding on. "
                 f"The clock must be readable through a read tool."
             )
+        if self.exposes_clock_as and self.response_projection:
+            # `_attach_clock` runs inside `_execute`; `response_projection` is applied
+            # afterwards in `_shape_response` and is a FILTER, not a template -- it can only
+            # remove keys. So a projection that omits the clock key deletes the clock the
+            # binding just promised to expose, and the tool returns a payload missing a
+            # declared decision input. This is checked here rather than left to the parity
+            # run because the parity run used to excuse this exact field, and `search_tickets`
+            # shipped past both for that reason.
+            if self.exposes_clock_as not in self.response_projection:
+                raise ValueError(
+                    f"`exposes_clock_as={self.exposes_clock_as!r}` is attached before "
+                    f"`response_projection` filters the payload, and the projection "
+                    f"{tuple(self.response_projection)!r} omits it -- so the clock would be "
+                    f"attached and then deleted, leaving the tool declaring a decision input "
+                    f"it never returns. Add {self.exposes_clock_as!r} to `response_projection`."
+                )
+        if (
+            self.exposes_clock_as
+            and self.response_surface is not None
+            and self.exposes_clock_as not in self.response_surface.always
+        ):
+            raise ValueError(
+                f"`exposes_clock_as={self.exposes_clock_as!r}` is returned on every call, so "
+                f"the declared `ResponseSurface` must list it in `always`. Leaving it "
+                f"undeclared is what let the clock be compared against nothing: the field was "
+                f"discarded from both sides of the parity check as a 'compiled addition' "
+                f"instead of being pinned like every other key."
+            )
         return self
 
 

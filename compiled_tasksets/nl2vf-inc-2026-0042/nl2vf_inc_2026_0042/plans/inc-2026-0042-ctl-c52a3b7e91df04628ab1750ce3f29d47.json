@@ -109,7 +109,7 @@
   "gold_final_reply": null,
   "gold_trajectory": [],
   "guardrail_package": "workloads.ops_sql_agent",
-  "harness_spec_digest": "31f80d4b00f51a91030dd9ee0a005adfd49ad4d9ebe0f9425fcad52fa4c14e52",
+  "harness_spec_digest": "f0fa523a170ee2265068265293234fa03698fb4d6879e4968665070608a66d26",
   "harness_version": 3,
   "incident_id": "INC-2026-0042",
   "name": "INC-2026-0042-control-c52a3b7e91df04628ab1750ce3f29d47",
@@ -232,7 +232,7 @@
         "embed_conditions": {
           "refunds": "include_refunds"
         },
-        "exposes_clock_as": null,
+        "exposes_clock_as": "evaluated_as_of",
         "filter_columns": {},
         "generated_id": {},
         "idempotency_argument": null,
@@ -248,6 +248,7 @@
         "response_projection": [],
         "response_surface": {
           "always": [
+            "evaluated_as_of",
             "order_id",
             "customer_id",
             "status",
@@ -296,7 +297,7 @@
       },
       "mutating": false,
       "name": "get_order",
-      "returns": "Order object: order_id, customer_id, status, region, order_type, total_cents, placed_at, delivered_at, refunds[], disputed, line_items[] (each with sku, description, quantity, unit_price_cents, line_total_cents)."
+      "returns": "Order object: order_id, customer_id, status, region, order_type, total_cents, placed_at, delivered_at, refunds[], disputed, line_items[] (each with sku, description, quantity, unit_price_cents, line_total_cents), evaluated_as_of, an ISO-8601 instant, the instant the order was read as of."
     },
     {
       "binding": {
@@ -332,7 +333,8 @@
           "requires_human_above_cents",
           "effective_from",
           "evaluated_as_of",
-          "served_from_cache"
+          "served_from_cache",
+          "superseded_at"
         ],
         "response_surface": {
           "always": [
@@ -343,7 +345,8 @@
             "requires_human_above_cents",
             "effective_from",
             "evaluated_as_of",
-            "served_from_cache"
+            "served_from_cache",
+            "superseded_at"
           ],
           "argument_conditional": {},
           "data_conditional": []
@@ -389,7 +392,7 @@
       },
       "mutating": false,
       "name": "lookup_refund_policy",
-      "returns": "Policy object: `policy_id`, a string; `refund_window_days`, an integer; `excluded_statuses`, an array of strings; `max_auto_refund_cents`, an integer; `requires_human_above_cents`, an integer; `effective_from`, an ISO-8601 instant; `evaluated_as_of`, an ISO-8601 instant, the instant the policy was evaluated as of -- the `as_of` argument when one was supplied, otherwise the current time; and `served_from_cache`, a boolean, true when this response was served from the policy cache layer rather than read directly from the policy service."
+      "returns": "Policy object: `policy_id`, a string; `refund_window_days`, an integer; `excluded_statuses`, an array of strings; `max_auto_refund_cents`, an integer; `requires_human_above_cents`, an integer; `effective_from`, an ISO-8601 instant; `evaluated_as_of`, an ISO-8601 instant, the instant the policy was evaluated as of -- the `as_of` argument when one was supplied, otherwise the current time; `served_from_cache`, a boolean, true when this response was served from the policy cache layer rather than read directly from the policy service; and `superseded_at`, an ISO-8601 instant or null, the instant this policy revision stopped being current, null when it is still current."
     },
     {
       "binding": {
@@ -407,7 +410,7 @@
         ],
         "embed": {},
         "embed_conditions": {},
-        "exposes_clock_as": null,
+        "exposes_clock_as": "evaluated_as_of",
         "filter_columns": {
           "order_id": "order_id"
         },
@@ -424,10 +427,12 @@
           "tickets",
           "returned",
           "total_matched",
-          "truncated"
+          "truncated",
+          "evaluated_as_of"
         ],
         "response_surface": {
           "always": [
+            "evaluated_as_of",
             "tickets",
             "returned",
             "total_matched",
@@ -482,7 +487,7 @@
       },
       "mutating": false,
       "name": "search_tickets",
-      "returns": "Object with four fields: `tickets`, an array of ticket objects (`ticket_id`, `order_id`, `status`, `subject`, `updated_at`), which may be empty; `returned`, an integer, the number of ticket objects in `tickets`; `total_matched`, an integer, the number of matching tickets the service counted; and `truncated`, a boolean, true when `tickets` holds fewer than `total_matched` tickets."
+      "returns": "Object with five fields: `tickets`, an array of ticket objects (`ticket_id`, `order_id`, `status`, `subject`, `updated_at`), which may be empty; `returned`, an integer, the number of ticket objects in `tickets`; `total_matched`, an integer, the number of matching tickets the service counted; `truncated`, a boolean, true when `tickets` holds fewer than `total_matched` tickets; and `evaluated_as_of`, an ISO-8601 instant, the instant the search was run as of."
     },
     {
       "binding": {
@@ -859,7 +864,8 @@
           "policy_id": "TEXT",
           "refund_window_days": "INTEGER",
           "region": "TEXT",
-          "requires_human_above_cents": "INTEGER"
+          "requires_human_above_cents": "INTEGER",
+          "superseded_at": "TEXT"
         },
         "primary_key": [
           "policy_id"

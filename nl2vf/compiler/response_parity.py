@@ -429,11 +429,21 @@ def check_response_parity(
                     probed_any = True
                     expected = surface.expected_keys(gates=gates)
                     returned = set(response.payload)
-                    # A clock echo is a compiled addition the binding declares explicitly and
-                    # production's own contract documents; it is not an undeclared capability.
-                    if contract.binding.exposes_clock_as:
-                        returned.discard(contract.binding.exposes_clock_as)
-                        expected.discard(contract.binding.exposes_clock_as)
+                    # The clock field used to be DISCARDED from both sides here, on the
+                    # reasoning that "a clock echo is a compiled addition the binding declares
+                    # explicitly, not an undeclared capability". That exempted the one field
+                    # the exemption named, so this check could not fail on it -- and it did
+                    # not: `search_tickets` was given `exposes_clock_as="evaluated_as_of"`,
+                    # its `response_projection` filtered the key straight back out again
+                    # (`_attach_clock` runs inside `_execute`, the projection in
+                    # `_shape_response` afterwards), and the compile passed while the tool
+                    # declared a field it never returned. The declaration-vs-production test
+                    # passed too, because that one compares declarations rather than payloads.
+                    #
+                    # So the clock is now PINNED rather than exempted: it is declared in the
+                    # surface like every other key and compared like every other key. A
+                    # binding that exposes a clock it does not deliver is a `missing_key`,
+                    # which is what it has always been.
                     for field in sorted(expected - returned):
                         findings.append(
                             ParityFinding(
