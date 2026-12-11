@@ -14,16 +14,6 @@ import csv
 from pathlib import Path
 
 import pytest
-from bench_fixtures import (
-    BASELINE_AGENT,
-    candidate_rows,
-    episode_rows,
-    fixture_provenance,
-    gate_rows,
-    lock_path,
-    rollout_rows,
-    task_rows,
-)
 
 from bench.holdout import OraclePropagationError, assert_no_oracle_fields
 from bench.plots import (
@@ -37,6 +27,16 @@ from bench.plots import (
 from bench.run_matrix import DataProvenance, MatrixReport, ProvenanceKind, evaluate_matrix
 from bench.taxonomy import DenominatorPolicy
 from nl2vf.contracts import VariantId
+from tests.bench_fixtures import (
+    BASELINE_AGENT,
+    candidate_rows,
+    episode_rows,
+    fixture_provenance,
+    gate_rows,
+    lock_path,
+    rollout_rows,
+    task_rows,
+)
 
 POLICIES = list(DenominatorPolicy)
 

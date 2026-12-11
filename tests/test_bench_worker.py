@@ -12,7 +12,6 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-from bench_fixtures import rollout, rollout_rows
 
 from bench.worker_server import (
     LOOPBACK_HOSTS,
@@ -29,6 +28,7 @@ from bench.worker_server import (
 )
 from nl2vf.contracts import OptimizerId, VariantId
 from nl2vf.harness import dump_harness_spec, load_harness_spec, mutate_harness_spec
+from tests.bench_fixtures import rollout, rollout_rows
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

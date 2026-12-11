@@ -12,15 +12,6 @@ import json
 from pathlib import Path
 
 import pytest
-from bench_fixtures import (
-    BASELINE_AGENT,
-    chaos_scenario_rows,
-    control_scenario_rows,
-    holdout_task,
-    lock_path,
-    task_rows,
-    taxonomy,
-)
 
 from bench.holdout import (
     EPISODE_PROPAGATION_ALLOWLIST,
@@ -46,6 +37,15 @@ from nl2vf.contracts import (
     WorkloadId,
 )
 from nl2vf.firewall import HoldoutLeakageError, HoldoutLockMissingError, write_holdout_lock
+from tests.bench_fixtures import (
+    BASELINE_AGENT,
+    chaos_scenario_rows,
+    control_scenario_rows,
+    holdout_task,
+    lock_path,
+    task_rows,
+    taxonomy,
+)
 
 # --------------------------------------------------------------------------------------
 # assert_holdout_only -- the inverse direction

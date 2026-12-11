@@ -8,13 +8,6 @@ refusal rather than the result.
 from __future__ import annotations
 
 import pytest
-from bench_fixtures import (
-    BASELINE_AGENT,
-    chaos_scenario_rows,
-    control_scenario_rows,
-    episode,
-    taxonomy,
-)
 
 from bench.taxonomy import (
     DenominatorPolicy,
@@ -26,6 +19,13 @@ from bench.taxonomy import (
     summaries_from_episode_rows,
 )
 from nl2vf.contracts import MIN_SATURATION_SEEDS, ScenarioBaselineSummary, TraceClass
+from tests.bench_fixtures import (
+    BASELINE_AGENT,
+    chaos_scenario_rows,
+    control_scenario_rows,
+    episode,
+    taxonomy,
+)
 
 
 def _summary(*, passes: int, k: int = 5, chaos: bool = True) -> ScenarioBaselineSummary:

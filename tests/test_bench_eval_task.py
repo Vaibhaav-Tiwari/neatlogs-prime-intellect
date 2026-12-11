@@ -9,7 +9,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from bench_fixtures import rollout_rows, task_rows
 
 from bench.eval_task import (
     PAIRWISE_ROUNDS,
@@ -26,6 +25,7 @@ from bench.eval_task import (
 from bench.holdout import OraclePropagationError
 from bench.worker_server import RecordedExecutor, VariantRegistry, VariantWorker
 from nl2vf.contracts import VariantId
+from tests.bench_fixtures import rollout_rows, task_rows
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

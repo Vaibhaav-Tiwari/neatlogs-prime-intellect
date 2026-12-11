@@ -12,7 +12,6 @@ Two halves:
 from __future__ import annotations
 
 import pytest
-from bench_fixtures import candidate_rows, rollout, rollout_rows, trials
 
 from bench.metrics import (
     DEFAULT_PASS_THRESHOLD,
@@ -34,6 +33,7 @@ from bench.oracle import (
     oracle_ceiling,
 )
 from nl2vf.contracts import VariantId, VariantResult
+from tests.bench_fixtures import candidate_rows, rollout, rollout_rows, trials
 
 # --------------------------------------------------------------------------------------
 # The arithmetic
