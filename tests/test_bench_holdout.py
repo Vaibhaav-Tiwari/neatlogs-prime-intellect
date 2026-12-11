@@ -511,12 +511,12 @@ def test_bench_allows_nothing_the_manifest_marks_privileged() -> None:
     reclassified as privileged upstream, this fails immediately -- which is the property
     delegation would have bought, without the widening.
     """
-    from workloads.ops_sql_agent.episode import (
-        PRIVILEGED_MANIFEST_FIELDS,
-        SOLVER_SAFE_MANIFEST_FIELDS,
-    )
+    from nl2vf.contracts import privileged_fields
+    from workloads.ops_sql_agent.episode import SOLVER_SAFE_MANIFEST_FIELDS
 
-    leaked = EPISODE_PROPAGATION_ALLOWLIST & PRIVILEGED_MANIFEST_FIELDS
+    # Through the contract's own helper: the intersection, so this test needs no literal
+    # either -- the same rule the repo-wide AST guard enforces on source.
+    leaked = privileged_fields(EPISODE_PROPAGATION_ALLOWLIST)
     assert not leaked, (
         f"bench propagates {sorted(leaked)}, which the Workload 1 manifest marks PRIVILEGED. "
         f"Layer 2 is protected by placement alone, so a propagated privileged field is one a "
@@ -718,7 +718,7 @@ def test_generic_child_names_do_not_fire_on_benign_fields() -> None:
 
 def test_the_canonical_set_is_the_manifest_set_with_nothing_bolted_on() -> None:
     from bench.holdout import _oracle_bearing_fields
-    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
 
     assert _oracle_bearing_fields() == PRIVILEGED_MANIFEST_FIELDS
 
@@ -749,7 +749,7 @@ def test_the_allowlist_filters_keys_not_values() -> None:
 
 def test_all_seven_privileged_roots_are_walked_by_the_staleness_test() -> None:
     """The round-3 walk covered 2 of 7, which made the declared gap wider than declared."""
-    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
 
     assert len(PRIVILEGED_MANIFEST_FIELDS) == 7
     walked = _real_nested_keys()

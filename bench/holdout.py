@@ -40,6 +40,7 @@ from pydantic import Field, model_validator
 
 from bench.taxonomy import DenominatorPolicy, ScenarioBand, ScenarioTaxonomy, TaxonomyError
 from nl2vf.contracts import (
+    PRIVILEGED_MANIFEST_FIELDS,
     SCHEMA_VERSION,
     HoldoutLock,
     NL2VFModel,
@@ -107,18 +108,20 @@ Hence an **allowlist, not a blocklist**, for the same reason
 and a blocklist silently admits every field added after it was written. Everything not named
 here is dropped at the boundary, including fields that do not exist yet.
 
-**Relationship to the upstream classification (landed in PR #29).** Workload 1 now publishes a
-machine-readable ``privileged`` marker and a ``solver_safe_row()`` helper. This allowlist
-deliberately does **not** delegate to that helper, and the reason is least privilege rather
-than duplication: ``solver_safe_row`` answers "what may a *solver* see" across 22 fields,
-while bench needs 9. Delegating would *widen* this guard to admit fields bench has no use for,
-which is the wrong direction for a guard to move.
+**Relationship to the canonical classification.** ``nl2vf.contracts`` owns
+:data:`~nl2vf.contracts.PRIVILEGED_MANIFEST_FIELDS` and its helpers (#33); Workload 1
+publishes the per-row ``solver_safe_row()`` view over them. This allowlist deliberately does
+**not** delegate to either, and the reason is least privilege rather than duplication: those
+answer "what may a *solver* see" across 22 fields, while bench needs 9. Delegating would
+*widen* this guard to admit fields bench has no use for, which is the wrong direction for a
+guard to move.
 
 What would genuinely be dangerous is two *independent* definitions drifting apart. So the two
 are bound instead of merged: ``tests/test_bench_holdout.py`` pins this set as a strict subset
-of the upstream solver-safe set and as disjoint from the upstream privileged set, so a field
+of the solver-safe set and as disjoint from the canonical privileged set, so a field
 reclassified upstream fails the build here. That buys the property delegation would have
-bought, without the widening.
+bought, without the widening -- and it is a *binding*, not a restatement: no privileged name
+appears as a literal in this module, which is what the repo-wide AST guard checks.
 """
 
 OPTIMIZER_INPUTS_SIDECAR = "optimizer_inputs.json"
@@ -305,38 +308,27 @@ def assert_no_oracle_fields(payload: Any, *, context: str) -> None:
         )
 
 
-@cache
 def _oracle_bearing_fields() -> frozenset[str]:
-    """Field names the guard names in its error. **Imported, never restated.**
+    """The canonical privileged set. **Imported from its owner, never restated.**
 
-    The canonical set is ``workloads.ops_sql_agent.episode.PRIVILEGED_MANIFEST_FIELDS``. It is
-    imported here rather than copied because a hand-copy of this particular list has already
-    cost the project real safety: the compiler kept one (fixed in #29), Gate 2B kept one whose
-    omission of ``trajectory`` let a planted worked solution through, and bench kept a third.
-    A list with a canonical home that three subsystems transcribe is a list that will disagree
-    with itself.
+    ``nl2vf.contracts`` owns this set (#33), which is also where the repo-wide AST guard
+    looks: any module outside contracts that defines a literal collection containing these
+    names fails the build. That guard exists because three subsystems independently
+    transcribed this list, and Gate 2B's copy omitted ``trajectory`` -- which let a planted
+    worked solution through.
 
-    Returned **unmodified**: this is the canonical set, nothing bolted on. Children of these
-    subtrees are handled positionally by :func:`assert_no_oracle_fields` (anything beneath a
-    privileged key is privileged), and detached subtrees by
-    :func:`_distinctive_nested_keys`. Keeping the three concerns apart is what stopped the
-    earlier version from carrying a hand-written union with the wrong parent in its comment.
-
-    Imported lazily, and that is a workaround rather than a preference: the constant lives in
-    a module whose import pulls in 624 modules and ~400 ms of the Neatlogs SDK, OpenTelemetry
-    and httpx, to read a frozenset of strings. ``import bench`` must stay light enough that
-    ``nl2vf report --help`` does not drag in an OTel exporter. The real fix is for the
-    constant to live somewhere importable without the workload runtime -- a leaf module, or
-    ``nl2vf.contracts`` under invariant 7 -- but both files are owned elsewhere, so this is
-    reported rather than done.
+    Previously imported from ``workloads.ops_sql_agent.episode`` and lazily, because reaching
+    it there cost 624 modules and ~400 ms of the Neatlogs SDK, OpenTelemetry and httpx to read
+    a frozenset of strings. **That justification is now obsolete and the laziness with it**:
+    measured from this module, importing the set from contracts costs **0 marginal modules and
+    0.00 ms**, because anything in bench already imports the contract surface. Importing is now
+    the cheap option as well as the correct one.
 
     This is a *detector*, not the policy. The policy is
     :data:`EPISODE_PROPAGATION_ALLOWLIST` -- an allowlist, which covers fields nobody has
     invented yet. This exists only so :func:`assert_no_oracle_fields` can say which field
     leaked rather than that something did.
     """
-    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
-
     return PRIVILEGED_MANIFEST_FIELDS
 
 

@@ -705,7 +705,7 @@ def test_the_oracle_detector_is_the_canonical_privileged_set() -> None:
     Pinning equality with the canonical set means bench cannot acquire that class of gap.
     """
     from bench.holdout import _oracle_bearing_fields
-    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
 
     detector = _oracle_bearing_fields()
     assert PRIVILEGED_MANIFEST_FIELDS <= detector, (
