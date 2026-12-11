@@ -375,3 +375,66 @@ def test_both_subsystem_spellings_with_different_values_is_an_error() -> None:
                 "counterevidence": "Something concrete that failed.",
             }
         )
+
+
+def test_the_compile_iteration_id_is_unique_per_run() -> None:
+    """``iteration_id`` declares itself "unique within the log"; the emitter broke that.
+
+    It was derived from (incident, attempt, status) alone, which collides on every re-run.
+    One id reached 31 occurrences on main, and those were **not** duplicate records: they
+    differed in ``details``, ``delta``, ``counterevidence`` and ``schema_version``. Thirty-one
+    genuinely different compile runs shared one key, so anything joining or deduplicating on
+    it either collapses 31 runs into 1 or counts 1 run 31 times, depending on direction.
+
+    The id now carries a short digest of the record's own content, excluding ``recorded_at``.
+    Content-derived rather than random or time-based, which buys both properties this test
+    pins: distinct runs get distinct ids, and re-emitting an identical record yields the same
+    id, so the key is reproducible from the data instead of from when it happened.
+    """
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from nl2vf.compiler.fixtures import FIXTURE_HOLDOUT_LOCK, ops_sql_incident_bundle
+    from nl2vf.compiler.pipeline import compile_incident
+    from nl2vf.compiler.plan import GradingProfile
+    from nl2vf.harness import load_harness_spec
+    from tests.conftest import REPO_ROOT
+
+    harness = load_harness_spec(REPO_ROOT / "harness_spec.yaml")
+    with tempfile.TemporaryDirectory() as scratch:
+        log = Path(scratch) / "iterations.jsonl"
+        out = Path(scratch) / "out"  # one output dir, so content differs only where intended
+        for _ in range(2):
+            compile_incident(
+                ops_sql_incident_bundle(),
+                harness=harness,
+                out_dir=out,
+                holdout_lock_path=FIXTURE_HOLDOUT_LOCK,
+                profile=GradingProfile.SHARED_WORKSPACE,
+                research_log=log,
+            )
+        compile_incident(
+            ops_sql_incident_bundle(),
+            harness=harness,
+            out_dir=out,
+            holdout_lock_path=FIXTURE_HOLDOUT_LOCK,
+            profile=GradingProfile.ISOLATED_CONTAINER,
+            research_log=log,
+        )
+        ids = [
+            json.loads(line)["iteration_id"]
+            for line in log.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+    assert len(ids) == 3, ids
+    assert ids[0] == ids[1], (
+        f"re-emitting an identical record produced a different id ({ids[0]} vs {ids[1]}), so "
+        f"the key is not reproducible from the data"
+    )
+    assert ids[2] != ids[0], (
+        f"a genuinely different run (isolated vs shared grading) reused the id {ids[0]} -- "
+        f"this is the collision that made 31 distinct runs indistinguishable"
+    )
+    assert all(len(i.rsplit("-", 1)[-1]) == 12 for i in ids), ids
