@@ -671,13 +671,37 @@ class NeatlogsSession:
                 f"trace {delivery.trace_id} cannot be checked for an observable clock: no MCP "
                 f"credential. Set {INGEST_KEY_ENV} in .env."
             )
-        try:
-            with _MCP_GATE:
-                spans = self._reader.iter_all_spans(delivery.trace_id)
-        except NeatlogsMCPError as exc:
+        # A rate limit is not an unrunnable check, and the difference matters here.
+        #
+        # `ClockNotObservableError` means "I could not tell", which is deliberately fatal: a
+        # check that silently degrades to False would record an agent finding where there was
+        # an infrastructure problem. But a 429 is transient, and treating it as unrunnable
+        # aborted a 450-episode emission at 44 rows. So the scan retries on a transient MCP
+        # error with the same exponential curve the readback uses, and only a genuinely
+        # exhausted budget is loud.
+        spans: list[dict[str, Any]] | None = None
+        last_error: NeatlogsMCPError | None = None
+        scan_attempts = max(1, self.readback_attempts)
+        for attempt in range(1, scan_attempts + 1):
+            try:
+                with _MCP_GATE:
+                    spans = self._reader.iter_all_spans(delivery.trace_id)
+                break
+            except NeatlogsMCPError as exc:
+                last_error = exc
+                if attempt == scan_attempts:
+                    break
+                throttled = "429" in str(exc)
+                self.readback_sleeper(
+                    self.readback_throttle_backoff_seconds * (2 ** (attempt - 1))
+                    if throttled
+                    else self.readback_backoff_seconds * attempt
+                )
+        if spans is None:
             raise ClockNotObservableError(
-                f"could not scan spans of trace {delivery.trace_id}: {exc}"
-            ) from exc
+                f"could not scan spans of trace {delivery.trace_id} in {scan_attempts} "
+                f"attempt(s): {last_error}"
+            ) from last_error
 
         read_spans = [
             span

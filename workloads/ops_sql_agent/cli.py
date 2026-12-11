@@ -26,6 +26,7 @@ from workloads.ops_sql_agent.episode import (
     EpisodeRunner,
     assert_pair_clock_coverage,
     preflight_clock_observable,
+    read_manifest,
 )
 from workloads.ops_sql_agent.instrumentation import (
     CLOCK_FIELD,
@@ -139,6 +140,16 @@ def run(
             ),
         ),
     ] = 1,
+    resume: Annotated[
+        bool,
+        typer.Option(
+            "--resume/--no-resume",
+            help=(
+                "Skip (scenario, seed) episodes already present in the manifest. Makes an "
+                "interrupted emission restartable without re-spending traces."
+            ),
+        ),
+    ] = False,
     use_emission_seeds: Annotated[
         bool,
         typer.Option(
@@ -274,6 +285,23 @@ def run(
         )
 
     plan = [(scenario, s) for scenario in selected for s in episode_seeds]
+
+    if resume and manifest.is_file():
+        # Skip episodes already recorded, so a restart does not re-pay for completed work.
+        #
+        # Worth having because an abort is not hypothetical here: Neatlogs loses ~6% of traces
+        # and its MCP endpoint rate-limits, so two emissions died partway and each restart
+        # from zero discarded ~44-123 already-verified episodes and the traces they cost. The
+        # manifest is append-only and episode content is deterministic, so skipping a recorded
+        # (scenario, seed) is sound -- the recorded row and its verified trace stay canonical.
+        done = {(row["scenario_name"], row["seed"]) for row in read_manifest(manifest)}
+        before = len(plan)
+        plan = [(sc, sd) for sc, sd in plan if (sc.name, sd) not in done]
+        typer.echo(
+            f"resume: {before - len(plan)} episode(s) already in {manifest}, "
+            f"{len(plan)} remaining"
+        )
+
     failures: list[str] = []
 
     def emit(item: tuple[Scenario, int]) -> tuple[Scenario, int, Any]:
