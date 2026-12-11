@@ -290,3 +290,65 @@ note on CI coverage: PR #26's green run (48735728702, started 07:22) installed
 because #27 landed at 07:25, three minutes later. The CI workflow triggers only on
 `pull_request`, never on pushes to main, so no CI run has exercised main on the
 release. Section 14 above and section 9 (the pre-pin scratch venv) are that evidence.
+
+== 15. what CI actually verifies: the real skip counts from GitHub Actions ==
+The question: PREFLIGHT section 12 said 28 "glue" tests skip in CI because they sat
+behind the optional `verifiers` extra. Answered from Actions runs, not this sandbox.
+
+$ gh run view 48737588636 --log | grep -E '\+ verifiers==|passed'
+   + verifiers==0.5.1
+  1545 passed, 29 skipped, 3 warnings in 247.00s
+  (base = main after a2adbab)
+
+$ gh run view 48737588636 --log | grep -oE 'SKIPPED \[[0-9]+\] [^:]+' | sort | uniq -c
+  24 tests/test_sandbox.py                        <- no user namespaces
+   4 tests/test_backend.py                        <- no user namespaces
+   1 tests/organic_code_agent/test_benchmark.py   <- checkout absent by design
+  => 29 total. ZERO skips for a missing `verifiers`.
+
+$ gh run view 48735728702 --log      # base PREDATES a2adbab
+   + verifiers==0.5.1.dev4 (from git+...@613f98a0...)
+  1528 passed, 29 skipped
+  same 24 / 4 / 1 split
+  => the coverage predates the dependency work in #27.
+
+$ git log --oneline -S 'default-groups' -- pyproject.toml
+  3d37747 Hermetic world compiler (Subsystem C) and anti-cheat reward stack (#7)
+$ git show a2adbab -- pyproject.toml   # what #27 actually did
+  -[tool.uv.sources] / -verifiers = { git = ... }
+  +comments; +"verifiers>=0.5.0,<0.6.0" (tightened the group's specifier)
+  => #7 added `default-groups = ["dev", "verifiers"]`. #27 removed the git pin. The
+     PEP 735 GROUP is what installs under a bare `uv sync --locked`; the optional
+     EXTRA never did. So the "unverified in CI" markers went stale at #7, not #27.
+
+per-test line, reproduced under simulated CI conditions (user_namespace=False),
+which matches CI's 24 + 4 exactly:
+$ PYTHONPATH=/tmp/pf9 pytest -q tests/test_sandbox.py tests/test_backend.py \
+      tests/test_harness_prompt_fidelity.py
+  46 passed, 28 skipped
+$ ... per file:
+  tests/test_harness_prompt_fidelity.py   15 passed,  0 skipped
+  tests/test_backend.py                   17 passed,  4 skipped
+  tests/test_sandbox.py                   14 passed, 24 skipped
+  tests/test_compiled_taskset_vf.py       21 passed,  0 skipped   (doc said 19)
+
+the 4 test_backend.py tests that still skip (all isolation-gated):
+  test_tmpfs_paths_without_filesystem_isolation_is_rejected
+  test_a_restrictive_policy_seals_the_runtime_and_wraps_argv
+  test_expose_refuses_while_sealed
+  test_active_network_reports_only_what_is_applied
+
+the ones that now RUN in CI, i.e. the section 12 guarantees that became checkable:
+  test_capability_flags_are_honest                  (honest-flag contract)
+  test_an_image_pinned_task_fails_loudly            (loud failure, image-pinned)
+  test_only_honourable_policies_are_accepted[x6]    (policy refusal)
+  test_a_concrete_allowlist_raises_instead_of_over_enforcing
+  test_a_blocklist_over_open_egress_raises
+  all 15 of tests/test_harness_prompt_fidelity.py   (byte-identical prompt)
+  all 21 of tests/test_compiled_taskset_vf.py       (real verifiers v1 taskset)
+
+$ pytest -q tests/test_backend.py tests/test_harness_prompt_fidelity.py
+  36 passed                          # on a host with user namespaces
+$ PYTHONPATH=/tmp/novf pytest -q tests/test_backend.py    # verifiers hidden
+  SKIPPED [1] tests/test_backend.py:45: needs `verifiers` installed: uv sync --locked
+  => the guards still fire correctly when verifiers really is absent.

@@ -18,7 +18,11 @@ import importlib.util
 import pytest
 
 HAS_VERIFIERS = importlib.util.find_spec("verifiers") is not None
-pytestmark = pytest.mark.skipif(not HAS_VERIFIERS, reason="needs the `verifiers` extra")
+
+NEEDS_VF = "needs `verifiers` installed: uv sync --locked (PREFLIGHT 12.9a)"
+"""Why a test skipped. `verifiers` installs under a bare sync since #7 put it in
+`[tool.uv] default-groups`, so in CI this reason should never appear."""
+pytestmark = pytest.mark.skipif(not HAS_VERIFIERS, reason=NEEDS_VF)
 
 if HAS_VERIFIERS:
     import verifiers.v1 as vf
