@@ -80,11 +80,13 @@ __all__ = [
     "RELIABLE_INCIDENT_SCENARIOS",
     "RETIRED_SEEDS",
     "SATURATED_SCENARIOS",
-    "SEEDS",
-    "SINGLE_SEED_MISREADS",
+    "EMISSION_SEEDS",
+    "EMITTED_SCENARIOS",
     "UNSTABLE_SCENARIOS",
     "WORKFLOW_NAME",
     "WORKLOAD",
+    "NotEmitted",
+    "NotEmittedError",
     "SingleSeedMisread",
     "assert_band_inputs_match_gate6",
     "assert_declared_bands_match_derivation",
@@ -93,6 +95,7 @@ __all__ = [
     "band_for",
     "band_inputs_path",
     "control_regression_scenarios",
+    "not_emitted_scenarios",
     "control_replay_eligible_scenarios",
     "families_by_id",
     "measured_per_seed",
@@ -110,15 +113,6 @@ the opaque key is the same one Workload 1's manifest carries."""
 
 BAND_INPUTS_RESOURCE = "corpus_v3_band_inputs.json"
 """Filename of Workload 1's committed band-inputs artefact, inside its package."""
-
-SCREEN_FUNNEL_RESOURCE = "corpus_v3_screen_funnel.json"
-"""Filename of Workload 1's committed pre-screen funnel, inside its package.
-
-Needed because the corpus is **pre-screened**: the scenario catalogue authors more scenarios
-than the corpus measures, and the screen's rejections are the only record of why. Without it
-every deliberate rejection is indistinguishable from a scenario that fell out silently -- and
-a scenario that falls out silently leaves the Incident Fix Rate denominator without any
-number changing name."""
 
 
 def _workload_resource(filename: str) -> Path:
@@ -147,20 +141,10 @@ def band_inputs_path() -> Path:
     return _workload_resource(BAND_INPUTS_RESOURCE)
 
 
-def screen_funnel_path() -> Path:
-    """The committed pre-screen funnel that accounts for every authored scenario."""
-    return _workload_resource(SCREEN_FUNNEL_RESOURCE)
-
-
 @lru_cache(maxsize=1)
 def _inputs() -> Mapping[str, Any]:
     """The parsed artefact. Cached because it is immutable committed data."""
     return json.loads(band_inputs_path().read_text(encoding="utf-8"))
-
-
-@lru_cache(maxsize=1)
-def _screen() -> Mapping[str, Any]:
-    return json.loads(screen_funnel_path().read_text(encoding="utf-8"))
 
 
 def _scenarios() -> Mapping[str, Any]:
@@ -182,18 +166,37 @@ def _require(name: str) -> Any:
     return inputs[name]
 
 
-SEEDS: tuple[int, ...] = tuple(_require("emission_seeds"))
+EMISSION_SEEDS: tuple[int, ...] = tuple(_require("emission_seeds"))
 """The distinct world/chaos seeds the corpus was **actually emitted under**.
 
+Named for its provenance rather than called ``SEEDS``, and that is the point rather than
+pedantry. The superseded module exposed a bare ``SEEDS`` whose value matched no corpus ever
+emitted; a reader had no reason to ask *which* seeds, because the name did not raise the
+question. The fourth instance of this subsystem's recurring defect was a FUNCTION whose name
+asserted provenance its body did not have (``measured_per_seed``, which reconstructed classes
+by index), so names here state where a value came from.
+
 Distinct because k counts distinct seeds: repeating one inflates the apparent evidence
-without adding any. Read from the artefact, because the previous hand-written tuple matched
-no emitted corpus at all."""
+without adding any."""
 
 PILOT_SEEDS: tuple[int, ...] = tuple(_require("pilot_seeds"))
-"""The pre-screen seeds. Disjoint from :data:`SEEDS` by construction -- screening a corpus on
-the seeds it will be measured on makes the screen and the measurement one experiment.
+"""The pre-screen seeds. Disjoint from :data:`EMISSION_SEEDS` by construction -- screening
+a corpus on the seeds it will be measured on makes the screen and the measurement one
+experiment.
 Workload 1 asserts the disjointness at import in ``prescreen.py``; it is also checkable here
 from the committed file, which is two independent places."""
+
+EMITTED_SCENARIOS: tuple[str, ...] = tuple(
+    sorted(name for name, row in _scenarios().items() if row.get("emitted"))
+)
+"""The scenarios that produced episodes, and therefore the only ones Gate 6 can band.
+
+The artefact describes the whole **catalogue**; this is the subset with evidence. The
+distinction is load-bearing rather than tidy: a non-emitted row carries ``seeds_passed: 0``
+alongside ``seeds_run: 0``, and ``seeds_passed == 0`` is exactly the RELIABLE_INCIDENT
+criterion. Iterating the catalogue instead of this tuple would silently report 14
+measurable-fix incidents that were never measured."""
+
 
 RETIRED_SEEDS: tuple[int, ...] = tuple(_inputs().get("retired_seeds", ()))
 """Seeds whose episodes are not in the current manifest. A corpus describing one of these
@@ -272,16 +275,75 @@ def assert_scenario_ids_match_the_artefact() -> None:
 # --------------------------------------------------------------------------------------
 
 
+class NotEmittedError(LookupError):
+    """Asked for episode evidence from a scenario that produced no episodes.
+
+    Raised rather than returning an empty mapping, because an empty result is the dangerous
+    answer here. A non-emitted row carries ``seeds_passed: 0`` **and** ``seeds_run: 0``, and
+    ``seeds_passed == 0`` is precisely the RELIABLE_INCIDENT criterion -- so a consumer that
+    reads the first field without the second turns 14 scenarios with NO EVIDENCE into 14
+    measurable-fix incidents and grows the Incident Fix Rate denominator by 14 without any
+    number changing name.
+
+    Zero-because-nothing-ran and zero-because-everything-failed are different facts. This
+    exception is how the corpus refuses to let them read alike.
+    """
+
+
+@dataclass(frozen=True)
+class NotEmitted:
+    """Why a catalogue scenario has no episodes. Absence with a reason attached.
+
+    "Do not band it, but do not treat it as missing either": a scenario the pre-screen
+    rejected is accounted for, and a scenario that simply vanished is a defect. Only a
+    recorded verdict tells the two apart.
+    """
+
+    scenario: str
+    role: str
+    verdict: str | None
+    """The pre-screen verdict, when this scenario was itself screened."""
+
+    twin_of: str | None
+    """The rejected chaos scenario this is the control for, when that is the reason.
+
+    A control whose chaos partner is gone has nothing left to be the control *for*, so it is
+    not emitted either. Read from the artefact's ``pairs_with`` rather than inferred from the
+    name.
+    """
+
+    def describe(self) -> str:
+        if self.verdict:
+            return f"{self.scenario}: not emitted -- pre-screen verdict {self.verdict}"
+        return (
+            f"{self.scenario}: not emitted -- control twin of {self.twin_of}, which the "
+            f"pre-screen rejected"
+        )
+
+
 def _row(scenario: str) -> Mapping[str, Any]:
     try:
         return _scenarios()[scenario]
     except KeyError:
         raise KeyError(
-            f"scenario {scenario!r} is not in the measured corpus "
-            f"{band_inputs_path().name}. Every scenario the workload emits must appear there "
-            f"or the Incident Fix Rate denominator silently omits it -- see "
-            f"assert_scenarios_match_workload()."
+            f"scenario {scenario!r} is not described in {band_inputs_path().name}. The "
+            f"artefact covers the whole catalogue, so an absent name means the catalogue and "
+            f"the corpus have drifted -- see assert_scenarios_match_workload()."
         ) from None
+
+
+def _emitted_row(scenario: str) -> Mapping[str, Any]:
+    """The row for a scenario that produced episodes, refusing one that did not."""
+    row = _row(scenario)
+    if not row.get("emitted"):
+        reason = not_emitted_scenarios().get(scenario)
+        raise NotEmittedError(
+            f"{scenario!r} was never emitted, so it has no per-seed evidence to read. "
+            f"{reason.describe() if reason else 'No verdict is on record'}. Its "
+            f"seeds_passed=0 is 'nothing ran', NOT 'the baseline failed all five' -- banding "
+            f"it would report a measurable-fix incident that was never measured."
+        )
+    return row
 
 
 def measured_per_seed(scenario: str) -> dict[int, TraceClass]:
@@ -292,19 +354,28 @@ def measured_per_seed(scenario: str) -> dict[int, TraceClass]:
     drift from the 2x2.
 
     The superseded implementation built these as ``TraceClass.classify(chaos=...,
-    agent_passed=index < passed)``, i.e. from the aggregate count. That is a *derivation
-    dressed as a measurement*: it reproduces the right total and the wrong history, and it is
-    wrong at every seed for all 11 scenarios in this corpus whose passes are interleaved.
+    agent_passed=index < passed)``, i.e. from the aggregate count -- "the first N seeds
+    passed". That is a *derivation dressed as a measurement*, and the function's NAME was
+    part of the defect: a reader calling ``measured_per_seed`` has no reason to check whether
+    anything was measured, and its docstring actively reassured them that "for every other
+    scenario all five seeds agree, so the assignment is unambiguous". That was true of the
+    corpus it was written against and false of the corpus it would be used on. Because
+    ``pass^k`` is invariant to the mis-attribution, nothing looked broken while every
+    seed-specific claim pointed at a seed that did not produce it -- wrong seeds for 11 of
+    the 45 emitted scenarios.
+
+    Raises :class:`NotEmittedError` for a scenario that produced no episodes, rather than
+    returning an empty mapping.
     """
-    row = _row(scenario)
+    row = _emitted_row(scenario)
     classes = row["trace_classes"]
-    missing = [seed for seed in SEEDS if str(seed) not in classes]
+    missing = [seed for seed in EMISSION_SEEDS if str(seed) not in classes]
     if missing:
         raise AssertionError(
-            f"{scenario!r} has no recorded class for seeds {missing}; the artefact claims "
-            f"k={row.get('seeds_run')} but does not carry every emission seed"
+            f"{scenario!r} is marked emitted but carries no recorded class for seeds "
+            f"{missing}; the artefact claims seeds_run={row.get('seeds_run')}"
         )
-    return {seed: TraceClass(classes[str(seed)]) for seed in SEEDS}
+    return {seed: TraceClass(classes[str(seed)]) for seed in EMISSION_SEEDS}
 
 
 def per_seed_by_id() -> dict[str, dict[int, TraceClass]]:
@@ -313,7 +384,7 @@ def per_seed_by_id() -> dict[str, dict[int, TraceClass]]:
     ``build_band_report`` takes ``per_seed`` so a band verdict stays auditable down to the
     episode. Re-keying here rather than at each call site keeps one mapping.
     """
-    return {scenario_id_for(name): measured_per_seed(name) for name in _scenarios()}
+    return {scenario_id_for(name): measured_per_seed(name) for name in EMITTED_SCENARIOS}
 
 
 def summary_for(
@@ -330,7 +401,7 @@ def summary_for(
     insufficient evidence rather than as a weak verdict.
     """
     per_seed = measured_per_seed(scenario)
-    seeds = tuple(only_seeds) if only_seeds is not None else SEEDS
+    seeds = tuple(only_seeds) if only_seeds is not None else EMISSION_SEEDS
     return ScenarioBaselineSummary.from_classes(
         scenario_id=scenario_id_for(scenario),
         baseline_agent=baseline_agent or BASELINE_AGENT,
@@ -348,7 +419,7 @@ def measured_summaries(*, baseline_agent: str | None = None) -> tuple[ScenarioBa
     rather than reconstructed, so neither can disagree with the run.
     """
     return tuple(
-        summary_for(scenario, baseline_agent=baseline_agent) for scenario in sorted(_scenarios())
+        summary_for(scenario, baseline_agent=baseline_agent) for scenario in EMITTED_SCENARIOS
     )
 
 
@@ -378,7 +449,7 @@ _DECLARED_BAND_KEYS: Mapping[Band, str] = MappingProxyType(
 
 def _derived_bands() -> dict[Band, tuple[str, ...]]:
     out: dict[Band, list[str]] = {band: [] for band in Band}
-    for scenario in sorted(_scenarios()):
+    for scenario in EMITTED_SCENARIOS:
         out[band_for(scenario)].append(scenario)
     return {band: tuple(names) for band, names in out.items()}
 
@@ -423,10 +494,13 @@ Denominator membership here is a human methodology decision (§9.25); the defaul
 refuses to decide."""
 
 CONTROL_SCENARIOS: tuple[str, ...] = tuple(
-    sorted(name for name, row in _scenarios().items() if row.get("role") == "control")
+    name for name in EMITTED_SCENARIOS if _scenarios()[name].get("role") == "control"
 )
-"""The control scenarios: no chaos injected. **Not** "all passed" -- see
-:func:`control_regression_scenarios`."""
+"""The **emitted** control scenarios: no chaos injected, and episodes on record.
+
+Emitted only, because a control whose chaos twin the pre-screen rejected produced no
+episodes either -- there is nothing to replay and nothing to retain. **Not** "all passed":
+see :func:`control_regression_scenarios`."""
 
 FAMILIES: Mapping[str, str] = MappingProxyType(dict(_inputs().get("FAMILIES", {})))
 """Failure-mode family per scenario, as the artefact declares it.
@@ -532,7 +606,7 @@ def _band_if_every_seed_read_like(scenario: str, observed: TraceClass) -> Band:
             scenario_id=scenario_id_for(scenario),
             baseline_agent=BASELINE_AGENT,
             classes=[observed] * K,
-            seeds=SEEDS,
+            seeds=EMISSION_SEEDS,
             workload=WORKLOAD,
         )
     )
@@ -554,7 +628,7 @@ def single_seed_misreads() -> tuple[SingleSeedMisread, ...]:
     scenarios, in both directions, from one rollout each.
     """
     out: list[SingleSeedMisread] = []
-    for scenario in sorted(_scenarios()):
+    for scenario in EMITTED_SCENARIOS:
         true_band = band_for(scenario)
         summary = summary_for(scenario)
         for seed, observed in measured_per_seed(scenario).items():
@@ -574,19 +648,13 @@ def single_seed_misreads() -> tuple[SingleSeedMisread, ...]:
     return tuple(out)
 
 
-def _group_misreads() -> Mapping[str, tuple[SingleSeedMisread, ...]]:
-    grouped: dict[str, list[SingleSeedMisread]] = {}
-    for item in single_seed_misreads():
-        grouped.setdefault(item.scenario, []).append(item)
-    return MappingProxyType({name: tuple(items) for name, items in grouped.items()})
-
-
-SINGLE_SEED_MISREADS: Mapping[str, tuple[SingleSeedMisread, ...]] = _group_misreads()
-"""Scenario -> its misreading seeds. Derived from :func:`single_seed_misreads`.
-
-Grouped in one pass because the obvious nested comprehension re-derives the whole corpus once
-per scenario. The module's own import cost is ~11ms either way, so this is tidiness rather
-than a fix for a measured problem."""
+# :data:`SINGLE_SEED_MISREADS` is deliberately GONE, along with the index reconstruction it
+# depended on. It was a claim about seed 20261213 -- in the retired v2 block and absent from
+# v3 entirely -- keyed off a seed tuple that matched no corpus ever emitted, and its only
+# guard compared it against this module's own band table. Two records of the same fiction
+# agreeing is not evidence. :func:`single_seed_misreads` replaces it by MEASURING the hazard
+# from the recorded episodes, and is a function rather than a constant so there is no cached
+# value whose provenance a reader has to reconstruct.
 
 
 # --------------------------------------------------------------------------------------
@@ -603,10 +671,10 @@ def assert_band_inputs_match_gate6(*, seeds: Sequence[int], baseline_agent: str,
     the message says which one moved, because "the corpus does not match" sends a reader to
     the wrong file.
     """
-    if tuple(seeds) != SEEDS:
+    if tuple(seeds) != EMISSION_SEEDS:
         raise AssertionError(
             f"seeds mismatch: Gate 6 was given {tuple(seeds)} but the corpus was emitted "
-            f"under {SEEDS}. A summary built on seeds that were never emitted passes every "
+            f"under {EMISSION_SEEDS}. A summary built on seeds never emitted passes every "
             f"shape check and describes nothing."
         )
     if baseline_agent != BASELINE_AGENT:
@@ -625,75 +693,106 @@ def assert_band_inputs_match_gate6(*, seeds: Sequence[int], baseline_agent: str,
 def screen_rejections() -> Mapping[str, str]:
     """Scenario -> the pre-screen verdict that removed it, for every rejected scenario.
 
-    The corpus is pre-screened, so the catalogue authors more scenarios than the corpus
-    measures. This is the record of which absences were *decided*.
+    Read from the band-inputs artefact's own ``screen_verdict``, which now covers the whole
+    catalogue. The previous version parsed a second committed file, the screen funnel; one
+    artefact that describes every scenario is strictly better than two that have to agree.
+
+    These verdicts are measured on the **pilot** seeds and are NOT the same judgement as
+    Gate 6's saturated band, which is measured on the emission seeds. On this corpus the two
+    sets are disjoint -- see :func:`assert_screen_and_band_are_distinct`.
     """
     return MappingProxyType(
         {
-            row["scenario_name"]: row["verdict"]
-            for row in _screen().get("results", ())
-            if str(row.get("verdict", "")).startswith("rejected")
+            name: row["screen_verdict"]
+            for name, row in _scenarios().items()
+            if str(row.get("screen_verdict") or "").startswith("rejected")
         }
     )
 
 
-def assert_scenarios_match_workload(
-    names: Sequence[str] | None = None,
-    *,
-    pairs: Mapping[str, str | None] | None = None,
-) -> None:
-    """Raise unless every scenario the catalogue authors is **accounted for**.
+@lru_cache(maxsize=1)
+def not_emitted_scenarios() -> Mapping[str, NotEmitted]:
+    """Catalogue scenario -> why it has no episodes, for every scenario that has none.
+
+    Absence with a reason attached. Every entry is either a scenario the pre-screen rejected
+    on record, or the control twin of one -- read from the artefact's ``screen_verdict`` and
+    ``pairs_with`` rather than inferred. An earlier version of this module reconstructed the
+    same facts from the screen funnel plus the catalogue's pairing, which worked but put a
+    second derivation of "why is this scenario absent" in the consumer; the artefact now
+    states it, so the consumer reads.
+    """
+    out: dict[str, NotEmitted] = {}
+    for name in sorted(_scenarios()):
+        row = _scenarios()[name]
+        if row.get("emitted"):
+            continue
+        verdict = row.get("screen_verdict")
+        twin = row.get("pairs_with")
+        twin_rejected = (
+            twin
+            if verdict is None
+            and twin
+            and str(_scenarios().get(twin, {}).get("screen_verdict") or "").startswith("rejected")
+            else None
+        )
+        out[name] = NotEmitted(
+            scenario=name, role=row.get("role", ""), verdict=verdict, twin_of=twin_rejected
+        )
+    return MappingProxyType(out)
+
+
+def assert_screen_and_band_are_distinct() -> None:
+    """The pre-screen's saturation rejections and Gate 6's saturated band must not be fused.
+
+    They are the same question asked at different seeds, and on this corpus they disagree
+    completely: the screen rejected 7 chaos scenarios as saturated on 3 pilot seeds, a
+    different 5 saturate on the 5 emission seeds, and the overlap is zero. Conflating them
+    would put pilot-seed rejections -- which produced no episodes at all -- into the
+    regression class that is retained as chaos-resilience checks, and into the funnel.
+    """
+    overlap = sorted(set(screen_rejections()) & set(SATURATED_SCENARIOS))
+    if overlap:
+        raise AssertionError(
+            f"{overlap} are both pre-screen saturation rejections and members of Gate 6's "
+            f"saturated band. A pilot-seed rejection produced no episodes, so it cannot also "
+            f"be an emission-seed saturation verdict; one of the two readings is wrong."
+        )
+
+
+def assert_scenarios_match_workload(names: Sequence[str] | None = None) -> None:
+    """Raise unless the artefact describes exactly the scenarios the catalogue authors.
 
     Called by tests rather than at import, so importing this module never requires the
     workload's scenario package.
 
-    This is no longer an equality check, because equality is the wrong question for a
-    pre-screened corpus and asserting it would be a false alarm by construction: the v3
-    catalogue authors 104 scenarios and the measured corpus holds 90. Demanding equality would
-    leave exactly two options -- weaken the check, or re-add scenarios the screen deliberately
-    rejected -- and both are worse than asking the right question.
+    This is plain equality again, and that is an improvement rather than a relaxation. The
+    artefact used to describe only the 90 EMITTED scenarios while this check validated
+    against the 104-scenario CATALOGUE, so I accounted for the 14 absences by reading the
+    screen funnel and following the catalogue's ``pairs_with`` -- a second derivation of
+    "why is this absent", living in the consumer, which is the shape this subsystem keeps
+    getting wrong. The artefact now covers the catalogue and marks each row ``emitted``, so
+    the question splits cleanly: this function asks whether the two sets of NAMES agree, and
+    :data:`EMITTED_SCENARIOS` answers which of them have evidence.
 
-    The right question is whether every absence was **decided**. An absence is accounted for
-    when the scenario is either:
-
-    * measured in the band inputs, or
-    * rejected by the pre-screen, with the verdict on record, or
-    * the control twin of a rejected chaos scenario -- a control whose chaos partner is gone
-      has nothing left to be the control *for*.
-
-    Anything else is a silent drop, which is the hazard this function has always existed to
-    catch: an unclassified scenario leaves every band and the Incident Fix Rate denominator
-    without any number changing name.
+    A scenario the catalogue authors but the artefact omits would drop out of every band and
+    out of the Incident Fix Rate denominator without any number changing name.
     """
     if names is None:
         from workloads.ops_sql_agent.scenarios import SCENARIOS
 
         names = [scenario.name for scenario in SCENARIOS]
-        if pairs is None:
-            pairs = {scenario.name: getattr(scenario, "pairs_with", None) for scenario in SCENARIOS}
-    pairs = pairs or {}
-
-    measured = set(_scenarios())
-    rejected = set(screen_rejections())
-    # A control is explained by its partner's rejection, in whichever direction the
-    # catalogue records the pairing.
-    orphaned_controls = {
-        name
-        for name in names
-        if pairs.get(name) in rejected or any(pairs.get(other) == name for other in rejected)
-    }
-    accounted = measured | rejected | orphaned_controls
-
-    unaccounted = sorted(set(names) - accounted)
-    stale = sorted(measured - set(names))
-    if unaccounted or stale:
+    described = set(_scenarios())
+    authored = set(names)
+    undescribed = sorted(authored - described)
+    stale = sorted(described - authored)
+    if undescribed or stale:
         raise AssertionError(
             f"the Gate 6 corpus and the workload's scenario catalogue have drifted apart. "
-            f"Authored by the workload but neither measured nor rejected on record: "
-            f"{unaccounted}. Measured here but no longer authored: {stale}. The first list "
-            f"is the dangerous one: a scenario that is absent without a recorded verdict "
-            f"drops out of every band and out of the Incident Fix Rate denominator without "
-            f"any number changing name."
+            f"Authored by the workload but not described in the artefact: {undescribed}. "
+            f"Described but no longer authored: {stale}. The first list is the dangerous "
+            f"one: a scenario absent from the artefact entirely has neither evidence nor a "
+            f"recorded reason, so it leaves every band and the Incident Fix Rate denominator "
+            f"without any number changing name."
         )
 
 

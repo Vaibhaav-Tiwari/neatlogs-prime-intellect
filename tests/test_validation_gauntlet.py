@@ -1279,7 +1279,7 @@ def test_a_real_run_records_the_corpus_provenance_and_refuses_a_mixed_one(
     """
     from nl2vf.validation.corpus import (
         BASELINE_AGENT,
-        SEEDS,
+        EMISSION_SEEDS,
         K,
         families_by_id,
         measured_summaries,
@@ -1299,10 +1299,10 @@ def test_a_real_run_records_the_corpus_provenance_and_refuses_a_mixed_one(
     )
     assert result.corpus_baseline_agent == BASELINE_AGENT
     assert result.corpus_k == K
-    assert tuple(result.corpus_seeds) == SEEDS
-    assert any(BASELINE_AGENT in note and str(SEEDS[0]) in note for note in result.notes), (
-        "the run must SAY what it measured; provenance in a docstring is not provenance"
-    )
+    assert tuple(result.corpus_seeds) == EMISSION_SEEDS
+    assert any(
+        BASELINE_AGENT in note and str(EMISSION_SEEDS[0]) in note for note in result.notes
+    ), "the run must SAY what it measured; provenance in a docstring is not provenance"
 
     # And a corpus spanning two baselines must stop the run rather than average them. It is
     # re-raised past the broad gate handler for the same reason the holdout errors are: an

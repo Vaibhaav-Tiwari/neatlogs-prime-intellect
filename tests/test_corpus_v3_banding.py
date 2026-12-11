@@ -33,6 +33,13 @@ BAND_INPUTS = (
 PASSING_CLASSES = frozenset({TraceClass.CONTROL_PASS, TraceClass.CHAOS_SURVIVED})
 
 
+def _emitted(inputs: dict) -> dict:
+    """The rows with episodes. The artefact describes the whole catalogue, and a row with
+    ``emitted: false`` carries an empty ``trace_classes`` -- so any test that reads per-seed
+    evidence must restrict to these or it is asserting about scenarios that never ran."""
+    return {n: r for n, r in inputs["scenarios"].items() if r.get("emitted")}
+
+
 @pytest.fixture(scope="module")
 def inputs() -> dict:
     """The committed artefact, read as JSON with no help from the module under test."""
@@ -60,13 +67,13 @@ def test_the_band_inputs_file_is_committed_and_self_describing(inputs: dict) -> 
 
 
 def test_the_corpus_seeds_are_the_seeds_that_were_actually_emitted(inputs: dict) -> None:
-    """The defect that was MERGED on main: ``SEEDS`` matched no corpus ever emitted.
+    """The defect that was MERGED on main: ``EMISSION_SEEDS`` matched no corpus ever emitted.
 
     Not stale -- never correct. ``(20261209..13)`` is not v3's emission set, is not v2's, and
     is not the pilot set. It passed every validator in the project.
     """
-    assert tuple(C.SEEDS) == tuple(inputs["emission_seeds"]), (
-        f"corpus.SEEDS={tuple(C.SEEDS)} but the emitted corpus used "
+    assert tuple(C.EMISSION_SEEDS) == tuple(inputs["emission_seeds"]), (
+        f"corpus.EMISSION_SEEDS={tuple(C.EMISSION_SEEDS)} but the emitted corpus used "
         f"{tuple(inputs['emission_seeds'])}. A seed tuple that corresponds to no run is "
         f"semantically empty however well formed it is."
     )
@@ -74,14 +81,14 @@ def test_the_corpus_seeds_are_the_seeds_that_were_actually_emitted(inputs: dict)
 
 def test_the_corpus_baseline_agent_and_k_come_from_the_file(inputs: dict) -> None:
     assert C.BASELINE_AGENT == inputs["baseline_agent"]
-    assert C.K == inputs["k"] == len(C.SEEDS)
+    assert C.K == inputs["k"] == len(C.EMISSION_SEEDS)
 
 
 def test_the_corpus_does_not_describe_retired_seeds(inputs: dict) -> None:
     """The superseded table's seeds overlap the RETIRED set, which is the tell."""
     retired = set(inputs.get("retired_seeds", ()))
-    assert set(C.SEEDS).isdisjoint(retired), (
-        f"corpus.SEEDS overlaps the retired seeds {sorted(retired)}; a retired seed's "
+    assert set(C.EMISSION_SEEDS).isdisjoint(retired), (
+        f"corpus.EMISSION_SEEDS overlaps the retired seeds {sorted(retired)}; a retired seed's "
         f"episodes are not in the manifest Gate 6 joins against"
     )
 
@@ -134,7 +141,7 @@ def test_at_least_one_scenario_has_a_non_prefix_pass_pattern(inputs: dict) -> No
     seeds = inputs["emission_seeds"]
     interleaved = [
         name
-        for name, row in inputs["scenarios"].items()
+        for name, row in _emitted(inputs).items()
         if (p := _pass_pattern(row, seeds)) != sorted(p, reverse=True)
     ]
     assert len(interleaved) >= 5, (
@@ -154,7 +161,7 @@ def test_per_seed_classes_are_read_from_the_file_not_derived_from_the_count(
     """
     seeds = inputs["emission_seeds"]
     wrong: list[str] = []
-    for name, row in inputs["scenarios"].items():
+    for name, row in _emitted(inputs).items():
         got = C.measured_per_seed(name)
         want = {s: TraceClass(row["trace_classes"][str(s)]) for s in seeds}
         if got != want:
@@ -212,7 +219,7 @@ def test_classify_band_remains_the_single_derivation_and_matches_the_files_lists
     detail. Both ends now enforce it.
     """
     derived: dict[Band, set[str]] = {band: set() for band in Band}
-    for name in inputs["scenarios"]:
+    for name in _emitted(inputs):
         derived[C.band_for(name)].add(name)
 
     assert derived[Band.RELIABLE_INCIDENT] == set(inputs["RELIABLE_INCIDENT_SCENARIOS"])
@@ -315,7 +322,9 @@ def test_control_replay_floor_is_measured_against_control_passes_only(inputs: di
     """
     eligible = C.control_replay_eligible_scenarios()
     regressing = set(C.control_regression_scenarios())
-    controls = {n for n, r in inputs["scenarios"].items() if r["role"] == "control"}
+    # Emitted controls only: a control whose chaos twin the screen rejected produced no
+    # episodes, so there is no replay to hold to 1.0 and nothing to retain.
+    controls = {n for n, r in _emitted(inputs).items() if r["role"] == "control"}
     assert set(eligible) == controls - regressing
     assert regressing.isdisjoint(eligible), (
         "a scenario that regressed on some seed must not be in the exact-1.0 replay "
@@ -420,13 +429,13 @@ def test_the_gauntlet_refuses_summaries_that_are_not_one_experiment() -> None:
     baseline, k, seeds = summaries_provenance(good)
     assert baseline == C.BASELINE_AGENT
     assert k == C.K
-    assert seeds == C.SEEDS
+    assert seeds == C.EMISSION_SEEDS
 
     mixed_baseline = (*good[:3], *C.measured_summaries(baseline_agent="some-other-model")[3:])
     with pytest.raises(CorpusProvenanceError, match="baseline"):
         summaries_provenance(mixed_baseline)
 
-    thin = C.summary_for(next(iter(inputs_k1())), only_seeds=C.SEEDS[:2])
+    thin = C.summary_for(next(iter(inputs_k1())), only_seeds=C.EMISSION_SEEDS[:2])
     with pytest.raises(CorpusProvenanceError, match="k|seeds"):
         summaries_provenance((*good[:3], thin))
 
@@ -462,7 +471,7 @@ def test_the_artefact_is_reached_through_the_package_not_a_relative_path_walk() 
     import workloads.ops_sql_agent as pkg
 
     package_dir = Path(pkg.__file__).resolve().parent
-    for path in (C.band_inputs_path(), C.screen_funnel_path()):
+    for path in (C.band_inputs_path(),):
         assert path.resolve().parent == package_dir, (
             f"{path} is not inside the workloads.ops_sql_agent package, so it will not be "
             f"found from an installed wheel"
@@ -520,3 +529,140 @@ def test_the_scenario_id_provenance_check_rejects_a_divergent_derivation(
     monkeypatch.setattr(C, "scenario_id_for", lambda name: "scn_" + "0" * 16)
     with pytest.raises(AssertionError, match="disagrees with the artefact"):
         C.assert_scenario_ids_match_the_artefact()
+
+
+# ======================================================================================
+# The whole catalogue: 104 described, 90 emitted, 14 rejected at screen
+# ======================================================================================
+
+
+def test_the_artefact_now_describes_the_whole_catalogue(inputs: dict) -> None:
+    """104 scenarios described, with emitted true/false stated per scenario.
+
+    Before this, the artefact described only the 90 EMITTED scenarios while
+    ``assert_scenarios_match_workload`` validated against the 104-scenario catalogue, so the
+    14 screened-out scenarios had no row to read. I worked around it by inferring them from
+    the screen funnel plus the catalogue's ``pairs_with``; stating it in the artefact is the
+    same restate-vs-import choice one level up, and it removes my inference.
+    """
+    sc = inputs["scenarios"]
+    assert len(sc) == 104
+    emitted = {n for n, r in sc.items() if r.get("emitted")}
+    assert len(emitted) == 90
+    assert len(sc) - len(emitted) == 14
+
+
+def test_a_scenario_that_was_never_emitted_does_not_band_as_a_reliable_incident(
+    inputs: dict,
+) -> None:
+    """The trap in the new shape, and it is the family's own shape.
+
+    A non-emitted row carries ``seeds_passed: 0`` **and** ``seeds_run: 0``. Read naively that
+    is "the baseline passed 0 of 5", which is precisely the RELIABLE_INCIDENT criterion -- so
+    a consumer that reads ``seeds_passed`` without reading ``seeds_run`` turns 14 scenarios
+    with NO EVIDENCE into 14 measurable-fix incidents, and the Incident Fix Rate denominator
+    grows by 14 without any number changing name.
+
+    Zero-because-nothing-ran and zero-because-everything-failed are different facts. This
+    asserts the corpus never confuses them.
+    """
+    never = [n for n, r in inputs["scenarios"].items() if not r.get("emitted")]
+    assert never, "no un-emitted scenarios; this test is vacuous"
+
+    for name in never:
+        assert inputs["scenarios"][name]["seeds_passed"] == 0
+        assert inputs["scenarios"][name]["seeds_run"] == 0
+        assert name not in C.RELIABLE_INCIDENT_SCENARIOS, (
+            f"{name} was never emitted and must not read as a 0/5 reliable incident"
+        )
+        assert name not in C.SATURATED_SCENARIOS
+        assert name not in C.UNSTABLE_SCENARIOS
+        # And asking for its band must REFUSE rather than answer from absence.
+        with pytest.raises(C.NotEmittedError, match="never emitted"):
+            C.band_for(name)
+        with pytest.raises(C.NotEmittedError, match="never emitted"):
+            C.measured_per_seed(name)
+
+
+def test_the_un_emitted_scenarios_are_accounted_for_not_missing(inputs: dict) -> None:
+    """ "Do not band them, but do not treat them as missing either."
+
+    Each one is either rejected by the screen on record, or the control twin of a scenario
+    that was. The corpus reports the reason rather than the absence.
+    """
+    accounted = C.not_emitted_scenarios()
+    never = {n for n, r in inputs["scenarios"].items() if not r.get("emitted")}
+    assert set(accounted) == never
+
+    for name, reason in accounted.items():
+        assert reason.verdict == "rejected_saturated" or reason.twin_of is not None, (
+            f"{name} is absent for no recorded reason"
+        )
+        if reason.twin_of is not None:
+            assert inputs["scenarios"][reason.twin_of]["screen_verdict"] == ("rejected_saturated")
+
+    # 7 rejected chaos scenarios, 7 control twins -- stated, not inferred.
+    rejected = [r for r in accounted.values() if r.verdict == "rejected_saturated"]
+    twins = [r for r in accounted.values() if r.twin_of is not None]
+    assert len(rejected) == 7
+    assert len(twins) == 7
+
+
+def test_the_screen_rejections_and_the_saturated_band_are_never_conflated(
+    inputs: dict,
+) -> None:
+    """Two different measurements at two different seed sets. Conflating them corrupts both.
+
+    The screen rejected 7 chaos scenarios as saturated on 3 PILOT seeds. A different 5 of the
+    45 kept scenarios saturate on the 5 EMISSION seeds, and those 5 are the
+    ``kept_regression`` class. The overlap is zero. Folding them together would put
+    pilot-seed rejections into the regression class -- which is retained as chaos-resilience
+    regression checks -- and into the funnel, double-counting 7 scenarios that produced no
+    episodes at all.
+    """
+    rejected = {
+        n for n, r in inputs["scenarios"].items() if r.get("screen_verdict") == "rejected_saturated"
+    }
+    kept_regression = {
+        n for n, r in inputs["scenarios"].items() if r.get("screen_verdict") == "kept_regression"
+    }
+    saturated = set(C.SATURATED_SCENARIOS)
+
+    assert len(rejected) == 7
+    assert kept_regression == saturated, (
+        "the emission-seed saturated band IS the kept_regression class"
+    )
+    assert not (rejected & saturated), (
+        "a pilot-seed rejection is not an emission-seed saturation verdict"
+    )
+    assert not (set(C.screen_rejections()) & saturated)
+
+
+def test_every_catalogue_scenario_is_described_so_the_check_is_plain_equality(
+    inputs: dict,
+) -> None:
+    """The artefact covers the catalogue, so the cross-check needs no inference at all.
+
+    My previous version reconstructed the 14 absences from the screen funnel plus
+    ``pairs_with``. That worked, but it was a second derivation of "why is this scenario
+    absent" living in the consumer -- the exact shape this subsystem keeps getting wrong.
+    """
+    C.assert_scenarios_match_workload()
+    assert set(C.scenario_names().values()) == set(inputs["scenarios"])
+    catalogue = inputs["catalogue_scenarios"]
+    # The key may be a count or a list depending on the emitter; accept either, but assert
+    # the thing that matters -- that the artefact's scenario set IS the catalogue.
+    if isinstance(catalogue, int):
+        assert len(inputs["scenarios"]) == catalogue
+    else:
+        assert set(C.scenario_names().values()) == set(catalogue)
+
+
+def test_measured_summaries_covers_the_emitted_scenarios_only(inputs: dict) -> None:
+    """A summary over zero episodes is not a summary; k >= 1 is a contract requirement."""
+    summaries = C.measured_summaries()
+    emitted = {n for n, r in inputs["scenarios"].items() if r.get("emitted")}
+    assert len(summaries) == len(emitted) == 90
+    assert all(s.k == C.K for s in summaries)
+    ids = {s.scenario_id for s in summaries}
+    assert ids == {C.scenario_id_for(n) for n in emitted}

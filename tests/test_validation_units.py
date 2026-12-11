@@ -37,10 +37,10 @@ from nl2vf.validation.calibration import (
 from nl2vf.validation.corpus import (
     BASELINE_AGENT,
     CONTROL_SCENARIOS,
+    EMISSION_SEEDS,
     FAMILIES,
     RELIABLE_INCIDENT_SCENARIOS,
     SATURATED_SCENARIOS,
-    SEEDS,
     UNSTABLE_SCENARIOS,
     assert_scenarios_match_workload,
     families_by_id,
@@ -522,10 +522,10 @@ def test_every_scenario_carries_k_episodes_at_the_seeds_that_were_emitted() -> N
     """
     summaries = measured_summaries()
     assert summaries, "an empty corpus makes every band assertion below vacuous"
-    assert sum(summary.k for summary in summaries) == len(summaries) * len(SEEDS)
-    assert all(summary.k == len(SEEDS) for summary in summaries)
+    assert sum(summary.k for summary in summaries) == len(summaries) * len(EMISSION_SEEDS)
+    assert all(summary.k == len(EMISSION_SEEDS) for summary in summaries)
     assert all(summary.baseline_agent == BASELINE_AGENT for summary in summaries)
-    assert all(sorted(summary.seeds) == sorted(SEEDS) for summary in summaries)
+    assert all(sorted(summary.seeds) == sorted(EMISSION_SEEDS) for summary in summaries)
 
 
 def test_the_corpus_resolves_into_the_three_measured_bands() -> None:
@@ -585,7 +585,7 @@ def test_the_single_seed_misreads_are_measured_from_the_recorded_episodes() -> N
     for item in misreads:
         recorded = measured_per_seed(item.scenario)
         assert item.observed is recorded[item.seed], item.scenario
-        assert item.seed in SEEDS, f"{item.scenario} pins a seed that was never emitted"
+        assert item.seed in EMISSION_SEEDS, f"{item.scenario} pins a seed that was never emitted"
         assert item.implied_band is not item.true_band
         assert sum(1 for cls in recorded.values() if cls.agent_passed) == item.passed
 
@@ -597,12 +597,12 @@ def test_the_single_seed_misreads_are_measured_from_the_recorded_episodes() -> N
     # And a k=1 aggregate yields no verdict at all, which is the guard that makes the
     # threshold load-bearing rather than advisory.
     scenario = next(iter(UNSTABLE_SCENARIOS))
-    one_seed = measured_per_seed(scenario)[SEEDS[0]]
+    one_seed = measured_per_seed(scenario)[EMISSION_SEEDS[0]]
     thin = ScenarioBaselineSummary.from_classes(
         scenario_id=_sid(scenario),
         baseline_agent=BASELINE_AGENT,
         classes=[one_seed],
-        seeds=[SEEDS[0]],
+        seeds=[EMISSION_SEEDS[0]],
     )
     assert thin.saturation_candidate is None
     assert classify_band(thin) is Band.INSUFFICIENT_EVIDENCE
@@ -650,7 +650,11 @@ def test_the_corpus_never_stamps_a_band_onto_a_scenario() -> None:
 
     # And any band the module reports must be classify_band's answer, for every scenario --
     # not a cached, pre-stamped or independently computed one.
-    for name in corpus.scenario_names().values():
+    # Emitted scenarios only: the artefact describes the whole catalogue, and asking for
+    # the band of a scenario that produced no episodes correctly RAISES rather than
+    # answering from absence -- which is itself the behaviour asserted in
+    # tests/test_corpus_v3_banding.py.
+    for name in corpus.EMITTED_SCENARIOS:
         assert corpus.band_for(name) is classify_band(corpus.summary_for(name)), name
 
 
@@ -888,9 +892,9 @@ def test_human_facing_text_still_names_the_scenario_readably() -> None:
     # the corpus so the assertion covers the whole band rather than the three scenarios that
     # happened to be interesting when this test was written.
     for name in SATURATED_SCENARIOS:
-        assert f"{name} {len(SEEDS)}/{len(SEEDS)}" in described, name
+        assert f"{name} {len(EMISSION_SEEDS)}/{len(EMISSION_SEEDS)}" in described, name
     for name, passed in UNSTABLE_SCENARIOS.items():
-        assert f"{name} {passed}/{len(SEEDS)}" in described, name
+        assert f"{name} {passed}/{len(EMISSION_SEEDS)}" in described, name
     assert "scn_" not in described, "human text must not fall back to opaque ids here"
 
 
