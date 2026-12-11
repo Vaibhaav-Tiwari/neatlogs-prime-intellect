@@ -1,0 +1,55 @@
+Neatlogs span-kind ground truth -- measured 2026-12-10 against neatlogs 1.4.32
+(the same SDK version as the original section 6.1 probe; that probe read the
+ @neatlogs.span docstring rather than the decorator's validation set, which is
+ why it under-reported. Corrected here.)
+
+=== 1. The decorator's own validation set (neatlogs/decorators/orchestration.py:310-336) ===
+    # Validate kind
+    valid_kinds = {
+        "WORKFLOW",
+        "AGENT",
+        "CHAIN",
+        "TOOL",
+        "RETRIEVER",
+        "RERANKER",
+        "VECTOR_STORE",
+        "EMBEDDING",
+        "GUARDRAIL",
+        "EVALUATOR",
+        "MEMORY",
+        "MCP_TOOL",
+    }
+    replayable_kinds = {
+        "TOOL",
+        "MCP_TOOL",
+        "RETRIEVER",
+        "RERANKER",
+        "VECTOR_STORE",
+        "MEMORY",
+        "GUARDRAIL",
+    }
+    kind_upper = kind.upper()
+    if kind_upper not in valid_kinds:
+        raise ValueError(f"Invalid span kind: {kind}. Must be one of {valid_kinds}")
+
+
+=== 2. Measured: what @neatlogs.span(kind=...) accepts / rejects ===
+DECORATOR_ACCEPTED = ["WORKFLOW", "AGENT", "CHAIN", "TOOL", "RETRIEVER", "RERANKER", "VECTOR_STORE", "EMBEDDING", "GUARDRAIL", "EVALUATOR", "MEMORY", "MCP_TOOL"]
+DECORATOR_REJECTED = {
+ACCEPTED_COUNT = 12
+TRACE_ID = 1dadce094f8fd901829757aff3cdd5bb
+FLUSH = True
+DELIVERY_FAILURES = {"span_queue_drops": 0, "log_queue_drops": 0, "span_export_failures": 0, "log_export_failures": 0, "masked_span_drops": 0, "masked_log_drops": 0, "span_overflow_failures": 0, "log_overflow_failures": 0, "span_media_upload_failures": 0, "log_media_upload_failures": 0, "upload_last_failure_reason": ""}
+
+=== 3. Measured: ingest -> MCP get_trace_context round trip (nothing dropped; 5 renamed) ===
+
+=== 4. Measured: the SAME spans via search_traces (uppercase, NOT renamed) ===
+
+=== 5. The rename is server-side: the SDK sends kind.lower() ===
+    span.set_attribute("openinference.span.kind", openinference_kind)
+
+    # Set neatlogs.span.kind for simplified view
+    span.set_attribute("neatlogs.span.kind", openinference_kind.lower())
+
+and 'agent_action' / 're_ranker' / 'vector' / 'mcp' appear nowhere in the SDK as
+span-kind values, so the mapping cannot be derived from the SDK -- only measured.
