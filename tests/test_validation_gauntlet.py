@@ -1148,3 +1148,68 @@ def test_the_wiring_fires_in_a_real_run_not_only_in_the_helper(tmp_path: Path, b
         "Gate 1's gold verdict should have converted at least this scenario from unmeasured"
     )
     assert gate6.status is GateStatus.PASSED, gate6.reason
+
+
+def test_the_gauntlet_itself_decides_whether_the_class_is_structurally_absent(
+    tmp_path: Path, bundle
+) -> None:
+    """RED-first: fix (b) was declared and unit-tested but NOTHING SET IT in a real run.
+
+    `FunnelReport.regression_checks_structurally_absent` existed and `build_funnel` accepted
+    it, and my own unit test passed it directly -- so the STRUCTURALLY ABSENT message could
+    only ever fire in that test. In a real gauntlet run the flag was permanently False, which
+    happened to be right on a corpus that retains a saturated set and would have been
+    silently wrong on a fully pre-screened one.
+
+    That is the same "wired is not checked" gap agent5 documented: a helper nobody calls
+    refuses nothing, and a flag nobody sets reports nothing. Found in my own work, which is
+    why this end-to-end assertion exists alongside the unit one.
+
+    The decision belongs to the gauntlet because only it sees the band report. Absent means
+    chaos scenarios WERE measured at k >= MIN_SATURATION_SEEDS and none saturated; no chaos
+    measured at all is "not measured", a different fact that must not read as absence.
+    """
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
+
+    result = validate_package(
+        PACKAGE_DIR,
+        config=_config(
+            tmp_path,
+            summaries=measured_summaries(),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
+        ),
+        bundle=bundle,
+    )
+    assert result.regression_checks, "premise: this corpus retains saturated scenarios"
+    assert result.regression_checks_structurally_absent is False
+    assert "STRUCTURALLY ABSENT" not in render_funnel_markdown(result.funnel())
+
+
+def test_a_fully_pre_screened_corpus_sets_structurally_absent(tmp_path: Path, bundle) -> None:
+    """And the True branch fires on the corpus shape that produces it.
+
+    Pre-screening for "the baseline fails" removes every scenario the baseline passes, which
+    IS §9.25 rule 3's regression set -- so zero saturated among measured chaos scenarios
+    means the class cannot exist, not that it was never looked for.
+    """
+    from nl2vf.contracts import ScenarioBaselineSummary, TraceClass, WorkloadId
+
+    screened = [
+        ScenarioBaselineSummary.from_classes(
+            scenario_id=_derived_sid(f"screened_{index:02d}"),
+            baseline_agent="claude-haiku-4-5-20251001",
+            classes=[TraceClass.INCIDENT] * 5,
+            seeds=[1, 2, 3, 4, 5],
+            workload=WorkloadId.OPS_SQL_AGENT,
+        )
+        for index in range(8)
+    ]
+    result = validate_package(
+        PACKAGE_DIR, config=_config(tmp_path, summaries=screened), bundle=bundle
+    )
+    assert result.regression_checks == []
+    assert result.regression_checks_structurally_absent is True
+    markdown = render_funnel_markdown(result.funnel())
+    assert "STRUCTURALLY ABSENT" in markdown
+    assert "none can qualify" in markdown

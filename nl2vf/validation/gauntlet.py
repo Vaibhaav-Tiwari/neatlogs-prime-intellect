@@ -53,7 +53,7 @@ from nl2vf.firewall import (
 )
 from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH, load_harness_spec
 from nl2vf.research_log import append_iteration
-from nl2vf.validation.bands import BandReport, DenominatorPolicy, build_band_report
+from nl2vf.validation.bands import Band, BandReport, DenominatorPolicy, build_band_report
 from nl2vf.validation.funnel import FunnelReport, UncompilableEntry, build_funnel
 from nl2vf.validation.gates import (
     run_gate1,
@@ -155,6 +155,15 @@ class GauntletResult:
     uncompilable: list[UncompilableEntry] = field(default_factory=list)
     saturated_bucket: list[str] = field(default_factory=list)
     regression_checks: list[str] = field(default_factory=list)
+    regression_checks_structurally_absent: bool = False
+    """True when the regression class is empty because nothing CAN qualify.
+
+    Decided here rather than passed in, because only the gauntlet sees the band report. The
+    first version of this fix declared the flag on `FunnelReport` and accepted it in
+    `build_funnel` but never SET it, so the message could only fire in a unit test that
+    passed it directly -- a flag nobody sets reports nothing, the same shape as a helper
+    nobody calls.
+    """
     denominator_policy: str = DenominatorPolicy.UNDECIDED.value
     incident_fix_rate_denominator: int | None = None
     packages: list[str] = field(default_factory=list)
@@ -182,6 +191,7 @@ class GauntletResult:
             uncompilable=self.uncompilable,
             saturated_bucket=self.saturated_bucket,
             regression_checks=self.regression_checks,
+            regression_checks_structurally_absent=self.regression_checks_structurally_absent,
             denominator_policy=self.denominator_policy,
             incident_fix_rate_denominator=self.incident_fix_rate_denominator,
             notes=self.notes,
@@ -579,6 +589,15 @@ def _record_band_outputs(result: GauntletResult, config: GauntletConfig) -> None
     # for these scenarios to be RECORDED, and an opaque digest cannot serve as evidence.
     result.saturated_bucket = [item.label for item in report.saturated]
     result.regression_checks = list(report.regression_check_labels())
+    # Absent means we LOOKED and nothing can qualify: chaos scenarios were measured at
+    # k >= MIN_SATURATION_SEEDS and none saturated. No chaos measured at all is "not
+    # measured", which is a different fact and must not read as absence.
+    measured_chaos = [
+        item
+        for item in report.scenarios
+        if item.band is not Band.CONTROL and item.band is not Band.INSUFFICIENT_EVIDENCE
+    ]
+    result.regression_checks_structurally_absent = bool(measured_chaos) and not report.saturated
     result.denominator_policy = decision.policy.value
     result.incident_fix_rate_denominator = decision.value
     result.notes.append(report.describe())
@@ -739,6 +758,9 @@ def repair_and_validate(
         result.notes.extend(pass_result.notes)
         result.saturated_bucket = pass_result.saturated_bucket
         result.regression_checks = pass_result.regression_checks
+        result.regression_checks_structurally_absent = (
+            pass_result.regression_checks_structurally_absent
+        )
         result.denominator_policy = pass_result.denominator_policy
         result.incident_fix_rate_denominator = pass_result.incident_fix_rate_denominator
 
