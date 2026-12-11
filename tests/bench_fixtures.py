@@ -9,7 +9,11 @@ from typing import Any
 from bench.holdout import HoldoutTask
 from bench.oracle import B4Candidate
 from bench.run_matrix import DataProvenance, ProvenanceKind, load_jsonl
-from bench.taxonomy import ScenarioTaxonomy, summaries_from_episode_rows
+from bench.taxonomy import (
+    ScenarioTaxonomy,
+    scenario_names_from_episode_rows,
+    summaries_from_episode_rows,
+)
 from nl2vf.contracts import (
     RolloutResult,
     SplitName,
@@ -17,6 +21,7 @@ from nl2vf.contracts import (
     TraceOutcome,
     VariantId,
     WorkloadId,
+    derive_scenario_id,
 )
 
 
@@ -58,9 +63,17 @@ def lock_path() -> Path:
 
 
 def taxonomy(agent: str = BASELINE_AGENT) -> ScenarioTaxonomy:
+    rows = episode_rows()
     return ScenarioTaxonomy.from_summaries(
-        summaries_from_episode_rows(episode_rows(), baseline_agent=agent), baseline_agent=agent
+        summaries_from_episode_rows(rows, baseline_agent=agent),
+        baseline_agent=agent,
+        scenario_names=scenario_names_from_episode_rows(rows),
     )
+
+
+def scn(name: str, workload: WorkloadId = WorkloadId.OPS_SQL_AGENT) -> str:
+    """The derived scenario id for a readable name. The imported derivation, never restated."""
+    return derive_scenario_id(workload=workload, scenario_name=name)
 
 
 def fixture_provenance() -> DataProvenance:
@@ -147,7 +160,8 @@ def holdout_task(
     return HoldoutTask(
         task_id=task_id or opaque_id("task", scenario, seed),
         source_neatlogs_trace_id=opaque_id("nltrc", scenario, seed),
-        scenario_id=scenario,
+        scenario_id=derive_scenario_id(workload=workload, scenario_name=scenario),
+        scenario_name=scenario,
         seed=seed,
         workload=workload,
         expected_outcome=(

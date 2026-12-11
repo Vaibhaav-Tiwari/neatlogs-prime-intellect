@@ -69,6 +69,7 @@ from nl2vf.contracts import (
     ScenarioBaselineSummary,
     TraceClass,
     WorkloadId,
+    derive_scenario_id,
 )
 
 __all__ = [
@@ -79,6 +80,7 @@ __all__ = [
     "TaxonomyError",
     "band_for",
     "illustrate_saturation_compression",
+    "scenario_names_from_episode_rows",
     "summaries_from_episode_rows",
 ]
 
@@ -246,6 +248,14 @@ class BandedScenario(NL2VFModel):
     schema_version: str = SCHEMA_VERSION
     summary: ScenarioBaselineSummary
     band: ScenarioBand
+    scenario_name: str | None = Field(
+        default=None,
+        description=(
+            "Readable name, for human-facing output only. The join key is the opaque "
+            "summary.scenario_id; this is what keeps a §9.25 band report legible to the "
+            "human it is written for. Never a solver or optimizer surface."
+        ),
+    )
 
     @model_validator(mode="after")
     def _band_must_match_the_summary(self) -> BandedScenario:
@@ -267,7 +277,13 @@ class BandedScenario(NL2VFModel):
 
     @property
     def scenario_id(self) -> str:
+        """The opaque join key. Use :attr:`label` for anything a human reads."""
         return self.summary.scenario_id
+
+    @property
+    def label(self) -> str:
+        """Readable name where known, else the opaque id. What reports and notes print."""
+        return self.scenario_name or self.summary.scenario_id
 
     @property
     def per_seed(self) -> str:
@@ -332,7 +348,11 @@ class ScenarioTaxonomy(NL2VFModel):
 
     @classmethod
     def from_summaries(
-        cls, summaries: Iterable[ScenarioBaselineSummary], *, baseline_agent: str | None = None
+        cls,
+        summaries: Iterable[ScenarioBaselineSummary],
+        *,
+        baseline_agent: str | None = None,
+        scenario_names: Mapping[str, str] | None = None,
     ) -> ScenarioTaxonomy:
         """Band every summary. ``baseline_agent`` defaults to the one the summaries agree on.
 
@@ -341,7 +361,11 @@ class ScenarioTaxonomy(NL2VFModel):
                 chaos means no Incident Fix Rate is definable at all), or if no baseline was
                 given and the summaries disagree about theirs.
         """
-        banded = [BandedScenario(summary=s, band=band_for(s)) for s in summaries]
+        names = scenario_names or {}
+        banded = [
+            BandedScenario(summary=s, band=band_for(s), scenario_name=names.get(s.scenario_id))
+            for s in summaries
+        ]
         if not banded:
             raise TaxonomyError(
                 "no scenario baseline summaries were supplied; an Incident Fix Rate over an "
@@ -393,10 +417,10 @@ class ScenarioTaxonomy(NL2VFModel):
             )
 
     def in_band(self, band: ScenarioBand) -> list[BandedScenario]:
-        """Every scenario in ``band``, ordered by scenario id."""
-        return sorted(
-            (b for b in self.scenarios if b.band is band), key=lambda b: b.scenario_id
-        )
+        """Every scenario in ``band``, ordered by readable label."""
+        # Ordered by readable label, not by the opaque id: a band report sorted by digest is
+        # sorted arbitrarily, and this output exists to be read by a human.
+        return sorted((b for b in self.scenarios if b.band is band), key=lambda b: b.label)
 
     @property
     def bands(self) -> dict[ScenarioBand, list[BandedScenario]]:
@@ -454,7 +478,7 @@ class ScenarioTaxonomy(NL2VFModel):
         self._assert_still_banded()
         included = policy.included_bands
         chosen = sorted(
-            (b for b in self.scenarios if b.band in included), key=lambda b: b.scenario_id
+            (b for b in self.scenarios if b.band in included), key=lambda b: b.label
         )
         if not chosen:
             populated = {
@@ -521,6 +545,7 @@ class ScenarioTaxonomy(NL2VFModel):
                 band.value: [
                     {
                         "scenario_id": b.scenario_id,
+                        "scenario_name": b.scenario_name,
                         "per_seed": b.per_seed,
                         "pass_rate": b.summary.pass_rate,
                         "k": b.summary.k,
@@ -544,6 +569,34 @@ class ScenarioTaxonomy(NL2VFModel):
         empty case that :meth:`incident_scenarios` refuses.
         """
         return frozenset(b.scenario_id for b in self.scenarios if b.band in policy.included_bands)
+
+
+def scenario_names_from_episode_rows(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+    """``{derived scenario_id -> readable scenario_name}``, for human-facing output ONLY.
+
+    :func:`nl2vf.contracts.derive_scenario_id` deliberately has no reverse lookup: mapping an
+    id back to a name is a privileged operation and belongs with the episode manifest, not in
+    a module every compiled task may import. This is that mapping, built from the manifest.
+
+    It exists for one reason. SPEC.md §9.25 requires saturated scenarios to be **recorded**,
+    and a band report reading ``scn_9f2c1a... (3/5)`` satisfies the letter while defeating the
+    purpose -- the whole point of surfacing the unstable discriminators is that a human can
+    weigh them.
+
+    **Analysis-only, and the distinction is load-bearing.** A scenario name states the failure
+    mode outright, so it may reach a local report, a chart or the research log, and must never
+    reach a prompt, ``TaskData``, a ``task_view`` path, an uploaded dataset row or an optimizer
+    input. ``tests/test_bench_holdout.py`` and ``tests/test_bench_eval_task.py`` pin both
+    halves of that boundary.
+    """
+    names: dict[str, str] = {}
+    for row in rows:
+        name = str(row.get("scenario_name") or "").strip()
+        raw_workload = row.get("workload")
+        if not name or raw_workload is None:
+            continue
+        names[derive_scenario_id(workload=WorkloadId(raw_workload), scenario_name=name)] = name
+    return names
 
 
 def summaries_from_episode_rows(
@@ -642,7 +695,7 @@ def summaries_from_episode_rows(
         ordered = sorted(episodes)
         summaries.append(
             ScenarioBaselineSummary.from_classes(
-                scenario_id=name,
+                scenario_id=derive_scenario_id(workload=row_workload, scenario_name=name),
                 baseline_agent=baseline_agent,
                 classes=[cls for _, cls in ordered],
                 seeds=[seed for seed, _ in ordered],

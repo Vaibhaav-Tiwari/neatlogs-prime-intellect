@@ -50,6 +50,7 @@ from nl2vf.contracts import (
     TraceOutcome,
     VariantId,
     WorkloadId,
+    derive_scenario_id,
 )
 from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH, assert_no_leakage, load_holdout_lock
 
@@ -357,8 +358,16 @@ class HoldoutTask(NL2VFModel):
     scenario_id: str = Field(
         min_length=1,
         description=(
-            "The scenario this task's source episode ran. The band key: saturation is a "
-            "property of a scenario under a named baseline, never of one task."
+            "Opaque join key for the scenario this task's source episode ran, from "
+            "nl2vf.contracts.derive_scenario_id(). The band key: saturation is a property of "
+            "a scenario under a named baseline, never of one task. Derived, never restated."
+        ),
+    )
+    scenario_name: str | None = Field(
+        default=None,
+        description=(
+            "Readable name, for human-facing output only. Never a join key, and never a "
+            "solver, optimizer or hosted surface: the name states the failure mode outright."
         ),
     )
     seed: int | None = Field(
@@ -631,7 +640,10 @@ def task_index_from_taskspecs(
             HoldoutTask(
                 task_id=spec.task_id,
                 source_neatlogs_trace_id=spec.source_neatlogs_trace_id,
-                scenario_id=str(row["scenario_name"]),
+                scenario_id=derive_scenario_id(
+                    workload=spec.workload, scenario_name=str(row["scenario_name"])
+                ),
+                scenario_name=str(row["scenario_name"]),
                 seed=int(row["seed"]) if row.get("seed") is not None else None,
                 workload=spec.workload,
                 expected_outcome=spec.expected_outcome,
@@ -700,6 +712,10 @@ class DenominatorSelection(NL2VFModel):
 def pairing_from_episode_rows(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """``{scenario -> its paired scenario}`` from the manifest's ``pairs_with``.
 
+    Both sides are the **derived** id, not the readable name: the map is joined against
+    :attr:`HoldoutTask.scenario_id`, and a readable key on one side of a join whose other side
+    is a digest yields nothing while both sides look correct.
+
     ``pairs_with`` is pairing metadata and is on :data:`EPISODE_PROPAGATION_ALLOWLIST`, so it
     survives the Layer 2 projection -- it names a scenario, never a ground truth.
     """
@@ -707,8 +723,13 @@ def pairing_from_episode_rows(rows: Iterable[Mapping[str, Any]]) -> dict[str, st
     for row in rows:
         name = str(row.get("scenario_name") or "").strip()
         partner = str(row.get("pairs_with") or "").strip()
-        if name and partner:
-            pairing[name] = partner
+        raw_workload = row.get("workload")
+        if not (name and partner and raw_workload):
+            continue
+        workload = WorkloadId(raw_workload)
+        pairing[derive_scenario_id(workload=workload, scenario_name=name)] = (
+            derive_scenario_id(workload=workload, scenario_name=partner)
+        )
     return pairing
 
 
@@ -810,7 +831,7 @@ def resolve_selection(
         )
     unstable = taxonomy.in_band(ScenarioBand.UNSTABLE_DISCRIMINATOR)
     if unstable:
-        detail = ", ".join(f"{b.scenario_id} ({b.per_seed})" for b in unstable)
+        detail = ", ".join(f"{b.label} ({b.per_seed})" for b in unstable)
         verb = "EXCLUDED from" if policy is DenominatorPolicy.RELIABLE_ONLY else "INCLUDED in"
         notes.append(
             f"{len(unstable)} unstable discriminator(s) -- {detail} -- are {verb} the "
@@ -827,7 +848,7 @@ def resolve_selection(
         )
     unproven = taxonomy.in_band(ScenarioBand.SATURATION_UNPROVEN)
     if unproven and policy is not DenominatorPolicy.RELIABLE_ONLY:
-        detail = ", ".join(f"{b.scenario_id} (k={b.summary.k})" for b in unproven)
+        detail = ", ".join(f"{b.label} (k={b.summary.k})" for b in unproven)
         notes.append(
             f"{len(unproven)} chaos scenario(s) -- {detail} -- were passed on every seed but "
             f"on too few seeds to measure saturation, so saturation_candidate is None and "

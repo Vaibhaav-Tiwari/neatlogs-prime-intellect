@@ -85,6 +85,7 @@ from bench.oracle import B4Candidate, OracleCeilingReport, oracle_ceiling
 from bench.taxonomy import (
     DenominatorPolicy,
     ScenarioTaxonomy,
+    scenario_names_from_episode_rows,
     summaries_from_episode_rows,
 )
 from bench.worker_server import VariantRegistry
@@ -484,7 +485,10 @@ def evaluate_matrix(
     # False), so an oracle-bearing field that travels is one a solver or judge can read.
     safe_rows = propagation_safe_episode_rows(episode_rows)
     summaries = summaries_from_episode_rows(safe_rows, baseline_agent=baseline_agent)
-    taxonomy = ScenarioTaxonomy.from_summaries(summaries, baseline_agent=baseline_agent)
+    scenario_names = scenario_names_from_episode_rows(safe_rows)
+    taxonomy = ScenarioTaxonomy.from_summaries(
+        summaries, baseline_agent=baseline_agent, scenario_names=scenario_names
+    )
     selection = resolve_selection(tasks, taxonomy, denominator_policy)
 
     index = index_rollouts(rollouts, k=k, pass_threshold=pass_threshold)
@@ -515,7 +519,13 @@ def evaluate_matrix(
     pairing = pairing_from_episode_rows(safe_rows)
     unpaired = unpaired_incident_scenarios(selection, tasks, pairing)
     if unpaired:
-        detail = ", ".join(f"{incident} (missing {control})" for incident, control in unpaired)
+        # Readable names: a note naming two digests tells the human nothing, and this note
+        # exists so a human can judge the split.
+        detail = ", ".join(
+            f"{scenario_names.get(incident, incident)} "
+            f"(missing {scenario_names.get(control, control)})"
+            for incident, control in unpaired
+        )
         notes.append(
             f"{len(unpaired)} incident scenario(s) in the denominator have NO matched control "
             f"on this holdout -- {detail}. The paired control is the only instrument that "
