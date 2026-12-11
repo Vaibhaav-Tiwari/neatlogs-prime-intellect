@@ -34,6 +34,9 @@ Owner: Agent 3 (Subsystems C and D).
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 import pytest
 
 from nl2vf.compiler.plan import TaskPlan
@@ -64,6 +67,44 @@ def test_task_plan_has_a_scenario_id_carrier() -> None:
     )
 
 
+#: Modules that legitimately CALL `derive_scenario_id`, enumerated so that derivation
+#: happens *exactly* here rather than merely "not in the compiler".
+#:
+#: Each entry produces the AGGREGATE side of the Gate 6 join -- the
+#: `ScenarioBaselineSummary` rows and the fixtures that stand in for them. That side has no
+#: choice but to derive: `ScenarioBaselineSummary.scenario_id` is validated by
+#: `scenario_id_violation()`, which rejects a readable name, so an aggregate can only be
+#: constructed from a derived key.
+DERIVATION_CALL_SITES: frozenset[str] = frozenset(
+    {
+        "nl2vf/validation/corpus.py",
+        "nl2vf/validation/fixtures.py",
+        "bench/holdout.py",
+        "bench/taxonomy.py",
+    }
+)
+
+#: Shipped packages, per `pyproject.toml`'s `packages`. Scanned together on purpose: the
+#: original version of the guard below globbed `nl2vf/` alone, so `bench/` -- which is just
+#: as much a shipped package, and which derives in two modules -- escaped by directory layout
+#: rather than by any principle.
+SHIPPED_PACKAGES: tuple[str, ...] = ("nl2vf", "workloads", "bench")
+
+
+def _modules_calling_the_derivation(root: Path) -> set[str]:
+    """Repo-relative paths under ``root`` containing a call to ``derive_scenario_id``."""
+    found: set[str] = set()
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and ast.unparse(node.func).endswith(
+                "derive_scenario_id"
+            ):
+                found.add(path.relative_to(REPO_ROOT).as_posix())
+                break
+    return found
+
+
 def test_the_compiler_does_not_re_derive_the_scenario_id() -> None:
     """The compiler must call no derivation of its own.
 
@@ -71,21 +112,52 @@ def test_the_compiler_does_not_re_derive_the_scenario_id() -> None:
     any particular value: a compiler that computed its own key could agree with the extractor
     today and diverge silently tomorrow, and the join would then match nothing while looking
     exactly like an un-extracted corpus.
-    """
-    import ast
 
-    offenders: list[str] = []
-    for path in sorted((REPO_ROOT / "nl2vf").rglob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                name = ast.unparse(node.func)
-                if name.endswith("derive_scenario_id"):
-                    offenders.append(f"{path.relative_to(REPO_ROOT)}: {name}(...)")
+    **Scoped to ``nl2vf/compiler/`` specifically, and the scope is the point.** The first
+    version globbed all of ``nl2vf/`` and so flagged the gauntlet's
+    ``nl2vf/validation/{corpus,fixtures}.py``, which is wrong: the AGGREGATE side of the join
+    *must* derive, because `ScenarioBaselineSummary.scenario_id` is validated by
+    `scenario_id_violation()` and a readable key is rejected -- so forbidding every module
+    under ``nl2vf/`` from deriving would make the aggregate side impossible to construct
+    inside the package at all. A guard that makes a required construction impossible is
+    contradicting an invariant rather than protecting one. The single-authority property is
+    that **the compiler** does not re-derive, not that nobody derives; the gauntlet's task
+    side satisfies it independently, since `scenario_id_for_task` reads `plan.scenario_id`
+    and never derives.
+    """
+    offenders = sorted(_modules_calling_the_derivation(REPO_ROOT / "nl2vf" / "compiler"))
     assert not offenders, (
         f"the compiler calls the derivation instead of carrying the key: {offenders}. The "
         f"extractor is the only component that knows the episode-to-scenario mapping; two "
         f"derivations that disagree produce a join that silently matches nothing."
+    )
+
+
+def test_the_derivation_happens_in_exactly_the_enumerated_modules() -> None:
+    """The stronger form: not "the compiler is clean" but "derivation happens exactly here".
+
+    "This directory contains no call" is satisfiable by moving the call one directory over,
+    which is precisely how `bench/` came to derive in two modules while a guard named for the
+    same property reported clean -- it globbed `nl2vf/` and `bench/` is a sibling. Enumerating
+    the call sites across every shipped package converts a negative claim into a positive one,
+    and a new deriver anywhere now has to be justified by editing this set.
+    """
+    actual: set[str] = set()
+    for package in SHIPPED_PACKAGES:
+        actual |= _modules_calling_the_derivation(REPO_ROOT / package)
+
+    unexpected = sorted(actual - DERIVATION_CALL_SITES)
+    vanished = sorted(DERIVATION_CALL_SITES - actual)
+    assert not unexpected, (
+        f"new module(s) {unexpected} call derive_scenario_id. Deriving is legitimate only on "
+        f"the AGGREGATE side of the Gate 6 join; the task side must CARRY the key from the "
+        f"extractor. If this is an aggregate producer, add it to DERIVATION_CALL_SITES with "
+        f"the reason; if it is a consumer, read the carried `scenario_id` instead."
+    )
+    assert not vanished, (
+        f"module(s) {vanished} no longer call derive_scenario_id. This list can only shrink "
+        f"by deletion, like _KNOWN_GAPS: an entry that outlives the call it records makes the "
+        f"enumeration read as broader than it is."
     )
 
 

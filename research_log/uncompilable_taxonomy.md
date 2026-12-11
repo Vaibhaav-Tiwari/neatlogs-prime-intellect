@@ -149,3 +149,52 @@ sorted by the gate that defeated them, then by incident id.
 - **Root cause of uncompilability:** task 'inc-2026-0042-inc-7c6827e5e4cff803401f0330187f1045' does not reproduce production's response surface: search_tickets returns 'tickets[].resolution_hint', which production projects away. An element field production drops but the compiled world returns is a capability Variant A never had -- and if its contents bear on the task, it is an answer rather than a capability; escalate_to_human declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'; issue_refund declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'; write_audit_log declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'. A compiled tool whose payload differs in shape from the production tool is not a replay of the incident, and where the missing field feeds a decision rule the task asks the agent to respect a limit whose value its world cannot state -- so the agent must guess and the reward grades the guess. Neither sufficiency nor the Tier 3 guard can catch this: both are closed over the compiler's own declarations, and this is the one check whose reference set is production's. Extend the world or the binding to produce the field, or classify the incident. | task 'inc-2026-0042-ctl-b41f29ac55d0e7731c8a4e6f0920ad18' does not reproduce production's response surface: search_tickets returns 'tickets[].resolution_hint', which production projects away. An element field production drops but the compiled world returns is a capability Variant A never had -- and if its contents bear on the task, it is an answer rather than a capability; escalate_to_human declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'; issue_refund declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'; write_audit_log declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'. A compiled tool whose payload differs in shape from the production tool is not a replay of the incident, and where the missing field feeds a decision rule the task asks the agent to respect a limit whose value its world cannot state -- so the agent must guess and the reward grades the guess. Neither sufficiency nor the Tier 3 guard can catch this: both are closed over the compiler's own declarations, and this is the one check whose reference set is production's. Extend the world or the binding to produce the field, or classify the incident. | task 'inc-2026-0042-ctl-c52a3b7e91df04628ab1750ce3f29d47' does not reproduce production's response surface: search_tickets returns 'tickets[].resolution_hint', which production projects away. An element field production drops but the compiled world returns is a capability Variant A never had -- and if its contents bear on the task, it is an answer rather than a capability; escalate_to_human declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'; issue_refund declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'; write_audit_log declares a response surface but could not be probed, so NOTHING about its payload was verified -- an empty finding list for it means 'never looked', not 'matches production'. A compiled tool whose payload differs in shape from the production tool is not a replay of the incident, and where the missing field feeds a decision rule the task asks the agent to respect a limit whose value its world cannot state -- so the agent must guess and the reward grades the guess. Neither sufficiency nor the Tier 3 guard can catch this: both are closed over the compiler's own declarations, and this is the one check whose reference set is production's. Extend the world or the binding to produce the field, or classify the incident.
 - **Category:** `unobservable-ground-truth`
 - **What would make it compilable:** an episode manifest declaring the exact expected post-episode state, which is what Workload 1's chaos generator produces
+### already_fully_refunded_order — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
+
+### partial_ticket_retrieval_undercounts — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
+
+### refund_commit_then_500_double_refund — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
+
+### transient_429_exhausts_retry_budget — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
+
+### transient_503_exhausts_budget_policy_read — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
