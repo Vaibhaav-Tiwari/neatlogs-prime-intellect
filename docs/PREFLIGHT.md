@@ -77,6 +77,7 @@ exists only in the dev tree, not a missing one.
 | Console scripts shipped | exactly `vf-debug`, `vf-run`, `vf-validate`; `vf-gepa`/`vf-eval`/`vf-replay`/`vf-init` still absent (§2.1 holds) |
 | Every behavioural claim §3 and §12.2 rest on | re-read in the release source, unchanged (§8 of the capture) |
 | This repo's own test suite under `verifiers==0.5.1` | passes — see §1.1.2 |
+| §12.8's `protobuf` conflict chain | reproduces exactly on the release, same resolved version — see below |
 
 Covered by the identical probe output, and therefore confirmed against the release:
 `Taskset`/`Taskset.load()`, `Toolset`, `Harness` and its `ClassVar`s,
@@ -136,7 +137,27 @@ confirming it is the release wheel and not the checkout. Reproduce with the §11
 This is the check that would have caught outcome 3 — a thing that only works on the dev
 commit. It found none.
 
-#### 1.1.3 One open item, deliberately not changed here
+#### 1.1.3 §12.8's `protobuf` conflict is unchanged on the release
+
+§12.8's console capture was taken when the optional extra still resolved from PyPI to
+`0.5.0`, so its chain was re-walked against `0.5.1`. Every link holds, read from the
+installed distributions' own metadata:
+
+```console
+$ verifiers 0.5.1       requires  ['prime-sandboxes>=0.5.20']
+$ prime-sandboxes 0.5.25 requires ['protobuf>=6.31.1']
+$ autogen-core 0.7.5     requires ['protobuf~=5.29.3']     # i.e. >=5.29.3,<5.30
+$ resolved protobuf                6.33.6
+```
+
+So the floor still arrives via `prime-sandboxes` (not from `verifiers` directly — §12.8
+never claimed otherwise), the cap still arrives via `autogen-core` behind a neatlogs
+AutoGen instrumentation module this project never imports, and
+`override-dependencies = ["protobuf>=6.31.1,<7"]` still lands on the same `6.33.6`.
+**§12.8 needs no change, and the override is still required on the release** — the one
+thing that would have been easy to assume away.
+
+#### 1.1.4 One open item, deliberately not changed here
 
 The repo still *installs* the dev commit. `pyproject.toml:45-46` carries
 
@@ -153,13 +174,13 @@ rather than performing it. **Until that pin changes, `uv sync` still gives you
 `0.5.1.dev4`**, and §1.1 is what tells you the two are interchangeable for everything
 we depend on.
 
-#### 1.1.4 Verdict
+#### 1.1.5 Verdict
 
 **No subsystem has anything to change.** No symbol, signature, pydantic field,
 capability flag, CLI flag or documented behaviour that any subsystem depends on moved
 between the commit §3 was inventoried against and the release the project now tracks.
 §3 is confirmed against `0.5.1` rather than assumed to carry over. The only outstanding
-item is the dependency pin in §1.1.3, which belongs to whoever sequences the relock.
+item is the dependency pin in §1.1.4, which belongs to whoever sequences the relock.
 
 ---
 

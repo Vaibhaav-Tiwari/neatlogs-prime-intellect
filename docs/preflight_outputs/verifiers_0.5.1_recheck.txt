@@ -198,3 +198,23 @@ $ diff /tmp/reproduce.txt docs/preflight_outputs/verifiers_api_surface_0.5.1.txt
 == 11. still unchanged in the release ==
 $ git show v0.5.1:pyproject.toml | grep requires-python
 requires-python = ">=3.11,<3.15"
+
+== 12. section 12.8's protobuf conflict chain, re-walked on the release ==
+(read from the installed distributions' own metadata, not from uv.lock, because the
+ lock was resolved WITH override-dependencies and therefore shows them unconstrained)
+$ python -c "from importlib.metadata import requires, version; ..."
+  verifiers        0.5.1   requires ['prime-sandboxes>=0.5.20']
+  prime-sandboxes  0.5.25  requires ['protobuf>=6.31.1']
+  autogen-core     0.7.5   requires ['protobuf~=5.29.3']      # >=5.29.3,<5.30
+  resolved protobuf        6.33.6
+
+  => same floor (via prime-sandboxes), same cap (via autogen-core), same resolved
+     version as section 12.8 recorded. The override is still required on the release.
+
+$ python -c "from importlib.metadata import requires; r=requires('verifiers'); \
+             print(len(r), [x for x in r if 'orjson' in x] or 'NONE')"
+  23 NONE          # the release wheel's own metadata confirms the orjson drop
+
+$ python - <<'PY'   # which packages in uv.lock depend on orjson
+  verifiers 0.5.1.dev4 (via dependencies)
+  => sole dependent, so tracking the release drops orjson from the lock entirely
