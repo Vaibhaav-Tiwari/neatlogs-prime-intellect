@@ -151,7 +151,21 @@ def propagation_safe_episode_rows(
 
     Dropping is silent by design and the drops are not errors: a manifest row is *expected* to
     carry the oracle, and refusing one would just mean nobody could read a scenario id. What
-    must never happen is the oracle travelling further, and after this projection it cannot.
+    must never happen is the oracle travelling further.
+
+    **The allowlist filters KEYS, not VALUES, and the distinction is the whole caveat.**
+    "The allowlist stops it" is true of oracle *fields*; it is **not** true of oracle
+    *content under a safe field name*. Oracle content smuggled as the VALUE of an allowlisted
+    key -- a graded answer stringified into ``scenario_name``, say -- survives this projection
+    and rides into the band report. That needs a malformed upstream manifest and it surfaces
+    visibly rather than silently, so it is not a live hole; it is recorded here because this
+    is where someone would otherwise re-derive the stronger, false version of the claim.
+
+    Nothing structural distinguishes a legitimate ``scenario_name`` from one carrying prose
+    that happens to be the answer, so a key-level guard cannot close it. The compiler's
+    ``tests/test_withheld_placement.py`` scans emitted artifacts by content for the same
+    reason. Bench's exposure is also narrower than the compiler's: its outputs are human
+    artifacts -- a report, a chart, the research log -- not solver surfaces.
 
     Returns:
         New dicts containing only allowlisted keys, in manifest order.
@@ -204,6 +218,20 @@ def _distinctive_nested_keys() -> frozenset[str]:
             "must_call_tools",
             "must_not_call_tools",
             "remaining_refundable_cents",
+            # Trajectory children. For a PASSING trace a trajectory is a worked solution --
+            # every tool call with its arguments, plus a prose final_response -- so a detached
+            # one is not "the judge learns something", it is the answer handed over.
+            "llm_calls",
+            "user_turns_delivered",
+            "stop_reason",
+            "retry_count",
+            "final_response",
+            "calls",
+            # World-snapshot tables: the post-episode state the grader compares against.
+            "refunds",
+            "audit_log",
+            "escalations",
+            "ticket_statuses",
             # Layer 2 / compiled-task names that are privileged wherever they appear.
             "world_snapshot",
             "private_tests",
@@ -231,6 +259,10 @@ def assert_no_oracle_fields(payload: Any, *, context: str) -> None:
     * A **detached** subtree -- a ``ground_truth_report`` body re-parented under ``details``
       without its parent key -- has no privileged ancestor to key off, so it is caught by the
       *distinctive* child names in :func:`_distinctive_nested_keys`.
+
+    Both mechanisms match on **key names**: oracle content placed as the *value* of a
+    benign key is outside what either can see (see
+    :func:`propagation_safe_episode_rows` for why that is recorded rather than fixed here).
 
     The second mechanism is deliberately incomplete and :func:`_distinctive_nested_keys`
     explains why: generic child names (``passed``, ``status``, ``order_id``, ``checks``)

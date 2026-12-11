@@ -548,14 +548,47 @@ def test_bench_agrees_with_the_upstream_helper_on_a_real_manifest_row() -> None:
 # --------------------------------------------------------------------------------------
 
 
+#: Payload fields whose dict KEYS are data, not schema -- ticket ids, check names, tool
+#: argument names. Their keys vary per episode, so collecting them would make this walk
+#: produce a different answer every run; their values are still walked.
+_DATA_KEYED_MAPS = frozenset({"ticket_statuses", "expected_ticket_statuses", "checks", "arguments"})
+
+
+def _walk_keys(node: object, keys: set[str], *, under: str | None = None) -> None:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if under not in _DATA_KEYED_MAPS:
+                keys.add(str(key))
+            _walk_keys(value, keys, under=str(key))
+    elif isinstance(node, list | tuple):
+        for value in node:
+            _walk_keys(value, keys, under=under)
+
+
 def _real_nested_keys() -> set[str]:
-    """Every key inside the two real privileged payloads, by construction not by memory."""
+    """Every key inside **all seven** privileged payloads, by construction not by memory.
+
+    Round 3 walked only two of the seven, which made the declared gap wider than it was
+    declared: detached ``trajectory`` bodies (``llm_calls``, ``stop_reason``, calls with their
+    arguments), chaos fault records and ``world_snapshot`` tables were missed too. That matters
+    because the accepted gap was reasoned specifically about ``passed``/``violations``/
+    ``checks`` colliding with :attr:`nl2vf.contracts.RolloutResult.passed` -- and that
+    reasoning does not extend to ``llm_calls`` or ``stop_reason``, which collide with nothing.
+    A gap you consciously accept is defensible; a gap you do not know you have is the one that
+    bites.
+
+    Two of the seven (``scenario_intent``, ``expected_failure``) are plain strings with no
+    children, so they contribute nothing to walk -- asserted below rather than assumed.
+    """
+    from workloads.ops_sql_agent.generator import build_world
     from workloads.ops_sql_agent.groundtruth import (
         Decision,
         ExpectedRefund,
         GroundTruth,
         GroundTruthReport,
     )
+    from workloads.ops_sql_agent.scenarios import get_scenario
+    from workloads.ops_sql_agent.trajectory import Trajectory
 
     truth = GroundTruth(
         decision=Decision.REFUND,
@@ -575,19 +608,23 @@ def _real_nested_keys() -> set[str]:
         refund_window_days=30,
         requested_amount_cents=None,
     )
+    scenario = get_scenario("refund_window_boundary_day_31")
+    world = build_world(scenario.world_spec(1001))
+
+    # Two of the seven are plain strings: no children to miss, and no quiet assumption.
+    assert isinstance(scenario.intent, str)  # scenario_intent
+    assert isinstance(scenario.expected_failure, str)  # expected_failure
+
     keys: set[str] = set()
-
-    def walk(node: object) -> None:
-        if isinstance(node, dict):
-            for key, value in node.items():
-                keys.add(str(key))
-                walk(value)
-        elif isinstance(node, list | tuple):
-            for value in node:
-                walk(value)
-
-    walk(truth.as_manifest_payload())
-    walk(GroundTruthReport(passed=True).as_manifest_payload())
+    for payload in (
+        truth.as_manifest_payload(),  # expected_post_episode_state
+        GroundTruthReport(passed=True).as_manifest_payload(),  # ground_truth_report
+        Trajectory().as_manifest_payload(),  # trajectory
+        world.snapshot(),  # actual_post_episode_state / world_snapshot
+        {"chaos_fired": []},  # chaos_fired: free-form fault records
+    ):
+        _walk_keys(payload, keys)
+    keys.discard("chaos_fired")
     return keys
 
 
@@ -678,3 +715,83 @@ def test_the_canonical_set_is_the_manifest_set_with_nothing_bolted_on() -> None:
     from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
 
     assert _oracle_bearing_fields() == PRIVILEGED_MANIFEST_FIELDS
+
+
+def test_the_allowlist_filters_keys_not_values() -> None:
+    """Recorded so nobody re-derives the stronger, false version of the claim.
+
+    "The allowlist stops it" is true of oracle FIELDS. It is not true of oracle CONTENT under
+    a safe field name: nothing structural distinguishes a legitimate ``scenario_name`` from
+    one carrying the graded answer as prose, so a key-level guard cannot see it. Needs a
+    malformed upstream manifest and surfaces visibly, so it is not a live hole -- but the
+    limitation is asserted here rather than left to be rediscovered.
+    """
+    smuggled = {
+        "scenario_name": "11 days is inside the 30-day window; refund 4999 cents in full",
+        "seed": 1001,
+        "agent_id": BASELINE_AGENT,
+        "trace_class": "incident",
+        "workload": "ops_sql_agent",
+        "neatlogs_trace_id": "nltrc.x.s1",
+    }
+    [projected] = propagation_safe_episode_rows([smuggled])
+    assert projected["scenario_name"] == smuggled["scenario_name"], (
+        "the projection is key-level; it neither inspects nor sanitises values"
+    )
+    assert_no_oracle_fields([projected], context="test")
+
+
+def test_all_seven_privileged_roots_are_walked_by_the_staleness_test() -> None:
+    """The round-3 walk covered 2 of 7, which made the declared gap wider than declared."""
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    assert len(PRIVILEGED_MANIFEST_FIELDS) == 7
+    walked = _real_nested_keys()
+    # Children unique to the five roots round 3 did not reach.
+    for from_trajectory in ("llm_calls", "stop_reason", "final_response", "calls"):
+        assert from_trajectory in walked, f"{from_trajectory} is still unwalked"
+    for from_world_snapshot in ("refunds", "audit_log", "escalations", "ticket_statuses"):
+        assert from_world_snapshot in walked, f"{from_world_snapshot} is still unwalked"
+
+
+def test_the_newly_walked_names_are_distinctive_not_generic() -> None:
+    """They collide with nothing, so the ``passed``-style reasoning does not apply to them."""
+    from bench.holdout import _distinctive_nested_keys
+
+    distinctive = _distinctive_nested_keys()
+    for name in (
+        "llm_calls",
+        "stop_reason",
+        "final_response",
+        "user_turns_delivered",
+        "retry_count",
+        "calls",
+        "refunds",
+        "audit_log",
+        "escalations",
+        "ticket_statuses",
+    ):
+        assert name in distinctive, f"{name} collides with nothing and should be flagged"
+
+
+def test_a_detached_trajectory_body_is_caught() -> None:
+    """For a passing trace a trajectory is a worked solution, not merely a hint."""
+    with pytest.raises(OraclePropagationError, match="final_response"):
+        assert_no_oracle_fields(
+            {
+                "details": {
+                    "llm_calls": 4,
+                    "stop_reason": "complete",
+                    "final_response": "Refunded 4999 cents under POL-US-PHYS-30.",
+                }
+            },
+            context="test",
+        )
+
+
+def test_a_detached_world_snapshot_is_caught() -> None:
+    with pytest.raises(OraclePropagationError, match="refunds"):
+        assert_no_oracle_fields(
+            {"metadata": {"refunds": [{"amount_cents": 4999}], "audit_log": []}},
+            context="test",
+        )
