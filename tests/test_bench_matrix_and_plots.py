@@ -384,3 +384,147 @@ def test_bench_ships_in_the_wheel(tmp_path: Path) -> None:
         "bench/eval_task.py",
     ):
         assert expected in names, f"{expected} missing from the wheel"
+
+
+# --------------------------------------------------------------------------------------
+# A fixture render must be impossible to mistake for a result
+# --------------------------------------------------------------------------------------
+
+
+def _measured_report() -> MatrixReport:
+    return _report(
+        provenance=DataProvenance(
+            kind=ProvenanceKind.MEASURED, description="real rollouts", cost_measured=True
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "render",
+    [
+        lambda rep, out: fix_vs_retention(rep, out_path=out),
+        lambda rep, out: zero_gpu_pareto(rep, out_path=out, acknowledge_unmeasured_cost=True),
+        lambda rep, out: gate_funnel(gate_rows(), rep, out_path=out),
+    ],
+    ids=["fix_vs_retention", "zero_gpu_pareto", "gate_funnel"],
+)
+def test_an_unpublishable_render_carries_the_warning_in_the_png_metadata(
+    render, tmp_path: Path
+) -> None:
+    """Metadata survives the file even when the pixels are cropped."""
+    from PIL import Image
+
+    fixture = Image.open(render(_report(), tmp_path / "fixture.png"))
+    assert fixture.info["Title"].startswith("PROVISIONAL SYNTHETIC FIXTURE DATA")
+    assert "provenance=synthetic-fixture" in fixture.info["Description"]
+    assert "publishable=False" in fixture.info["Description"]
+
+    measured = Image.open(render(_measured_report(), tmp_path / "measured.png"))
+    assert not measured.info["Title"].startswith("PROVISIONAL")
+    assert "publishable=True" in measured.info["Description"]
+
+
+def test_the_metadata_records_the_denominator_that_produced_the_numbers(
+    tmp_path: Path,
+) -> None:
+    """A circulated screenshot can still be asked which methodology made it."""
+    from PIL import Image
+
+    path = fix_vs_retention(_report(DenominatorPolicy.RELIABLE_ONLY), out_path=tmp_path / "f.png")
+    description = Image.open(path).info["Description"]
+    assert "denominator=reliable-only" in description
+    assert f"baseline={BASELINE_AGENT}" in description
+    assert "incident_n=10" in description
+
+
+def test_the_title_itself_is_marked_so_a_cropped_screenshot_still_says_so() -> None:
+    """The realistic failure is a crop, so no single element may be the only warning."""
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as plt
+
+    from bench.plots import ChartTheme, ThemeMode, _draw_header
+
+    for report, expected in ((_report(), True), (_measured_report(), False)):
+        figure, axes = plt.subplots()
+        _draw_header(figure, axes, ChartTheme.for_mode(ThemeMode.LIGHT), report, "Some chart")
+        assert axes.get_title(loc="left").startswith("PROVISIONAL — ") is expected
+        plt.close(figure)
+
+
+def test_the_banner_and_tiled_watermarks_are_drawn_only_when_unpublishable() -> None:
+    """Four independent warnings, positioned so no rectangular crop removes all of them."""
+    import matplotlib
+
+    matplotlib.use("Agg", force=True)
+    import matplotlib.pyplot as plt
+
+    from bench.plots import ChartTheme, ThemeMode, _stamp_provenance
+
+    theme = ChartTheme.for_mode(ThemeMode.LIGHT)
+
+    fixture_fig = plt.figure()
+    _stamp_provenance(fixture_fig, _report(), theme)
+    texts = [t.get_text() for t in fixture_fig.texts]
+    assert any("NO ARM HAS RUN" in t for t in texts), "top banner missing"
+    assert sum("PROVISIONAL\nSYNTHETIC FIXTURE" == t for t in texts) == 9, "expected a 3x3 tiling"
+    plt.close(fixture_fig)
+
+    measured_fig = plt.figure()
+    _stamp_provenance(measured_fig, _measured_report(), theme)
+    measured_texts = [t.get_text() for t in measured_fig.texts]
+    assert not any("PROVISIONAL" in t for t in measured_texts)
+    assert any(t.startswith("data: measured") for t in measured_texts)
+    plt.close(measured_fig)
+
+
+def test_no_bench_number_depends_on_the_verifiers_version() -> None:
+    """bench imports `verifiers` transitively, through exactly one value. Pin that it is inert.
+
+    ``nl2vf.contracts.ARTIFACT_ROOT`` is resolved from ``verifiers.v1.ARTIFACTS_DIR`` when the
+    optional extra is installed, so importing anything from ``bench`` pulls the library in.
+    That coupling is real and easy to miss, and the project has moved between a prerelease and
+    a release of it. The exposure is one constant, it only constrains ``TaskSpec.artifact_paths``
+    validation, and no §6 metric reads it -- but "no metric reads it" is the kind of claim that
+    rots, so it is checked rather than asserted.
+
+    The check blocks the import outright. A flag that *looks* like it removed the library but
+    did not (``uv run --no-group verifiers`` still resolves it) would make this test pass
+    vacuously, which is the same silent-success shape as a lockfile that keeps the old pin.
+    """
+    import subprocess
+    import sys
+
+    probe = (
+        "import sys\n"
+        "class Block:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'verifiers' or name.startswith('verifiers.'):\n"
+        "            raise ImportError('blocked')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "from nl2vf.contracts import ARTIFACT_ROOT, ARTIFACT_ROOT_DEFAULT\n"
+        "assert 'verifiers' not in sys.modules, 'the block did not take effect'\n"
+        "assert ARTIFACT_ROOT == ARTIFACT_ROOT_DEFAULT\n"
+        "print(ARTIFACT_ROOT)\n"
+    )
+    result = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    without_library = result.stdout.strip()
+
+    from nl2vf.contracts import ARTIFACT_ROOT
+
+    assert without_library == ARTIFACT_ROOT, (
+        f"ARTIFACT_ROOT is {ARTIFACT_ROOT!r} with the library installed and "
+        f"{without_library!r} without it. bench builds artifact paths from this constant, so "
+        f"a divergence here means the library version is visible in bench's output and every "
+        f"claim that bench is version-independent needs rechecking."
+    )

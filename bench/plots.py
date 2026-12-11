@@ -216,9 +216,22 @@ def _methodology_lines(report: MatrixReport) -> list[str]:
 
 
 def _draw_header(fig: Any, ax: Any, theme: ChartTheme, report: MatrixReport, title: str) -> None:
-    """Title plus the wrapped methodology subtitle, left-aligned above the axes."""
+    """Title plus the wrapped methodology subtitle, left-aligned above the axes.
+
+    On an unpublishable render the title itself carries the ``PROVISIONAL`` prefix. That is
+    deliberate redundancy with :func:`_stamp_provenance`: the realistic failure is somebody
+    screenshotting a *region* of the chart, and a crop that keeps the title but loses the
+    footer must still say what it is.
+    """
     lines = _methodology_lines(report)
-    ax.set_title(title, fontsize=12.5, loc="left", pad=12 + 9 * len(lines))
+    prefix = "" if report.data_provenance.is_publishable else "PROVISIONAL — "
+    ax.set_title(
+        f"{prefix}{title}",
+        fontsize=12.5,
+        loc="left",
+        pad=12 + 9 * len(lines),
+        color=theme.ink_primary if report.data_provenance.is_publishable else theme.critical,
+    )
     for index, line in enumerate(lines):
         ax.text(
             0.0,
@@ -232,7 +245,22 @@ def _draw_header(fig: Any, ax: Any, theme: ChartTheme, report: MatrixReport, tit
 
 
 def _stamp_provenance(fig: Any, report: MatrixReport, theme: ChartTheme) -> None:
-    """Footer provenance line, plus the PROVISIONAL watermark on fixture renders."""
+    """Footer provenance line, and -- on an unpublishable render -- four redundant warnings.
+
+    A plausible-looking ``fix_vs_retention.png`` built from fixtures is exactly the artefact
+    somebody screenshots and circulates, and by the time it is in a slide nothing travels with
+    it: not the report, not the README, not this docstring. So the warning is made part of the
+    image in four independent places, chosen so that **no rectangular crop of the figure can
+    remove all of them**:
+
+    1. a solid banner across the top edge, in critical red with white text;
+    2. the chart title itself, prefixed and recoloured (:func:`_draw_header`);
+    3. a 3x3 tiling of diagonal watermarks, so any sub-region of the plot contains one;
+    4. the footer provenance line, naming the exact fixture source.
+
+    Plus PNG metadata, which survives the file even when the pixels are cropped. Redundancy is
+    the point: each of these alone is removable, and together they are not.
+    """
     provenance = report.data_provenance
     fig.text(
         0.012,
@@ -243,20 +271,41 @@ def _stamp_provenance(fig: Any, report: MatrixReport, theme: ChartTheme) -> None
         ha="left",
         va="bottom",
     )
-    if not provenance.is_publishable:
-        fig.text(
-            0.5,
-            0.5,
-            "PROVISIONAL — SYNTHETIC FIXTURE DATA",
-            fontsize=15,
-            color=theme.critical,
-            alpha=0.17,
-            ha="center",
-            va="center",
-            rotation=22,
-            fontweight="bold",
-            zorder=10,
-        )
+    if provenance.is_publishable:
+        return
+
+    banner = "PROVISIONAL — SYNTHETIC FIXTURE DATA — NO ARM HAS RUN — NOT A RESULT"
+    fig.text(
+        0.5,
+        0.998,
+        banner,
+        fontsize=9.5,
+        color="#ffffff",
+        ha="center",
+        va="top",
+        fontweight="bold",
+        zorder=12,
+        bbox={
+            "boxstyle": "square,pad=0.42",
+            "facecolor": theme.critical,
+            "edgecolor": "none",
+        },
+    )
+    for x in (0.22, 0.5, 0.78):
+        for y in (0.26, 0.5, 0.74):
+            fig.text(
+                x,
+                y,
+                "PROVISIONAL\nSYNTHETIC FIXTURE",
+                fontsize=11,
+                color=theme.critical,
+                alpha=0.16,
+                ha="center",
+                va="center",
+                rotation=24,
+                fontweight="bold",
+                zorder=10,
+            )
 
 
 def _write_table(path: Path, header: Sequence[str], rows: Iterable[Sequence[Any]]) -> Path:
@@ -451,11 +500,38 @@ def _draw_missing_arms(ax: Any, report: MatrixReport, theme: ChartTheme) -> None
     )
 
 
-def _save(fig: Any, plt: Any, out_path: Path | str, *, bottom: float) -> Path:
+def _save(
+    fig: Any, plt: Any, out_path: Path | str, *, bottom: float, report: MatrixReport
+) -> Path:
+    """Write the PNG, embedding the methodology and provenance as file metadata.
+
+    Metadata survives the file when the pixels are cropped, so `exiftool`/`PIL` on a
+    circulated screenshot still answers "which denominator produced this, and was it real".
+    ``Title`` carries the warning first on an unpublishable render, because that is the field
+    most viewers surface.
+    """
     target = Path(out_path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    fig.tight_layout(rect=(0.0, bottom, 1.0, 1.0))
-    fig.savefig(target)
+    provenance = report.data_provenance
+    # Reserve the top band for the PROVISIONAL banner, so it cannot land on the title.
+    top = 1.0 if provenance.is_publishable else 0.955
+    fig.tight_layout(rect=(0.0, bottom, 1.0, top))
+    prefix = "" if provenance.is_publishable else "PROVISIONAL SYNTHETIC FIXTURE DATA — "
+    fig.savefig(
+        target,
+        metadata={
+            "Title": f"{prefix}nl2vf SPEC.md §6 — {target.stem}",
+            "Description": (
+                f"provenance={provenance.kind.value}; "
+                f"denominator={report.denominator_policy.value}; "
+                f"baseline={report.baseline_agent}; k={report.k}; "
+                f"incident_n={report.selection.incident_count}; "
+                f"holdout_lock={report.holdout_lock_digest}; "
+                f"publishable={provenance.is_publishable}"
+            ),
+            "Software": "nl2vf bench.plots",
+        },
+    )
     plt.close(fig)
     return target
 
@@ -589,7 +665,7 @@ def gate_funnel(
         ha="left",
     )
     _stamp_provenance(fig, report, theme)
-    target = _save(fig, plt, out_path, bottom=0.20)
+    target = _save(fig, plt, out_path, bottom=0.20, report=report)
 
     _write_table(
         target.with_suffix(".csv"),
@@ -669,7 +745,7 @@ def fix_vs_retention(
     _draw_missing_arms(ax, report, theme)
 
     _stamp_provenance(fig, report, theme)
-    target = _save(fig, plt, out_path, bottom=0.11)
+    target = _save(fig, plt, out_path, bottom=0.11, report=report)
 
     _write_table(
         target.with_suffix(".csv"),
@@ -812,7 +888,7 @@ def zero_gpu_pareto(
     _draw_missing_arms(ax, report, theme)
 
     _stamp_provenance(fig, report, theme)
-    target = _save(fig, plt, out_path, bottom=0.14)
+    target = _save(fig, plt, out_path, bottom=0.14, report=report)
 
     _write_table(
         target.with_suffix(".csv"),
