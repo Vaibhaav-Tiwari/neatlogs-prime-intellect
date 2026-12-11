@@ -35,6 +35,7 @@ from datetime import datetime
 from typing import Any
 
 from nl2vf.contracts import (
+    PRIVILEGED_MANIFEST_FIELDS,
     ForensicTrace,
     SpanError,
     SpanKind,
@@ -55,6 +56,7 @@ from nl2vf.extract.span_kinds import (
 
 __all__ = [
     "ATTR_LABEL_PROVENANCE",
+    "IN_TRACE_ORACLE_SPELLINGS",
     "ORACLE_BEARING_SCENARIO_FIELDS",
     "oracle_bearing_spans",
     "ATTR_SYNTHETIC_ROOT",
@@ -576,24 +578,29 @@ def normalize_trace(
 # Invariant 3: oracle-bearing prose inside the trace payloads themselves
 # --------------------------------------------------------------------------------------
 
-ORACLE_BEARING_SCENARIO_FIELDS: tuple[str, ...] = (
-    # SPEC.md §9.26's privileged set, plus the prose fields that carry a rationale.
+IN_TRACE_ORACLE_SPELLINGS: tuple[str, ...] = (
+    # Spellings that appear in SPAN PAYLOADS but are not manifest field names, so they are not
+    # in the canonical set. `intent` is the in-trace name for `scenario_intent`; `Trajectory(`
+    # and `final_response` are how a trajectory actually appears in an AGENT span's
+    # output_value; `rationale` is the manifest's prose field named in SPEC.md §9.26.
     "intent",
-    "scenario_intent",
-    "expected_failure",
     "rationale",
-    "expected_post_episode_state",
-    "actual_post_episode_state",
-    "ground_truth_report",
-    "chaos_fired",
-    # `trajectory` is the worst of them: for a PASSING trace it is a worked solution including
-    # a prose `final_response`, so a leaked paired-control trajectory makes the incident task
-    # solvable by transcription. It sits in the AGENT span's output_value on every trace.
-    "trajectory",
     "Trajectory(",
     "final_response",
 )
-"""Fields of the workload's serialized ``Scenario`` that state the CORRECT answer in prose.
+"""The extra spellings a TRACE uses for oracle-bearing content, beyond the manifest's names."""
+
+ORACLE_BEARING_SCENARIO_FIELDS: tuple[str, ...] = (
+    *sorted(PRIVILEGED_MANIFEST_FIELDS),
+    *IN_TRACE_ORACLE_SPELLINGS,
+)
+"""Every spelling of oracle-bearing content that can appear in a TRACE payload.
+
+Derived from :data:`nl2vf.contracts.PRIVILEGED_MANIFEST_FIELDS` -- the canonical set, imported
+rather than restated -- plus :data:`IN_TRACE_ORACLE_SPELLINGS` for the names a span payload
+uses that are not manifest field names. A literal copy here used to be the cheap option and is
+now neither cheap nor correct: the repo-wide AST guard fails the build on one, and importing
+costs no marginal modules for anything already on the contract surface.
 
 Measured on a live v2 trace's ``WORKFLOW`` span ``input_value``:
 

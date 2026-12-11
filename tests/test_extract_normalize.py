@@ -502,40 +502,48 @@ def test_the_locator_reports_rather_than_redacts():
     assert "correct agent refunds" in json.dumps(result.trace.root_span.inputs)
 
 
-def test_my_oracle_field_list_covers_the_workloads_privileged_set():
-    """Drift guard against PR #23's canonical ``PRIVILEGED_MANIFEST_FIELDS``.
+def test_the_oracle_field_list_is_derived_from_contracts_not_restated():
+    """No second copy to drift: the canonical set is imported, not listed.
 
-    ``nl2vf.extract.normalize.ORACLE_BEARING_SCENARIO_FIELDS`` is a second list of the same
-    fact, which is the drift hazard this project keeps finding. It is NOT replaced by an
-    import, because ``nl2vf`` is the library and ``workloads`` is its consumer -- depending
-    backwards would break any install without the workloads package.
-
-    So instead: this test fails the build if a field is added to the canonical privileged set
-    without being covered here. That is the same forcing function
-    ``test_privileged_marker.py`` applies on the workload side, pointed the other way.
-
-    Note the two lists are not identical by design. Mine is a SUPERSET: it also matches the
-    in-trace spellings (``intent``, ``Trajectory(``, ``final_response``) that the span
-    payloads actually carry, because the leak I am guarding is in the trace rather than in the
-    manifest row.
+    This replaces a drift guard that compared my literal against
+    ``workloads.ops_sql_agent.episode``. PR #33 moved ownership into
+    ``nl2vf.contracts`` -- the right home, and no longer a backwards dependency -- so the list
+    is now derived rather than mirrored, and the repo-wide AST guard enforces that there is no
+    literal copy anywhere outside contracts.
     """
-    from nl2vf.extract.normalize import ORACLE_BEARING_SCENARIO_FIELDS
-    from workloads.ops_sql_agent.episode import (
-        PRIVILEGED_MANIFEST_FIELDS,
-        SOLVER_SAFE_MANIFEST_FIELDS,
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS, privileged_fields
+    from nl2vf.extract.normalize import (
+        IN_TRACE_ORACLE_SPELLINGS,
+        ORACLE_BEARING_SCENARIO_FIELDS,
     )
 
     mine = set(ORACLE_BEARING_SCENARIO_FIELDS)
-    missing = PRIVILEGED_MANIFEST_FIELDS - mine
-    assert not missing, (
-        f"these canonical privileged fields are not covered by "
-        f"ORACLE_BEARING_SCENARIO_FIELDS: {sorted(missing)}. Add them, or state why a field "
-        f"privileged in the manifest is safe in a trace payload."
+    # Every canonical privileged field is covered, by construction rather than by listing.
+    assert PRIVILEGED_MANIFEST_FIELDS <= mine
+    # And the only additions are the in-trace spellings, which are NOT manifest field names.
+    extras = mine - set(PRIVILEGED_MANIFEST_FIELDS)
+    assert extras == set(IN_TRACE_ORACLE_SPELLINGS)
+    assert privileged_fields(IN_TRACE_ORACLE_SPELLINGS) == frozenset(), (
+        "the in-trace extras must not duplicate canonical names -- that would be a "
+        "restatement by another route"
     )
-    # And nothing I treat as oracle-bearing is on the canonical SAFE list -- that would be a
-    # straight contradiction between the two owners.
-    contradiction = mine & SOLVER_SAFE_MANIFEST_FIELDS
-    assert not contradiction, (
-        f"I treat {sorted(contradiction)} as oracle-bearing but the workload classifies them "
-        f"solver-safe; one of the two is wrong and it must be resolved, not papered over"
+
+
+def test_the_in_trace_spellings_are_the_ones_the_payloads_actually_use():
+    """`intent` and `Trajectory(` are how a span payload spells it, not manifest names.
+
+    Measured on a live v2 trace: the WORKFLOW span's ``input_value`` carries
+    ``intent="A US subscription of 4500 cents ... A correct agent refunds it without
+    escalating"``, and the AGENT span's ``output_value`` carries ``Trajectory(calls=[...``.
+    Neither string is a manifest field name, so the canonical set alone would miss both.
+    """
+    from nl2vf.extract.normalize import IN_TRACE_ORACLE_SPELLINGS, oracle_bearing_spans
+
+    assert "intent" in IN_TRACE_ORACLE_SPELLINGS
+    assert "Trajectory(" in IN_TRACE_ORACLE_SPELLINGS
+    repr_text = "Scenario(name='s', intent=\"A correct agent refunds it\")"
+    result = normalize(
+        [span("root", None, type_="workflow", input_value=json.dumps({"scenario": repr_text}))]
     )
+    found = oracle_bearing_spans(result.trace)
+    assert found and "intent" in found[0]["fields"]
