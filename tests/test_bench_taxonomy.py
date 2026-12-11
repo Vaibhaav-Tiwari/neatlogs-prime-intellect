@@ -16,6 +16,7 @@ from bench.taxonomy import (
     TaxonomyError,
     band_for,
     illustrate_saturation_compression,
+    scenario_names_from_episode_rows,
     summaries_from_episode_rows,
 )
 from nl2vf.contracts import (
@@ -29,11 +30,14 @@ from tests.bench_fixtures import (
     chaos_scenario_rows,
     control_scenario_rows,
     episode,
+    scn,
     taxonomy,
 )
 
 
-def _summary(*, passes: int, k: int = 5, chaos: bool = True) -> ScenarioBaselineSummary:
+def _summary(
+    *, passes: int, k: int = 5, chaos: bool = True, name: str = "a_scenario"
+) -> ScenarioBaselineSummary:
     if chaos:
         classes = [TraceClass.CHAOS_SURVIVED] * passes + [TraceClass.INCIDENT] * (k - passes)
     else:
@@ -41,7 +45,11 @@ def _summary(*, passes: int, k: int = 5, chaos: bool = True) -> ScenarioBaseline
             k - passes
         )
     return ScenarioBaselineSummary.from_classes(
-        scenario_id="s", baseline_agent=BASELINE_AGENT, classes=classes, seeds=list(range(k))
+        scenario_id=scn(name),
+        baseline_agent=BASELINE_AGENT,
+        classes=classes,
+        seeds=list(range(k)),
+        workload=WorkloadId.OPS_SQL_AGENT,
     )
 
 
@@ -112,7 +120,7 @@ def test_measured_corpus_bands_as_5_reliable_5_saturated_2_unstable() -> None:
     assert len(tax.in_band(ScenarioBand.RELIABLE_INCIDENT)) == 5
     assert len(tax.in_band(ScenarioBand.SATURATED_CHAOS)) == 5
     unstable = tax.in_band(ScenarioBand.UNSTABLE_DISCRIMINATOR)
-    assert [(b.scenario_id, b.per_seed) for b in unstable] == [
+    assert [(b.label, b.per_seed) for b in unstable] == [
         ("chargebacked_order_refund_attempt", "1/5"),
         ("disputed_order_refund_attempt", "3/5"),
     ]
@@ -151,7 +159,8 @@ def test_building_the_taxonomy_from_the_reference_agent_empties_the_denominator(
     ] + control_scenario_rows("control_a", agent="competent-reference")
 
     tax = ScenarioTaxonomy.from_summaries(
-        summaries_from_episode_rows(rows, baseline_agent="competent-reference")
+        summaries_from_episode_rows(rows, baseline_agent="competent-reference"),
+        scenario_names=scenario_names_from_episode_rows(rows),
     )
     assert len(tax.in_band(ScenarioBand.SATURATED_CHAOS)) == 12
     with pytest.raises(TaxonomyError, match="denominator is empty"):
@@ -230,7 +239,7 @@ def test_a_hand_set_band_that_contradicts_its_evidence_is_refused() -> None:
 
 def test_an_unbanded_scenario_raises_instead_of_shrinking_the_denominator() -> None:
     with pytest.raises(TaxonomyError, match="cannot be banded"):
-        taxonomy().band_of("a_scenario_that_was_never_measured")
+        taxonomy().band_of(scn("a_scenario_that_was_never_measured"))
 
 
 # --------------------------------------------------------------------------------------
@@ -322,7 +331,7 @@ def test_a_taxonomy_refuses_summaries_with_no_workload() -> None:
     from nl2vf.contracts import ScenarioBaselineSummary
 
     naked = ScenarioBaselineSummary.from_classes(
-        scenario_id="chaos_a",
+        scenario_id=scn("chaos_a"),
         baseline_agent=BASELINE_AGENT,
         classes=[TraceClass.INCIDENT] * 5,
         seeds=[1, 2, 3, 4, 5],
@@ -343,10 +352,12 @@ def test_banding_an_ambiguous_scenario_name_without_a_workload_is_refused() -> N
     tax = ScenarioTaxonomy.from_summaries(
         summaries_from_episode_rows(rows, baseline_agent=BASELINE_AGENT)
     )
-    with pytest.raises(TaxonomyError, match="more than one workload"):
-        tax.band_of(shared)
-    assert tax.band_of(shared, WorkloadId.OPS_SQL_AGENT) is ScenarioBand.RELIABLE_INCIDENT
-    assert tax.band_of(shared, WorkloadId.ORGANIC_CODE_AGENT) is ScenarioBand.SATURATED_CHAOS
+    # The derived id namespaces by workload, so the two no longer collide at all -- which is
+    # the fix, not a workaround for it. Ambiguity is now reachable only if one id appears twice.
+    assert tax.band_of(scn(shared, WorkloadId.OPS_SQL_AGENT)) is ScenarioBand.RELIABLE_INCIDENT
+    assert (
+        tax.band_of(scn(shared, WorkloadId.ORGANIC_CODE_AGENT)) is ScenarioBand.SATURATED_CHAOS
+    )
 
 
 def test_the_workload_guard_survives_post_construction_mutation() -> None:

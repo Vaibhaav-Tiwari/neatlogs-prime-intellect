@@ -44,6 +44,7 @@ from tests.bench_fixtures import (
     holdout_task,
     lock_path,
     opaque_id,
+    scn,
     task_rows,
     taxonomy,
 )
@@ -267,7 +268,9 @@ def test_a_holdout_task_built_from_a_poisoned_manifest_carries_no_oracle() -> No
     )
     [task] = task_index_from_taskspecs([spec], [POISONED_ROW], baseline_agent=BASELINE_AGENT)
     assert_no_oracle_fields(task.model_dump(mode="json"), context="HoldoutTask")
-    assert task.scenario_id == "disputed_order_refund_attempt"
+    # The join key is the derived digest; the readable name rides alongside for output only.
+    assert task.scenario_id == scn("disputed_order_refund_attempt")
+    assert task.scenario_name == "disputed_order_refund_attempt"
 
 
 # --------------------------------------------------------------------------------------
@@ -405,7 +408,10 @@ def test_the_fixture_split_keeps_every_pair_together() -> None:
     from tests.bench_fixtures import episode_rows
 
     pairing = pairing_from_episode_rows(episode_rows())
-    assert pairing["refund_window_boundary_day_31"] == "control_refund_window_boundary_day_29"
+    # Both sides derived: a readable key against a digest joins to nothing while looking fine.
+    assert pairing[scn("refund_window_boundary_day_31")] == scn(
+        "control_refund_window_boundary_day_29"
+    )
     selection = resolve_selection(task_rows(), taxonomy(), DenominatorPolicy.ALL_NONSATURATED)
     assert unpaired_incident_scenarios(selection, task_rows(), pairing) == []
 
@@ -418,12 +424,12 @@ def test_splitting_a_pair_is_detected_and_named() -> None:
     pairing = pairing_from_episode_rows(episode_rows())
     # Drop the matched control for one holdout incident, as a split pair would.
     broken = [
-        t for t in task_rows() if t.scenario_id != "control_refund_window_boundary_day_29"
+        t for t in task_rows() if t.scenario_id != scn("control_refund_window_boundary_day_29")
     ]
     selection = resolve_selection(broken, taxonomy(), DenominatorPolicy.ALL_NONSATURATED)
     unpaired = unpaired_incident_scenarios(selection, broken, pairing)
     assert unpaired == [
-        ("refund_window_boundary_day_31", "control_refund_window_boundary_day_29")
+        (scn("refund_window_boundary_day_31"), scn("control_refund_window_boundary_day_29"))
     ]
 
 
@@ -899,5 +905,5 @@ def test_the_human_facing_report_DOES_keep_readable_labels() -> None:
     """
     report = taxonomy().band_report()
     unstable = report["bands"][ScenarioBand.UNSTABLE_DISCRIMINATOR.value]
-    labels = {entry["scenario_id"] for entry in unstable}
+    labels = {entry["scenario_name"] for entry in unstable}
     assert "disputed_order_refund_attempt" in labels

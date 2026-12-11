@@ -103,7 +103,7 @@ def test_the_denominator_choice_moves_the_headline_number_materially() -> None:
 
 def test_the_band_travels_with_every_report() -> None:
     bands = _report().band_report["bands"]
-    unstable = {e["scenario_id"]: e["per_seed"] for e in bands["unstable_discriminator"]}
+    unstable = {e["scenario_name"]: e["per_seed"] for e in bands["unstable_discriminator"]}
     assert unstable == {
         "disputed_order_refund_attempt": "3/5",
         "chargebacked_order_refund_attempt": "1/5",

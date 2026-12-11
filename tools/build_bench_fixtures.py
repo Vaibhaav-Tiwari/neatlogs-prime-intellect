@@ -57,6 +57,7 @@ from nl2vf.contracts import (
     TraceOutcome,
     VariantId,
     WorkloadId,
+    derive_scenario_id,
 )
 from nl2vf.firewall import write_holdout_lock
 
@@ -284,7 +285,10 @@ def _task_rows(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "schema_version": SCHEMA_VERSION,
                     "task_id": task_id_for(scenario, seed),
                     "source_neatlogs_trace_id": episode["neatlogs_trace_id"],
-                    "scenario_id": scenario,
+                    "scenario_id": derive_scenario_id(
+                        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario
+                    ),
+                    "scenario_name": scenario,
                     "seed": seed,
                     "workload": str(WorkloadId.OPS_SQL_AGENT),
                     "expected_outcome": str(
@@ -294,7 +298,7 @@ def _task_rows(episodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "split": str(SplitName.HOLDOUT),
                 }
             )
-    assert holdout_set == {row["scenario_id"] for row in rows}
+    assert holdout_set == {row["scenario_name"] for row in rows}
     return rows
 
 
@@ -316,7 +320,7 @@ def _rollout_rows(task_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for variant in (VariantId.A, VariantId.B1, VariantId.B2, VariantId.B3, VariantId.B4):
         for task in task_rows:
-            scenario = task["scenario_id"]
+            scenario = task["scenario_name"]
             rate = (
                 ARM_TRIAL_PASS[scenario][variant]
                 if scenario in ARM_TRIAL_PASS
