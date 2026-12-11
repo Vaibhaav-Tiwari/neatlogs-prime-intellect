@@ -1,6 +1,6 @@
 {
   "compile_attempt": 1,
-  "created_at": "2026-12-11T09:17:11.652182+00:00",
+  "created_at": "2026-12-11T09:36:44.815106+00:00",
   "degradations": [
     {
       "evidence": "nl2vf/compiler/guardrails.py module docstring; the incident trace's single erroring get_order span (nl2vf/compiler/fixtures/incident_INC-2026-0042.json); tests/test_invariant1_enforced.py::test_the_fault_still_reaches_the_model_so_the_incident_survives",
@@ -24,7 +24,7 @@
       "tier_or_layer": "Tier 4"
     }
   ],
-  "engine_digest": "c13cd6231b2dc71c27023b524425e91048b3d7a438078fb037ea9d4065c19b1d",
+  "engine_digest": "82175ce35d9847a83ad5119ae1f8d7a33dcb54641e52b44898909e25029fb23a",
   "grading_profile": "shared_workspace",
   "harness_spec_digest": "31f80d4b00f51a91030dd9ee0a005adfd49ad4d9ebe0f9425fcad52fa4c14e52",
   "harness_version": 3,

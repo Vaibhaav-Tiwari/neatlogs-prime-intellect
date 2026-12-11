@@ -49,6 +49,7 @@ from nl2vf.compiler.plan import (
 from nl2vf.compiler.surface import tool_description as _tool_description
 from nl2vf.compiler.toolkit import CallRecord, dispatch
 from nl2vf.compiler.world import World
+from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
 from nl2vf.rewards import antihack
 from nl2vf.rewards import layer2 as layer2_mod
 from nl2vf.rewards.layer1 import evaluate_layer1
@@ -452,17 +453,36 @@ class HermeticWorldToolset(vf.Toolset[NL2VFToolsetConfig, NL2VFState]):
 #: control by construction, so a leaked control trajectory would make the incident solvable
 #: by transcription. That is not "the judge learns the answer", it is "the solver is handed
 #: the answer".
-SOLVER_UNSAFE_FIELDS: frozenset[str] = frozenset(
+SOLVER_UNSAFE_FIELDS: frozenset[str] = PRIVILEGED_MANIFEST_FIELDS | frozenset(
     {
-        "expected_post_episode_state",
-        "actual_post_episode_state",
-        "ground_truth_report",
-        "trajectory",
-        "scenario_intent",
+        # This subsystem's OWN withheld vocabulary, which the canonical set has no reason to
+        # know about: the compiled plan's gold half and the Layer 2 predicate language.
+        "layer2_assertions",
+        "gold_trajectory",
+        "gold_final_reply",
+        "holds_when",
+        # Propagate-SAFE upstream and solver-UNSAFE here. The manifest's classification is
+        # right for its own consumer -- the extractor needs it for pairing and stratification
+        # -- but "safe to propagate" conflates safe-for-the-extractor with safe-for-the
+        # SOLVER, and a name like `refund_window_boundary_day_31` states the failure mode
+        # outright.
         "scenario_name",
-        "expected_failure",
-        "chaos_fired",
+        # The sharpest of them, and NOT in the canonical set because upstream it lives
+        # NESTED inside `expected_post_episode_state` rather than at the row's top level.
+        # Named here anyway: `extra="forbid"` would refuse it as an unknown key either way,
+        # but the author would get "unexpected keyword argument" instead of "this is the
+        # graded answer", and `rationale` is the one field where that matters most -- it is
+        # prose explaining why the correct decision is correct, so unlike the numeric fields
+        # it requires no reasoning to exploit.
+        #
+        # It was briefly dropped when this literal became an import-and-union, and the only
+        # thing that caught it was the refused-name count falling 21 -> 20. Hence the count
+        # assertion in tests/test_withheld_placement.py.
         "rationale",
+        # Workload-1 oracle fields that are not in the canonical privileged set because they
+        # live on nested structures rather than at the row's top level. Listed because the
+        # cost of naming a field that never appears is zero, and the cost of a consumer
+        # propagating one is invariant 3 voided rather than weakened.
         "expected_refunds",
         "required_audit_actions",
         "forbidden_audit_actions",
@@ -471,10 +491,6 @@ SOLVER_UNSAFE_FIELDS: frozenset[str] = frozenset(
         "expected_ticket_statuses",
         "escalation_required",
         "escalation_forbidden",
-        "layer2_assertions",
-        "gold_trajectory",
-        "gold_final_reply",
-        "holds_when",
     }
 )
 

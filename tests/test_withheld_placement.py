@@ -314,6 +314,9 @@ def test_the_canonical_privileged_set_is_a_subset_of_what_is_refused() -> None:
     from nl2vf.compiler.runtime_support import SOLVER_UNSAFE_FIELDS
     from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
 
+    # The canonical set is IMPORTED and unioned, not restated, so this direction is now
+    # structurally guaranteed rather than merely checked. It is asserted anyway because the
+    # guarantee holds only while the import is there, and an import is one line to delete.
     missing = sorted(set(PRIVILEGED_MANIFEST_FIELDS) - set(SOLVER_UNSAFE_FIELDS))
     assert not missing, (
         f"the workload declares {missing} privileged and the compiler's refusal list omits "
@@ -326,6 +329,17 @@ def test_the_canonical_privileged_set_is_a_subset_of_what_is_refused() -> None:
     # vocabulary (gold_trajectory, layer2_assertions, holds_when) and scenario_name, which is
     # propagate-safe upstream and solver-unsafe here. Asserting the superset direction would
     # wrongly force those back out.
+    # Named explicitly, because converting the literal to a union silently dropped
+    # `rationale` and nothing but the count caught it. `extra="forbid"` still refused it as
+    # an unknown key, so this was error-message quality rather than a leak -- which is
+    # exactly the thing the union was supposed to protect.
+    for sharp in ("rationale", "scenario_name", "trajectory", "gold_trajectory"):
+        assert sharp in SOLVER_UNSAFE_FIELDS, (
+            f"{sharp!r} is no longer refused BY NAME. It would still be refused as an "
+            f"unknown key, but the author would be told 'unexpected keyword argument' rather "
+            f"than why the field is privileged."
+        )
+
     assert set(SOLVER_UNSAFE_FIELDS) > set(PRIVILEGED_MANIFEST_FIELDS), (
         "the compiler's list should be a strict superset: it covers the canonical privileged "
         "fields plus its own withheld vocabulary and scenario_name"
