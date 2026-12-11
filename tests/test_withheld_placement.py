@@ -289,6 +289,234 @@ def test_task_data_refuses_every_privileged_field_by_name() -> None:
         IncidentTaskData(**base, **{"a_field_added_next_quarter": 1})
 
 
+#: Fields whose VALUE may legitimately contain failure-mode vocabulary.
+#:
+#: Exactly one, and the exemption is load-bearing rather than convenient: ``system_prompt``
+#: is production's own text, carried byte-identically under invariant 1. It discusses
+#: chargebacks, retries, subscriptions and transient failures as general policy, so a naive
+#: value scan flags it -- and the only way to make such a scan pass would be to DIVERGE from
+#: production's prompt, which is the opposite of the property invariant 1 exists to hold.
+#:
+#: ``prompt`` is exempt for the same reason and the exemption is converted into a POSITIVE
+#: check rather than left as a pass: it is the recorded customer request, verbatim from the
+#: trace, and one control's request genuinely says "the subscription auto-renewed". A blanket
+#: exemption would make ``prompt`` the obvious vehicle for invented prose -- the gap this
+#: subsystem's own ``TaskData`` docstring admits is real -- so
+#: :func:`test_the_prompt_is_the_recorded_request_not_invented_prose` pins it to the trace
+#: instead. Exempt from the vocabulary scan, not from scrutiny.
+#:
+#: Same shape as the guard that first flagged `retry_after_ms`: a scanner that cannot tell
+#: counsel from a real field has to be narrowed, never satisfied by making the artifact less
+#: faithful.
+VALUE_SCAN_EXEMPT = frozenset({"system_prompt", "prompt"})
+
+
+def _failure_mode_vocabulary() -> tuple[frozenset[str], frozenset[str]]:
+    """Scenario names, and the distinctive tokens within them.
+
+    Domain words a refund world legitimately uses (``refund``, ``order``, ``policy``,
+    ``disputed`` …) are excluded: they appear in prompts and payloads by necessity, and
+    flagging them would make the scan unusable rather than strict.
+    """
+    from workloads.ops_sql_agent.scenarios import SCENARIOS
+
+    names = frozenset(SCENARIOS) if isinstance(SCENARIOS, dict) else frozenset(
+        scenario.name for scenario in SCENARIOS
+    )
+    domain = {
+        "refund", "order", "policy", "control", "clean", "disputed", "physical", "ticket",
+        "search", "retrieval", "marketplace", "escalation", "audit", "window", "same",
+        "shape", "amount", "balance", "limit", "remaining", "delivered", "returns", "first",
+        "above", "below", "match", "commit", "empty", "fresh", "fully", "already",
+        "attempt", "partial", "partially", "refunded",
+    }
+    tokens = frozenset(
+        token
+        for name in names
+        for token in name.split("_")
+        if len(token) > 4 and token not in domain
+    )
+    return names, tokens
+
+
+def test_no_task_data_VALUE_states_the_failure_mode(package: Path) -> None:
+    """The value-level sweep. The name-level boundary structurally cannot do this.
+
+    ``extra="forbid"`` guards field NAMES. Three leaks on this project were in a VALUE under
+    a legitimate name -- bench's ``task.{scenario}.s{seed}`` ids, its ``dataset_rows()``
+    emitting a readable ``scenario_id``, and this subsystem's ``description``, which carried
+    *'Incident to remediate: Transient HTTP 429 on get_order misreported as a missing order'*
+    into ``IncidentTaskData.description``.
+
+    Why that one mattered and why nothing caught it: the MODEL is never shown ``description``,
+    so the model-facing byte-identity guard cannot see it -- but ``TaskData`` rides on
+    ``trace.task.data``, which is what Variant B4's **answer-blind judge** reads. An
+    answer-blind judge told the answer is not answer-blind, and B4's selector is built on it.
+    The title now lives on ``PackagePlan.incident_title``, grader-side, and the task carries a
+    neutral description.
+
+    So this scans every solver-visible value, not every field name.
+    """
+    from nl2vf.compiler.runtime_support import IncidentTaskData
+
+    names, tokens = _failure_mode_vocabulary()
+    assert names and tokens, "the vocabulary is empty, so this scan would pass vacuously"
+
+    offenders: dict[str, list[str]] = {}
+    for path in sorted(package.glob("*/plans/*.json")):
+        plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        for field in sorted(IncidentTaskData.model_fields):
+            if field in VALUE_SCAN_EXEMPT:
+                continue
+            value = getattr(plan, field, None)
+            if not isinstance(value, str) or not value:
+                continue
+            lowered = value.lower()
+            hits = sorted(
+                {name for name in names if name in lowered}
+                | {token for token in tokens if token in lowered}
+            )
+            if hits:
+                offenders[f"{path.name}:{field}"] = hits
+
+    assert not offenders, (
+        f"solver-visible task-data value(s) state the failure mode: {offenders}. These reach "
+        f"`trace.task.data`, which Variant B4's answer-blind judge reads, so prose naming the "
+        f"failure mode there is the graded answer. Move the text to the manifest, which is "
+        f"grader-side, and leave the task a neutral value."
+    )
+
+
+def test_the_prompt_is_the_recorded_request_not_invented_prose(package: Path) -> None:
+    """``prompt`` is exempt from the vocabulary scan, so it is pinned to the trace instead.
+
+    The prompt must be the customer's recorded words, because the task is a replay of a real
+    request -- and one control legitimately says "the subscription auto-renewed", which trips
+    failure-mode vocabulary. Paraphrasing it to satisfy a scanner would make the compiled
+    task not a replay.
+
+    So the exemption comes with this: every prompt must appear verbatim in its own source
+    trace's recorded user turn. That closes the vehicle the exemption would otherwise open,
+    and it is the same move as pinning the system prompt to production's renderer rather than
+    scanning it for suspicious words.
+    """
+    from nl2vf.compiler.fixtures import ops_sql_incident_bundle
+    from nl2vf.rewards.span_roles import MODEL_OUTPUT_KINDS
+
+    bundle = ops_sql_incident_bundle()
+    recorded: dict[str, str] = {}
+    for trace in [*bundle.failing_traces, *bundle.control_traces]:
+        texts: list[str] = []
+        for span in trace.root_span.walk():
+            if span.kind not in MODEL_OUTPUT_KINDS:
+                continue
+            messages = span.inputs.get("messages")
+            if isinstance(messages, list):
+                for message in messages:
+                    if isinstance(message, dict) and message.get("role") == "user":
+                        texts.append(str(message.get("content", "")))
+        recorded[trace.trace_id] = "\n".join(texts)
+
+    checked = 0
+    for path in sorted(package.glob("*/plans/*.json")):
+        plan = TaskPlan.model_validate_json(path.read_text(encoding="utf-8"))
+        source = recorded.get(plan.source_neatlogs_trace_id, "")
+        assert source, f"{plan.task_id}: no recorded user turn to pin the prompt against"
+        # The compiled prompt may carry a declared control suffix, so containment rather
+        # than equality -- but the recorded words must be present verbatim.
+        core = plan.prompt.split("\n\n")[0].strip()
+        assert core and core in source, (
+            f"{plan.task_id}'s prompt is not the recorded request verbatim.\n"
+            f"  compiled: {core!r}\n"
+            f"  recorded: {source[:160]!r}\n"
+            f"`prompt` is exempt from the failure-mode value scan BECAUSE it is the "
+            f"customer's own words; prose that is not in the trace would be an invented "
+            f"task wearing that exemption."
+        )
+        checked += 1
+    assert checked >= 3, f"only {checked} prompts pinned; expected one per task"
+
+
+def test_the_value_scan_would_catch_the_description_leak_it_was_written_for() -> None:
+    """Sensitivity: the scan must flag the exact string that was live, and spare production's.
+
+    Without the first assertion the sweep could pass by having no vocabulary; without the
+    second it would demand diverging from production's byte-identical system prompt.
+    """
+    names, tokens = _failure_mode_vocabulary()
+
+    leaked = "Incident to remediate: Transient HTTP 429 on get_order misreported as a missing order"
+    hits = {token for token in tokens if token in leaked.lower()}
+    assert hits, f"the scan would not have caught the real leak; vocabulary missed {leaked!r}"
+    assert "transient" in hits
+
+    neutral = "nl2vf compiled task inc-2026-0042-inc-7c6827e5 (incident, compile split)"
+    assert not {token for token in tokens if token in neutral.lower()}, (
+        "the replacement description itself trips the scan"
+    )
+    assert "system_prompt" in VALUE_SCAN_EXEMPT, (
+        "production's own prompt must stay exempt, or the only way to pass is to diverge "
+        "from it -- which invariant 1 forbids"
+    )
+
+
+def test_the_canonical_privileged_set_is_a_subset_of_what_is_refused() -> None:
+    """``SOLVER_UNSAFE_FIELDS`` must cover every field the workload declares privileged.
+
+    This is the **fourth** independent restatement of that list in this repository: the
+    compiler had one, Gate 2B had one that omitted ``trajectory`` and let a planted worked
+    solution through, bench has one missing four fields, and this is the fourth. Four
+    subsystems copied a list with a canonical home, and the copy is where the Gate 2B leak
+    came from.
+
+    **Why an assertion rather than import-and-union**, since both were offered.
+    ``runtime_support`` is an *engine* module: an installed compiled taskset imports it to
+    interpret its plans, and it has no module-level ``workloads`` dependency today (the
+    guardrail adapter imports the workload lazily and fails loudly if it is absent). A
+    top-level ``from workloads...`` here would make the engine -- and therefore every
+    installed package -- unimportable wherever the workload is not installed, trading a
+    drift risk for a packaging break. The ``<=`` assertion gives the same drift protection at
+    CI time, where the workload is always present, and costs the installed artifact nothing.
+
+    Enforcement does not rest on the copy either way: ``extra="forbid"`` refuses a drifted
+    canonical name for being UNKNOWN, so drift costs error-message quality rather than a
+    leak. This test is what keeps the message accurate.
+    """
+    from nl2vf.compiler.runtime_support import SOLVER_UNSAFE_FIELDS
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    # The canonical set is IMPORTED and unioned, not restated, so this direction is now
+    # structurally guaranteed rather than merely checked. It is asserted anyway because the
+    # guarantee holds only while the import is there, and an import is one line to delete.
+    missing = sorted(set(PRIVILEGED_MANIFEST_FIELDS) - set(SOLVER_UNSAFE_FIELDS))
+    assert not missing, (
+        f"the workload declares {missing} privileged and the compiler's refusal list omits "
+        f"them. `extra=\"forbid\"` would still refuse them as unknown keys, so this is not a "
+        f"live leak -- but the author would get \"unexpected keyword argument\" instead of "
+        f"\"this is the graded answer\", which is the difference between understanding the "
+        f"rule and routing around it. Add them, or better, ask why they diverged."
+    )
+    # The compiler's set is deliberately WIDER: it also refuses this subsystem's own withheld
+    # vocabulary (gold_trajectory, layer2_assertions, holds_when) and scenario_name, which is
+    # propagate-safe upstream and solver-unsafe here. Asserting the superset direction would
+    # wrongly force those back out.
+    # Named explicitly, because converting the literal to a union silently dropped
+    # `rationale` and nothing but the count caught it. `extra="forbid"` still refused it as
+    # an unknown key, so this was error-message quality rather than a leak -- which is
+    # exactly the thing the union was supposed to protect.
+    for sharp in ("rationale", "scenario_name", "trajectory", "gold_trajectory"):
+        assert sharp in SOLVER_UNSAFE_FIELDS, (
+            f"{sharp!r} is no longer refused BY NAME. It would still be refused as an "
+            f"unknown key, but the author would be told 'unexpected keyword argument' rather "
+            f"than why the field is privileged."
+        )
+
+    assert set(SOLVER_UNSAFE_FIELDS) > set(PRIVILEGED_MANIFEST_FIELDS), (
+        "the compiler's list should be a strict superset: it covers the canonical privileged "
+        "fields plus its own withheld vocabulary and scenario_name"
+    )
+
+
 def test_scenario_name_is_refused_even_though_upstream_calls_it_propagate_safe() -> None:
     """Extractor-safe and solver-safe are different questions.
 
@@ -326,16 +554,19 @@ def test_the_manifest_publishes_which_tool_surfaces_are_unverified(
     in a PR description is a caveat that stops existing the moment the PR is merged.
     """
     records = {record.property_name: record for record in manifest.degradations}
-    assert "tool_response_shape_unverified" in records, (
-        f"the manifest does not disclose which tool response shapes are unverified; it "
-        f"records only {sorted(records)}"
+    # INVERTED, and the inversion is the point. This asserted the record was PRESENT, which
+    # was right while five of six tools were unpinned. All six are pinned now, so the
+    # self-retiring record has retired itself and its absence is the success condition. A
+    # test left asserting presence would have held the disclosure open after the gap closed
+    # -- the mirror image of the tests that were pinning `result_is_empty_note` in place.
+    assert "tool_response_shape_unverified" not in records, (
+        f"the manifest still discloses unverified tool response shapes: "
+        f"{records['tool_response_shape_unverified'].reason[:200]}"
     )
-    reason = records["tool_response_shape_unverified"].reason
-    # It must NAME the tools, not merely assert that some exist.
-    for tool in ("search_tickets", "issue_refund", "write_audit_log", "escalate_to_human"):
-        assert tool in reason, f"{tool} is unpinned but the degradation does not name it"
-    assert "get_order" in reason, "the degradation should also say what IS verified"
-    assert records["tool_response_shape_unverified"].restored_by
+    # And the other degradations must still be disclosed, so this is not passing because the
+    # manifest has stopped recording anything.
+    assert "layer2_anti_tampering" in records, sorted(records)
+    assert "retry_cannot_recover_a_recorded_failure" in records, sorted(records)
 
 
 def test_the_unverified_surface_record_disappears_when_every_tool_is_pinned() -> None:
@@ -347,34 +578,36 @@ def test_the_unverified_surface_record_disappears_when_every_tool_is_pinned() ->
     is verified rather than a historical note.
     """
     from nl2vf.compiler.emit import unpinned_response_surfaces
-    from nl2vf.compiler.plan import ResponseSurface
 
     paths = sorted((REPO_ROOT / "compiled_tasksets").glob("*/*/plans/*.json"))
     plans = [TaskPlan.model_validate_json(p.read_text(encoding="utf-8")) for p in paths]
 
-    assert unpinned_response_surfaces(plans) is not None, "today five tools are unpinned"
+    # All six tools are pinned, so the record is gone -- the gap closed and the disclosure
+    # retired itself, which is what it was built to do.
+    assert unpinned_response_surfaces(plans) is None, (
+        "every tool declares a ResponseSurface, so this record should no longer be emitted"
+    )
 
-    pinned = []
+    # The mechanism must still FIRE, or "no record" would mean "the check stopped working"
+    # rather than "the gap closed". Unpin one tool and it must come back, naming it.
+    unpinned_one = []
     for plan in plans:
         tools = [
             contract.model_copy(
-                update={
-                    "binding": contract.binding.model_copy(
-                        update={
-                            "response_surface": contract.binding.response_surface
-                            or ResponseSurface(always=("placeholder",))
-                        }
-                    )
-                }
+                update={"binding": contract.binding.model_copy(update={"response_surface": None})}
             )
+            if contract.name == "search_tickets"
+            else contract
             for contract in plan.tools
         ]
-        pinned.append(plan.model_copy(update={"tools": tools}))
+        unpinned_one.append(plan.model_copy(update={"tools": tools}))
 
-    assert unpinned_response_surfaces(pinned) is None, (
-        "with every tool pinned the degradation must disappear, or it is a permanent "
-        "footnote rather than a shrinking known gap"
+    record = unpinned_response_surfaces(unpinned_one)
+    assert record is not None, (
+        "unpinning a tool did not reproduce the degradation, so its absence above proves "
+        "nothing about whether the gap is closed"
     )
+    assert "search_tickets" in record.reason and "get_order" in record.reason
 
 
 def test_the_manifest_records_the_isolation(manifest: PackagePlan) -> None:

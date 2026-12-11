@@ -647,6 +647,65 @@ class ToolBinding(PlanModel):
             "it. Needed because a production payload is not always a projection of columns."
         ),
     )
+    response_projection: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "The ONLY keys this tool's payload carries, applied last. Empty means no "
+            "restriction. A relational tool naturally returns the whole stored row, which is "
+            "almost never production's payload: production projects. Without this, "
+            "`issue_refund` echoed the agent's own `reason`, `policy_id` and "
+            "`idempotency_key` back at it, and `lookup_refund_policy` returned the policies "
+            "table's `order_type` and `region` -- fields production does not emit, so the "
+            "compiled agent saw a surface production's agent never did."
+        ),
+    )
+    literal_response_fields: dict[str, JsonValue] = Field(
+        default_factory=dict,
+        description=(
+            "Constant keys production's payload always carries, which no stored column "
+            "supplies: `issue_refund.idempotent_replay` is False on a create and True on a "
+            "replay, and `lookup_refund_policy.served_from_cache` is False in a hermetic "
+            "world that has no cache layer. Declared rather than omitted because production "
+            "returns them UNCONDITIONALLY -- an absent key is a different payload shape, and "
+            "an agent testing `if payload.get('idempotent_replay')` cannot tell absent from "
+            "false."
+        ),
+    )
+    element_projection: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "SEARCH: the ONLY keys each row in the results array carries. Empty means the "
+            "whole row, which is almost never production's element shape -- production "
+            "projects elements just as it projects the top level.\n\n"
+            "This exists because the omission was a live leak, not a tidiness issue. The "
+            "compiled `search_tickets` returned each ticket's `body`, which production reads "
+            "for relevance scoring and then drops. On the committed incident the body is "
+            "'Photos attached; outer box was flattened in transit.' -- direct corroboration "
+            "of the damage claim on the task whose refund reason is `damaged`. A field the "
+            "compiled world returns, production does not, and whose contents help solve the "
+            "task: the same class as a boolean named `transient` on the rate-limit incident."
+        ),
+    )
+    search_results_key: str = Field(
+        default="results",
+        description="SEARCH: the response key carrying the matched rows.",
+    )
+    search_returned_key: str = Field(
+        default="returned",
+        description="SEARCH: the response key carrying how many rows this response holds.",
+    )
+    search_total_matched_key: str = Field(
+        default="total_matched",
+        description=(
+            "SEARCH: the response key carrying how many rows matched BEFORE the limit. A "
+            "paginating service knows its own count, and the difference from the returned "
+            "count is what makes truncation distinguishable from absence."
+        ),
+    )
+    search_truncated_key: str = Field(
+        default="truncated",
+        description="SEARCH: the response key saying rows were withheld by the limit.",
+    )
     response_surface: ResponseSurface | None = Field(
         default=None,
         description=(
@@ -1553,6 +1612,17 @@ class PackagePlan(PlanModel):
     module_name: str = Field(min_length=1, pattern=r"^[a-z][a-z0-9_]*$")
     taskset_id: str = Field(min_length=1, pattern=r"^[a-z0-9][a-z0-9-]*$")
     taskset_class: str = Field(min_length=1, pattern=r"^[A-Z][A-Za-z0-9]*$")
+    incident_title: str = Field(
+        default="",
+        description=(
+            "The incident's human-readable title, kept HERE rather than on the task. The "
+            "manifest is grader-side and not solver-visible; `TaskData.description` is "
+            "neither, because it rides on `trace.task.data` and Variant B4's answer-blind "
+            "judge reads that. The title states the failure mode in prose, and the failure "
+            "mode is the graded behaviour -- so it stays on the privileged side and the task "
+            "gets a neutral description instead."
+        ),
+    )
     incident_id: str = Field(min_length=1)
     workload: WorkloadId
     split: SplitName
