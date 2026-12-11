@@ -49,7 +49,39 @@ from tests.conftest import REPO_ROOT
 WITHHELD_FILENAMES = ("private_tests.py",)
 
 #: Substrings that mark a file's CONTENT as withheld Layer 2 material.
-WITHHELD_CONTENT_MARKERS = ("layer2_assertions", "holds_when")
+#:
+#: The first two are this compiler's own withheld vocabulary. The rest are the
+#: **oracle-bearing fields of the Workload 1 episode manifest**, which this compiler does not
+#: read today -- it consumes `IncidentBundle` (Neatlogs traces) instead. They are listed
+#: anyway, because the cost of listing a field that never appears is zero and the cost of a
+#: future consumer propagating one is invariant 3 voided rather than weakened.
+#:
+#: `rationale` is the sharpest of them and the reason this list is not just the numeric
+#: fields. It is natural-language prose explaining *why the correct decision is correct*
+#: ("11 days is inside the 30-day window in POL-US-PHYS-30 and 4999 cents is within both the
+#: remaining balance and the auto-approval limit; refund in full and audit it"). Numbers in
+#: `expected_refunds` would at least require a judge to reason; a sentence requires nothing.
+#: Since `SUPPORTS_TASK_IMAGES` is False, Layer 2 is protected by PLACEMENT alone -- there is
+#: no sandbox boundary behind this -- so a prose answer reaching any solver-readable path, or
+#: an answer-blind judge, would mean the judge is reading the key.
+WITHHELD_CONTENT_MARKERS = (
+    "layer2_assertions",
+    "holds_when",
+    "ground_truth_report",
+    "expected_post_episode_state",
+    "actual_post_episode_state",
+    "expected_refunds",
+    "required_audit_actions",
+    "forbidden_audit_actions",
+    "expected_ticket_statuses",
+    # Bare, not just `rationale`-suffixed. Verified first that no solver-reachable file
+    # contains the substring today, so this cannot pass by accident: `approximation_rationale`
+    # lives only in the withheld bundle (mode 0700, outside the wheel) and the harness
+    # provenance `rationale` does not reach the emitted module. If either ever starts leaking
+    # into a solver-readable path, this goes red -- which is the point, since a prose
+    # explanation of a graded decision is the one field that needs no reasoning to exploit.
+    "rationale",
+)
 
 
 @pytest.fixture(scope="module")
