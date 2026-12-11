@@ -372,16 +372,17 @@ def test_an_empty_oracle_field_is_not_reported() -> None:
 def test_the_scan_list_is_derived_from_the_workloads_own_privileged_set() -> None:
     """The authoritative list is the workload's, consumed rather than re-listed.
 
-    PR #23 made the placement rule machine-readable so consumers call a function instead of
-    remembering a rule. If this scan kept its own copy, a field classified privileged there
-    would not enter the scan here -- and an author-written allowlist has already hidden two
-    genuine mismatches in this project. This test is what makes the derivation load-bearing:
-    it goes red if the two ever diverge.
+    PR #23 made the placement rule machine-readable; PR #33 moved the canonical set into
+    :mod:`nl2vf.contracts` and added an AST guard that fails the build on any restatement.
+    If this scan kept its own copy, a field classified privileged there would not enter the
+    scan here -- and an author-written allowlist has already hidden two genuine mismatches in
+    this project. This test is what makes the derivation load-bearing: it goes red if the two
+    ever diverge.
     """
-    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
 
     assert set(PRIVILEGED_MANIFEST_FIELDS) <= set(ORACLE_MARKERS), (
-        f"the workload classifies "
+        f"the contract classifies "
         f"{sorted(set(PRIVILEGED_MANIFEST_FIELDS) - set(ORACLE_MARKERS))} as privileged but "
         f"the placement scan does not look for it"
     )
@@ -411,7 +412,7 @@ def test_the_nested_oracle_keys_are_scanned_too() -> None:
     assert "final_response" in ORACLE_CONTENT_MARKERS
     # The contract's own top-level fields must NOT be duplicated here -- a second copy of a
     # field the contract already classifies is the drift this module exists to avoid.
-    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
 
     assert set(ORACLE_CONTENT_MARKERS).isdisjoint(PRIVILEGED_MANIFEST_FIELDS)
 
@@ -613,7 +614,7 @@ def test_an_unavailable_consuming_contract_is_reported_not_absorbed(monkeypatch)
     assert solver_unsafe_contract_available() is False
     # Still works, still includes the workload's set -- narrower, not broken.
     narrowed = set(oracle_markers())
-    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
 
     assert set(PRIVILEGED_MANIFEST_FIELDS) <= narrowed
 

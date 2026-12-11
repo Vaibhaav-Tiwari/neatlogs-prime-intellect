@@ -48,7 +48,6 @@ __all__ = [
     "ARGUMENT_KEY_SPELLINGS",
     "MIN_WORKED_SOLUTION_CALLS",
     "TOOL_KEY_SPELLINGS",
-    "PrivilegedContractUnavailable",
     "ORACLE_CONTENT_MARKERS",
     "ORACLE_MARKERS",
     "VERIFIER_MARKERS",
@@ -245,7 +244,7 @@ ORACLE_CONTENT_MARKERS: tuple[str, ...] = (
 )
 """Oracle keys that live **inside** the manifest's privileged fields, not beside them.
 
-The workload's own ``PRIVILEGED_MANIFEST_FIELDS`` names the top-level fields
+:data:`nl2vf.contracts.PRIVILEGED_MANIFEST_FIELDS` names the top-level fields
 (``ground_truth_report``, ``expected_post_episode_state``, ...). These are the keys *within*
 them, and they are scanned separately for one reason: oracle content does not always arrive
 attached to its manifest row. A consumer that pulled ``ground_truth_report["rationale"]`` out
@@ -265,49 +264,26 @@ rather than left to the reader.
 """
 
 
-class PrivilegedContractUnavailable(RuntimeError):
-    """The workload's privileged-field contract could not be imported.
-
-    Raised instead of falling back to a hand-written list. A fallback is the defect this
-    project keeps paying for in new costumes: a second copy of a truth that was right when
-    written and silently wrong later. The first version of this module *did* carry such a
-    fallback, it omitted ``trajectory``, ``scenario_intent``, ``expected_failure`` and
-    ``chaos_fired``, and an audit planted the paired control's real worked solution on a
-    solver-visible plan and watched Gate 2B return PASSED with ``placement_findings=0``.
-
-    ``trajectory`` is the sharpest field in SPEC §9.26 and it was the one the copy omitted.
-    So there is no fallback now: a scan that cannot read the contract refuses to run rather
-    than running narrower than the contract, because a narrower scan reports a clean bill of
-    health it has not earned.
-    """
-
-
 def _privileged_manifest_fields() -> tuple[str, ...]:
-    """The workload's OWN privileged-field set, imported rather than restated.
+    """The canonical privileged-field set, imported from the contract surface.
 
-    PR #23 made the placement rule machine-readable precisely so consumers call a function
-    instead of remembering a rule, and built a partition test so that a newly-added
-    privileged field fails the build. A hand-copied list in this gate defeats that mechanism
-    entirely -- which is why this imports, and why failure to import is fatal rather than
-    silently degraded.
+    PR #33 moved this set into :mod:`nl2vf.contracts` and added a repo-wide AST guard that
+    fails the build if any module outside contracts defines a literal collection containing
+    these names. That guard is the right mechanism and this module is now on the correct side
+    of it: there is no literal here to drift.
 
-    Imported lazily so :mod:`nl2vf.validation` stays importable without the workload package;
-    the error surfaces when a scan actually runs, where it is actionable.
-
-    Raises:
-        PrivilegedContractUnavailable: the contract could not be imported.
+    **The import is unconditional, and that is the change #33 bought.** The previous version
+    imported from ``workloads.ops_sql_agent.episode`` lazily, with a documented asymmetry: a
+    failure had to be fatal (a narrower scan silently reports a clean bill of health it has
+    not earned) but the import itself could not be made unconditional, because a gauntlet
+    module importing a *workload* is both wrong-shaped and expensive. The affordance was the
+    cause of the whole defect class -- four subsystems retyped the set rather than import a
+    workload, and one hand copy omitted ``trajectory``, which is how a planted worked solution
+    got through Gate 2B. With the set in contracts the import costs nothing measurable and is
+    simply correct, so the asymmetry and the error class it needed are both gone.
     """
-    try:
-        from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
-    except ImportError as exc:  # pragma: no cover - the workload ships in this repository
-        raise PrivilegedContractUnavailable(
-            "cannot import workloads.ops_sql_agent.episode.PRIVILEGED_MANIFEST_FIELDS, which "
-            "is the authoritative list of oracle-bearing episode-manifest fields (SPEC §9.26). "
-            "Refusing to scan with a hand-written substitute: a narrower list is exactly how "
-            "`trajectory` -- the paired control's real worked solution, prose final_response "
-            "included -- reached a solver-visible plan while this gate reported "
-            f"placement_findings=0. Original error: {exc}"
-        ) from exc
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
+
     return tuple(sorted(PRIVILEGED_MANIFEST_FIELDS))
 
 

@@ -369,12 +369,12 @@ def test_the_privileged_field_set_is_imported_not_restated(package, incident) ->
     hand-copied list in this gate defeats that mechanism, so the derivation is asserted here
     rather than trusted -- and there is no fallback list to drift from.
     """
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
     from nl2vf.validation.placement import (
         ORACLE_CONTENT_MARKERS,
         _solver_unsafe_fields,
         oracle_markers,
     )
-    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
 
     expected = (
         set(PRIVILEGED_MANIFEST_FIELDS)
@@ -391,28 +391,44 @@ def test_the_privileged_field_set_is_imported_not_restated(package, incident) ->
         assert field in oracle_markers(), field
 
 
-def test_the_scan_refuses_to_run_rather_than_run_narrower_than_the_contract(
-    monkeypatch,
-) -> None:
-    """No fallback list. A scan that cannot read the contract must fail loudly.
+def test_the_scan_holds_no_literal_copy_of_the_privileged_set() -> None:
+    """No fallback list, and now no error class for one either.
 
-    A narrower scan reports a clean bill of health it has not earned, which is exactly how
-    `trajectory` reached a solver-visible plan while the gate said nothing.
+    The earlier version of this test denied the import of
+    ``workloads.ops_sql_agent.episode`` and asserted a custom
+    ``PrivilegedContractUnavailable`` was raised. PR #33 made that whole mechanism
+    unnecessary: the set lives in :mod:`nl2vf.contracts`, the import costs nothing
+    measurable, and a module that cannot import its own contract surface has a broken
+    installation rather than a degraded scan. So the guard changes shape -- from "fail loudly
+    if the import fails" to "there is nothing here to drift from" -- and this test asserts
+    the stronger property directly.
+
+    The affordance was the original cause. Four subsystems retyped the set because it lived
+    in a *workload* and a gauntlet module cannot reasonably import one; one hand copy omitted
+    ``trajectory``, and a planted worked solution went through Gate 2B. Moving the set fixed
+    the reason, which is why the error class could go.
     """
-    import builtins
+    import inspect
 
-    from nl2vf.validation.placement import PrivilegedContractUnavailable, oracle_markers
+    from nl2vf.contracts import PRIVILEGED_MANIFEST_FIELDS
+    from nl2vf.validation import placement
 
-    real_import = builtins.__import__
+    source = inspect.getsource(placement)
+    # Every canonical name must appear at most as the imported symbol, never as a literal
+    # string in this module. Two or more would also trip PR #33's repo-wide AST guard.
+    literals = sorted(
+        field for field in PRIVILEGED_MANIFEST_FIELDS if f'"{field}"' in source
+    )
+    assert literals == [], (
+        f"nl2vf/validation/placement.py restates privileged field name(s) {literals} as "
+        f"string literals instead of importing them. PR #33's AST guard exists to catch "
+        f"exactly this, and a hand copy of this set is what let a worked solution through "
+        f"Gate 2B."
+    )
+    # And the set actually in use is the contract's, not a subset of it.
+    from nl2vf.validation.placement import oracle_markers
 
-    def deny(name, *args, **kwargs):
-        if name == "workloads.ops_sql_agent.episode":
-            raise ImportError("denied for this test")
-        return real_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", deny)
-    with pytest.raises(PrivilegedContractUnavailable, match="Refusing to scan"):
-        oracle_markers()
+    assert set(PRIVILEGED_MANIFEST_FIELDS) <= set(oracle_markers())
 
 
 def test_gate2b_rejects_the_episode_manifests_prose_rationale(broken, package) -> None:
