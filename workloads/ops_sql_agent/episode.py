@@ -146,6 +146,20 @@ def solver_safe_row(row: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in row.items() if key in SOLVER_SAFE_MANIFEST_FIELDS}
 
 
+def scenario_id_for(scenario_name: str) -> str:
+    """This workload's **single** scenario-id derivation site.
+
+    Everything in Workload 1 that needs the opaque Gate 6 join key goes through here --
+    ``episode_id_for``, the manifest row, and the band-input summary -- so the module count
+    the Gate 6 carrier guard enumerates stays at one rather than growing with each new caller.
+    That is the point of the guard: deriving is legitimate only where the key *originates*, and
+    adding call sites to an allowlist is the slow way to lose track of where that is.
+    """
+    return derive_scenario_id(
+        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario_name
+    )
+
+
 def episode_id_for(scenario_name: str, seed: int) -> str:
     """Deterministic, **opaque** episode id: the same episode is the same id on every run.
 
@@ -167,10 +181,7 @@ def episode_id_for(scenario_name: str, seed: int) -> str:
     reverse function in contracts. The episode manifest is the authority for it (SPEC.md
     §9.26), which is exactly where a privileged mapping belongs.
     """
-    scenario_id = derive_scenario_id(
-        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario_name
-    )
-    return f"{scenario_id}:seed{seed}"
+    return f"{scenario_id_for(scenario_name)}:seed{seed}"
 
 
 @dataclass(slots=True)
@@ -263,9 +274,7 @@ class EpisodeResult:
             "schema_version": SCHEMA_VERSION,
             "workload": str(WorkloadId.OPS_SQL_AGENT),
             "workflow_name": self.workflow_name,
-            "scenario_id": derive_scenario_id(
-                workload=WorkloadId.OPS_SQL_AGENT, scenario_name=self.scenario.name
-            ),
+            "scenario_id": scenario_id_for(self.scenario.name),
             "episode_id": self.episode_id,
             "scenario_name": self.scenario.name,
             "scenario_role": str(self.scenario.role),
@@ -798,6 +807,7 @@ __all__ = [
     "append_manifest",
     "assert_pair_clock_coverage",
     "episode_id_for",
+    "scenario_id_for",
     "pair_clock_coverage",
     "preflight_clock_observable",
     "read_manifest",

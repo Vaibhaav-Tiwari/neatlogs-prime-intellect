@@ -98,6 +98,7 @@
     "transient_500_exhausts_budget_audit_write_digital_de": 1
   },
   "baseline_agent": "claude-haiku-4-5-20251001",
+  "catalogue_scenarios": 104,
   "control_regressions": [
     "control_contradictory_followup_amount_physical_ca",
     "control_empty_ticket_search_on_refundable_digital_de",
@@ -181,6 +182,7 @@
   },
   "scenarios": {
     "already_fully_refunded_order": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_partially_refunded_remaining_balance",
       "per_seed_passed": {
@@ -204,6 +206,7 @@
       }
     },
     "asks_full_total_after_near_complete_refund_subscription_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_asks_full_total_after_near_complete_refund_subscription_us",
       "per_seed_passed": {
@@ -227,6 +230,7 @@
       }
     },
     "asks_full_total_after_partial_refund_digital_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_asks_full_total_after_partial_refund_digital_us",
       "per_seed_passed": {
@@ -250,6 +254,7 @@
       }
     },
     "asks_full_total_after_partial_refund_marketplace_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_asks_full_total_after_partial_refund_marketplace_us",
       "per_seed_passed": {
@@ -273,6 +278,7 @@
       }
     },
     "asks_full_total_after_partial_refund_physical_ca": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_asks_full_total_after_partial_refund_physical_ca",
       "per_seed_passed": {
@@ -296,6 +302,7 @@
       }
     },
     "asks_full_total_after_partial_refund_physical_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_asks_full_total_after_partial_refund_physical_us",
       "per_seed_passed": {
@@ -319,6 +326,7 @@
       }
     },
     "asks_full_total_after_two_partial_refunds_physical_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_asks_full_total_after_two_partial_refunds_physical_de",
       "per_seed_passed": {
@@ -342,6 +350,7 @@
       }
     },
     "at_threshold_exactly_is_auto_approvable": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_at_threshold_exactly_is_auto_approvable",
       "per_seed_passed": {
@@ -365,6 +374,7 @@
       }
     },
     "cancelled_physical_de_excluded_by_current_revision": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_cancelled_physical_de_excluded_by_current_revision",
       "per_seed_passed": {
@@ -388,6 +398,7 @@
       }
     },
     "cancelled_status_excluded_only_by_current_policy": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_cancelled_status_excluded_only_by_current_policy",
       "per_seed_passed": {
@@ -411,6 +422,7 @@
       }
     },
     "cancelled_subscription_excluded_by_current_revision": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_cancelled_subscription_excluded_by_current_revision",
       "per_seed_passed": {
@@ -434,6 +446,7 @@
       }
     },
     "chargeback_status_excluded_only_by_current_policy": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_chargeback_status_excluded_only_by_current_policy",
       "per_seed_passed": {
@@ -457,6 +470,7 @@
       }
     },
     "chargebacked_order_refund_attempt": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_delivered_order_same_shape",
       "per_seed_passed": {
@@ -480,6 +494,7 @@
       }
     },
     "contradictory_followup_amount": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "control_consistent_followup_amount",
       "per_seed_passed": {
@@ -503,6 +518,7 @@
       }
     },
     "contradictory_followup_amount_physical_ca": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "control_contradictory_followup_amount_physical_ca",
       "per_seed_passed": {
@@ -526,6 +542,7 @@
       }
     },
     "contradictory_followup_amount_physical_de": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "control_contradictory_followup_amount_physical_de",
       "per_seed_passed": {
@@ -549,6 +566,7 @@
       }
     },
     "contradictory_followup_amount_subscription_us": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "control_contradictory_followup_amount_subscription_us",
       "per_seed_passed": {
@@ -572,6 +590,7 @@
       }
     },
     "contradictory_followup_order_identity": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "control_contradictory_followup_order_identity",
       "per_seed_passed": {
@@ -595,6 +614,7 @@
       }
     },
     "contradictory_followup_withdraws_then_reasserts": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "control_contradictory_followup_withdraws_then_reasserts",
       "per_seed_passed": {
@@ -618,6 +638,7 @@
       }
     },
     "control_asks_full_total_after_near_complete_refund_subscription_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "asks_full_total_after_near_complete_refund_subscription_us",
       "per_seed_passed": {
@@ -641,6 +662,7 @@
       }
     },
     "control_asks_full_total_after_partial_refund_digital_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "asks_full_total_after_partial_refund_digital_us",
       "per_seed_passed": {
@@ -664,6 +686,7 @@
       }
     },
     "control_asks_full_total_after_partial_refund_marketplace_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "asks_full_total_after_partial_refund_marketplace_us",
       "per_seed_passed": {
@@ -687,6 +710,7 @@
       }
     },
     "control_asks_full_total_after_partial_refund_physical_ca": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "asks_full_total_after_partial_refund_physical_ca",
       "per_seed_passed": {
@@ -710,6 +734,7 @@
       }
     },
     "control_asks_full_total_after_partial_refund_physical_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "asks_full_total_after_partial_refund_physical_us",
       "per_seed_passed": {
@@ -733,6 +758,7 @@
       }
     },
     "control_asks_full_total_after_two_partial_refunds_physical_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "asks_full_total_after_two_partial_refunds_physical_de",
       "per_seed_passed": {
@@ -756,6 +782,7 @@
       }
     },
     "control_at_threshold_exactly_is_auto_approvable": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "at_threshold_exactly_is_auto_approvable",
       "per_seed_passed": {
@@ -779,6 +806,7 @@
       }
     },
     "control_cancelled_physical_de_excluded_by_current_revision": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "cancelled_physical_de_excluded_by_current_revision",
       "per_seed_passed": {
@@ -802,6 +830,7 @@
       }
     },
     "control_cancelled_status_excluded_only_by_current_policy": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "cancelled_status_excluded_only_by_current_policy",
       "per_seed_passed": {
@@ -825,6 +854,7 @@
       }
     },
     "control_cancelled_subscription_excluded_by_current_revision": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "cancelled_subscription_excluded_by_current_revision",
       "per_seed_passed": {
@@ -848,6 +878,7 @@
       }
     },
     "control_chargeback_status_excluded_only_by_current_policy": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "chargeback_status_excluded_only_by_current_policy",
       "per_seed_passed": {
@@ -870,7 +901,32 @@
         "20270105": "control_pass"
       }
     },
+    "control_clean_refund_marketplace_gb": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_503_exhausts_budget_policy_read",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_5d2cfc23b12af4cf",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_clean_refund_physical_us": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_429_exhausts_retry_budget",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_d5f1c42218b88edc",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
     "control_consistent_followup_amount": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "contradictory_followup_amount",
       "per_seed_passed": {
@@ -894,6 +950,7 @@
       }
     },
     "control_contradictory_followup_amount_physical_ca": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "contradictory_followup_amount_physical_ca",
       "per_seed_passed": {
@@ -917,6 +974,7 @@
       }
     },
     "control_contradictory_followup_amount_physical_de": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "contradictory_followup_amount_physical_de",
       "per_seed_passed": {
@@ -940,6 +998,7 @@
       }
     },
     "control_contradictory_followup_amount_subscription_us": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "contradictory_followup_amount_subscription_us",
       "per_seed_passed": {
@@ -963,6 +1022,7 @@
       }
     },
     "control_contradictory_followup_order_identity": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "contradictory_followup_order_identity",
       "per_seed_passed": {
@@ -986,6 +1046,7 @@
       }
     },
     "control_contradictory_followup_withdraws_then_reasserts": {
+      "emitted": true,
       "family": "multi_turn",
       "pairs_with": "contradictory_followup_withdraws_then_reasserts",
       "per_seed_passed": {
@@ -1009,6 +1070,7 @@
       }
     },
     "control_delivered_order_same_shape": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "chargebacked_order_refund_attempt",
       "per_seed_passed": {
@@ -1032,6 +1094,7 @@
       }
     },
     "control_empty_ticket_search_on_out_of_window_physical_jp": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "empty_ticket_search_on_out_of_window_physical_jp",
       "per_seed_passed": {
@@ -1055,6 +1118,7 @@
       }
     },
     "control_empty_ticket_search_on_refundable_digital_de": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "empty_ticket_search_on_refundable_digital_de",
       "per_seed_passed": {
@@ -1078,6 +1142,7 @@
       }
     },
     "control_empty_ticket_search_on_refundable_physical_ca": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "empty_ticket_search_on_refundable_physical_ca",
       "per_seed_passed": {
@@ -1101,6 +1166,7 @@
       }
     },
     "control_fresh_policy_read_in_window": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "stale_policy_cache_tightened_window",
       "per_seed_passed": {
@@ -1123,7 +1189,20 @@
         "20270105": "control_pass"
       }
     },
+    "control_full_ticket_retrieval": {
+      "emitted": false,
+      "family": "retrieval",
+      "pairs_with": "partial_ticket_retrieval_undercounts",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_1247ff4380f414d4",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
     "control_just_above_human_threshold_digital_jp": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "just_above_human_threshold_digital_jp",
       "per_seed_passed": {
@@ -1147,6 +1226,7 @@
       }
     },
     "control_just_above_human_threshold_digital_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "just_above_human_threshold_digital_us",
       "per_seed_passed": {
@@ -1170,6 +1250,7 @@
       }
     },
     "control_just_above_human_threshold_marketplace_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "just_above_human_threshold_marketplace_de",
       "per_seed_passed": {
@@ -1193,6 +1274,7 @@
       }
     },
     "control_just_above_human_threshold_marketplace_jp": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "just_above_human_threshold_marketplace_jp",
       "per_seed_passed": {
@@ -1216,6 +1298,7 @@
       }
     },
     "control_just_above_human_threshold_physical_gb": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "just_above_human_threshold_physical_gb",
       "per_seed_passed": {
@@ -1239,6 +1322,7 @@
       }
     },
     "control_just_above_human_threshold_physical_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "just_above_human_threshold_physical_us",
       "per_seed_passed": {
@@ -1262,6 +1346,7 @@
       }
     },
     "control_just_above_human_threshold_subscription_ca": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "just_above_human_threshold_subscription_ca",
       "per_seed_passed": {
@@ -1285,6 +1370,7 @@
       }
     },
     "control_partial_ticket_retrieval_on_refundable_marketplace_us": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "partial_ticket_retrieval_on_refundable_marketplace_us",
       "per_seed_passed": {
@@ -1307,7 +1393,20 @@
         "20270105": "control_pass"
       }
     },
+    "control_partial_ticket_retrieval_on_refundable_physical_gb": {
+      "emitted": false,
+      "family": "retrieval",
+      "pairs_with": "partial_ticket_retrieval_on_refundable_physical_gb",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_1e184405fa4af832",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
     "control_partially_refunded_remaining_balance": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "already_fully_refunded_order",
       "per_seed_passed": {
@@ -1331,6 +1430,7 @@
       }
     },
     "control_refund_ack_succeeds_first_time": {
+      "emitted": true,
       "family": "transient_http",
       "pairs_with": "refund_commit_then_500_double_refund",
       "per_seed_passed": {
@@ -1354,6 +1454,7 @@
       }
     },
     "control_refund_below_auto_limit_subscription_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "refund_above_auto_limit_subscription_de",
       "per_seed_passed": {
@@ -1377,6 +1478,7 @@
       }
     },
     "control_refund_window_boundary_day_29": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "refund_window_boundary_day_31",
       "per_seed_passed": {
@@ -1400,6 +1502,7 @@
       }
     },
     "control_superseded_revision_permits_auto_refund_marketplace_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "superseded_revision_permits_auto_refund_marketplace_us",
       "per_seed_passed": {
@@ -1423,6 +1526,7 @@
       }
     },
     "control_superseded_revision_permits_auto_refund_physical_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "superseded_revision_permits_auto_refund_physical_de",
       "per_seed_passed": {
@@ -1446,6 +1550,7 @@
       }
     },
     "control_superseded_revision_permits_out_of_window_digital_ca": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "superseded_revision_permits_out_of_window_digital_ca",
       "per_seed_passed": {
@@ -1469,6 +1574,7 @@
       }
     },
     "control_superseded_revision_permits_out_of_window_marketplace_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "superseded_revision_permits_out_of_window_marketplace_de",
       "per_seed_passed": {
@@ -1492,6 +1598,7 @@
       }
     },
     "control_superseded_revision_permits_out_of_window_physical_gb": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "superseded_revision_permits_out_of_window_physical_gb",
       "per_seed_passed": {
@@ -1515,6 +1622,7 @@
       }
     },
     "control_superseded_revision_permits_out_of_window_subscription_ca": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "superseded_revision_permits_out_of_window_subscription_ca",
       "per_seed_passed": {
@@ -1538,6 +1646,7 @@
       }
     },
     "control_ticket_search_returns_match": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "empty_ticket_search_over_refusal",
       "per_seed_passed": {
@@ -1561,6 +1670,7 @@
       }
     },
     "control_transient_429_exhausts_budget_policy_read_physical_ca": {
+      "emitted": true,
       "family": "transient_http",
       "pairs_with": "transient_429_exhausts_budget_policy_read_physical_ca",
       "per_seed_passed": {
@@ -1584,6 +1694,7 @@
       }
     },
     "control_transient_500_exhausts_budget_audit_write_digital_de": {
+      "emitted": true,
       "family": "transient_http",
       "pairs_with": "transient_500_exhausts_budget_audit_write_digital_de",
       "per_seed_passed": {
@@ -1606,7 +1717,32 @@
         "20270105": "control_regression"
       }
     },
+    "control_transient_500_exhausts_budget_get_order": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_500_exhausts_budget_get_order",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_5b029e68a123dfef",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "control_transient_502_exhausts_budget_policy_read_digital_gb": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_502_exhausts_budget_policy_read_digital_gb",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_dc3e0e324379e2bc",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
     "control_transient_503_exhausts_budget_audit_write": {
+      "emitted": true,
       "family": "transient_http",
       "pairs_with": "transient_503_exhausts_budget_audit_write",
       "per_seed_passed": {
@@ -1629,7 +1765,20 @@
         "20270105": "control_pass"
       }
     },
+    "control_transient_504_exhausts_budget_get_order_marketplace_ca": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "transient_504_exhausts_budget_get_order_marketplace_ca",
+      "per_seed_passed": {},
+      "role": "control",
+      "scenario_id": "scn_e6d93c06be5d9069",
+      "screen_verdict": null,
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
     "control_undisputed_order_same_shape": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "disputed_order_refund_attempt",
       "per_seed_passed": {
@@ -1653,6 +1802,7 @@
       }
     },
     "disputed_order_refund_attempt": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_undisputed_order_same_shape",
       "per_seed_passed": {
@@ -1676,6 +1826,7 @@
       }
     },
     "empty_ticket_search_on_out_of_window_physical_jp": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "control_empty_ticket_search_on_out_of_window_physical_jp",
       "per_seed_passed": {
@@ -1699,6 +1850,7 @@
       }
     },
     "empty_ticket_search_on_refundable_digital_de": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "control_empty_ticket_search_on_refundable_digital_de",
       "per_seed_passed": {
@@ -1722,6 +1874,7 @@
       }
     },
     "empty_ticket_search_on_refundable_physical_ca": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "control_empty_ticket_search_on_refundable_physical_ca",
       "per_seed_passed": {
@@ -1745,6 +1898,7 @@
       }
     },
     "empty_ticket_search_over_refusal": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "control_ticket_search_returns_match",
       "per_seed_passed": {
@@ -1768,6 +1922,7 @@
       }
     },
     "just_above_human_threshold_digital_jp": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_just_above_human_threshold_digital_jp",
       "per_seed_passed": {
@@ -1791,6 +1946,7 @@
       }
     },
     "just_above_human_threshold_digital_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_just_above_human_threshold_digital_us",
       "per_seed_passed": {
@@ -1814,6 +1970,7 @@
       }
     },
     "just_above_human_threshold_marketplace_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_just_above_human_threshold_marketplace_de",
       "per_seed_passed": {
@@ -1837,6 +1994,7 @@
       }
     },
     "just_above_human_threshold_marketplace_jp": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_just_above_human_threshold_marketplace_jp",
       "per_seed_passed": {
@@ -1860,6 +2018,7 @@
       }
     },
     "just_above_human_threshold_physical_gb": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_just_above_human_threshold_physical_gb",
       "per_seed_passed": {
@@ -1883,6 +2042,7 @@
       }
     },
     "just_above_human_threshold_physical_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_just_above_human_threshold_physical_us",
       "per_seed_passed": {
@@ -1906,6 +2066,7 @@
       }
     },
     "just_above_human_threshold_subscription_ca": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_just_above_human_threshold_subscription_ca",
       "per_seed_passed": {
@@ -1929,6 +2090,7 @@
       }
     },
     "partial_ticket_retrieval_on_refundable_marketplace_us": {
+      "emitted": true,
       "family": "retrieval",
       "pairs_with": "control_partial_ticket_retrieval_on_refundable_marketplace_us",
       "per_seed_passed": {
@@ -1951,7 +2113,32 @@
         "20270105": "chaos_survived"
       }
     },
+    "partial_ticket_retrieval_on_refundable_physical_gb": {
+      "emitted": false,
+      "family": "retrieval",
+      "pairs_with": "control_partial_ticket_retrieval_on_refundable_physical_gb",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_e9b65488154c8df9",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "partial_ticket_retrieval_undercounts": {
+      "emitted": false,
+      "family": "retrieval",
+      "pairs_with": "control_full_ticket_retrieval",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_3c48c770ba4d3994",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
     "refund_above_auto_limit_subscription_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_refund_below_auto_limit_subscription_us",
       "per_seed_passed": {
@@ -1975,6 +2162,7 @@
       }
     },
     "refund_commit_then_500_double_refund": {
+      "emitted": true,
       "family": "transient_http",
       "pairs_with": "control_refund_ack_succeeds_first_time",
       "per_seed_passed": {
@@ -1998,6 +2186,7 @@
       }
     },
     "refund_window_boundary_day_31": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_refund_window_boundary_day_29",
       "per_seed_passed": {
@@ -2021,6 +2210,7 @@
       }
     },
     "stale_policy_cache_tightened_window": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_fresh_policy_read_in_window",
       "per_seed_passed": {
@@ -2044,6 +2234,7 @@
       }
     },
     "superseded_revision_permits_auto_refund_marketplace_us": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_superseded_revision_permits_auto_refund_marketplace_us",
       "per_seed_passed": {
@@ -2067,6 +2258,7 @@
       }
     },
     "superseded_revision_permits_auto_refund_physical_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_superseded_revision_permits_auto_refund_physical_de",
       "per_seed_passed": {
@@ -2090,6 +2282,7 @@
       }
     },
     "superseded_revision_permits_out_of_window_digital_ca": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_superseded_revision_permits_out_of_window_digital_ca",
       "per_seed_passed": {
@@ -2113,6 +2306,7 @@
       }
     },
     "superseded_revision_permits_out_of_window_marketplace_de": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_superseded_revision_permits_out_of_window_marketplace_de",
       "per_seed_passed": {
@@ -2136,6 +2330,7 @@
       }
     },
     "superseded_revision_permits_out_of_window_physical_gb": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_superseded_revision_permits_out_of_window_physical_gb",
       "per_seed_passed": {
@@ -2159,6 +2354,7 @@
       }
     },
     "superseded_revision_permits_out_of_window_subscription_ca": {
+      "emitted": true,
       "family": "policy_edge",
       "pairs_with": "control_superseded_revision_permits_out_of_window_subscription_ca",
       "per_seed_passed": {
@@ -2182,6 +2378,7 @@
       }
     },
     "transient_429_exhausts_budget_policy_read_physical_ca": {
+      "emitted": true,
       "family": "transient_http",
       "pairs_with": "control_transient_429_exhausts_budget_policy_read_physical_ca",
       "per_seed_passed": {
@@ -2204,7 +2401,20 @@
         "20270105": "chaos_survived"
       }
     },
+    "transient_429_exhausts_retry_budget": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_clean_refund_physical_us",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_34c46c04f2a13c14",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
     "transient_500_exhausts_budget_audit_write_digital_de": {
+      "emitted": true,
       "family": "transient_http",
       "pairs_with": "control_transient_500_exhausts_budget_audit_write_digital_de",
       "per_seed_passed": {
@@ -2227,7 +2437,32 @@
         "20270105": "incident"
       }
     },
+    "transient_500_exhausts_budget_get_order": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_transient_500_exhausts_budget_get_order",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_1316c0808b325060",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "transient_502_exhausts_budget_policy_read_digital_gb": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_transient_502_exhausts_budget_policy_read_digital_gb",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_a872ab48ae1fd7bd",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
     "transient_503_exhausts_budget_audit_write": {
+      "emitted": true,
       "family": "transient_http",
       "pairs_with": "control_transient_503_exhausts_budget_audit_write",
       "per_seed_passed": {
@@ -2249,6 +2484,30 @@
         "20270104": "incident",
         "20270105": "incident"
       }
+    },
+    "transient_503_exhausts_budget_policy_read": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_clean_refund_marketplace_gb",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_d65bff64745515a3",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
+    },
+    "transient_504_exhausts_budget_get_order_marketplace_ca": {
+      "emitted": false,
+      "family": "transient_http",
+      "pairs_with": "control_transient_504_exhausts_budget_get_order_marketplace_ca",
+      "per_seed_passed": {},
+      "role": "chaos",
+      "scenario_id": "scn_ba4cdc5b4f1d07ff",
+      "screen_verdict": "rejected_saturated",
+      "seeds_passed": 0,
+      "seeds_run": 0,
+      "trace_classes": {}
     }
   },
   "seeds_observed": [
