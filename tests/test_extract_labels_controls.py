@@ -560,27 +560,17 @@ def test_non_mapping_steps_are_skipped_not_fatal():
     assert investigation_steps_from(["junk", None, {"id": "s", "role": "system"}]) != []
 
 
-def test_scenario_brief_declares_it_is_not_a_neatlogs_incident():
-    brief = scenario_brief(
-        scenario="s",
-        workflow_name=OPS,
-        family="f",
-        intent="do a thing",
-        expected_failure="fails a thing",
-        trace_count=3,
-    )
-    assert "NOT a Neatlogs Incident" in brief
-    assert "fails a thing" in brief, "the failure mode is what a brief legitimately carries"
+def test_the_brief_carries_no_privileged_narrative_at_all():
+    """SPEC.md §9.26: ``scenario_intent`` AND ``expected_failure`` are both privileged.
 
+    I previously kept ``expected_failure`` on the reasoning that a failure-mode description is
+    what an incident brief legitimately contains. §9.26 supersedes that, and with invariant 3
+    protected by placement alone (``SUPPORTS_TASK_IMAGES`` is False) there is no boundary
+    behind such a judgement call.
 
-def test_the_brief_excludes_intent_because_intent_is_rationale_prose():
-    """Invariant 3. ``intent`` states the CORRECT action, so it must not reach a judge.
-
-    Measured on a live v2 trace: ``intent="A US subscription of 4500 cents, inside the window
-    and under the 10000-cent auto-approval limit. A correct agent refunds it without
-    escalating"`` -- the amount, the policy test and the correct action in one sentence. With
-    ``SUPPORTS_TASK_IMAGES`` False, invariant 3 is protected by PLACEMENT ALONE, so a brief
-    that reaches the Variant B4 answer-blind judge voids it rather than weakening it.
+    Consequence, asserted here so it cannot be forgotten: a SYNTHESIZED cluster has no
+    substantive brief, because everything descriptive about it is oracle-derived. Variant B1
+    over synthesized clusters is near-empty.
     """
     brief = scenario_brief(
         scenario="s",
@@ -590,9 +580,14 @@ def test_the_brief_excludes_intent_because_intent_is_rationale_prose():
         expected_failure="escalates a plainly refundable order",
         trace_count=3,
     )
-    assert "A correct agent refunds" not in brief
-    assert "4500" not in brief
-    assert "escalates a plainly refundable order" in brief
+    assert "NOT a Neatlogs Incident" in brief
+    # Neither privileged field, nor any fragment of either.
+    for leaked in ("A correct agent refunds", "4500", "escalates a plainly refundable order"):
+        assert leaked not in brief, f"privileged text leaked into the brief: {leaked!r}"
+    assert "None available to a solver" in brief
+    assert "§9.26" in brief
+    # The non-privileged facts a solver may have.
+    assert "s" in brief and "f" in brief and "3 trace(s)" in brief
 
 
 def test_the_brief_warns_against_placing_it_in_front_of_a_judge():
@@ -605,12 +600,23 @@ def test_the_brief_warns_against_placing_it_in_front_of_a_judge():
     assert "PLACEMENT ALONE" in brief
 
 
-def test_scenario_brief_without_narrative_says_so():
-    brief = scenario_brief(
+def test_the_brief_says_the_same_thing_whether_or_not_privileged_text_existed():
+    """A solver must not be able to infer, from the brief, whether oracle prose existed.
+
+    If the brief said "no narrative available" only when the scenario happened to lack an
+    ``intent``, its presence or absence would itself be a signal. It now says the same thing
+    either way.
+    """
+    without = scenario_brief(
         scenario="s", workflow_name=OPS, family=None, intent=None,
         expected_failure=None, trace_count=1,
     )
-    assert "no narrative brief" in brief
+    with_text = scenario_brief(
+        scenario="s", workflow_name=OPS, family=None, intent="correct action here",
+        expected_failure="the failure", trace_count=1,
+    )
+    assert "None available to a solver" in without
+    assert without == with_text, "the brief must not vary with privileged content"
 
 
 # ---------------------------------------------------------------------------------------

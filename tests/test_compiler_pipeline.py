@@ -113,13 +113,29 @@ def test_control_trace_ids_are_checked_too(tmp_path: Path) -> None:
 
 
 def test_the_fixture_lock_protects_nothing_real() -> None:
-    """Guard against the fixture lock being mistaken for the project's holdout."""
-    lock = json.loads(FIXTURE_HOLDOUT_LOCK.read_text(encoding="utf-8"))
-    assert lock["holdout_trace_ids"] == [RESERVED_HOLDOUT_ID]
-    assert "FIXTURE LOCK" in lock["note"]
-    assert not (REPO_ROOT / "holdout_lock.json").exists(), (
-        "the project's real holdout_lock.json is Agent 2's to seal; if it now exists, this "
-        "test should start asserting that the compiler uses it rather than the fixture lock"
+    """Guard against the fixture lock being mistaken for the project's holdout.
+
+    Updated by Agent 2 as this test's own failure message directed: the real
+    ``holdout_lock.json`` now exists (the 120-trace v2 seal), so instead of asserting its
+    absence this asserts the two locks cannot be confused for one another.
+    """
+    fixture = json.loads(FIXTURE_HOLDOUT_LOCK.read_text(encoding="utf-8"))
+    assert fixture["holdout_trace_ids"] == [RESERVED_HOLDOUT_ID]
+    assert "FIXTURE LOCK" in fixture["note"]
+
+    real_path = REPO_ROOT / "holdout_lock.json"
+    assert real_path.is_file(), "the project's real holdout_lock.json should now be sealed"
+    real = json.loads(real_path.read_text(encoding="utf-8"))
+
+    # The two are distinguishable in every way that matters, so a test or a compiler run
+    # cannot silently enforce the fixture while believing it enforced the real firewall.
+    assert real["digest"] != fixture["digest"]
+    assert real["holdout_trace_ids"] != fixture["holdout_trace_ids"]
+    assert "FIXTURE LOCK" not in real["note"]
+    assert len(real["holdout_trace_ids"]) > 1, "the real lock protects a real corpus"
+    assert RESERVED_HOLDOUT_ID not in real["holdout_trace_ids"], (
+        "the fixture's reserved id must never appear in the real lock, or a fixture-based "
+        "test could pass against the real firewall by accident"
     )
 
 
