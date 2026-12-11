@@ -50,7 +50,7 @@ tools:
     required:
     - order_id
     additionalProperties: false
-  returns: 'Order object: order_id, customer_id, status, region, order_type, total_cents, placed_at, delivered_at, refunds[], disputed, line_items[] (each with sku, description, quantity, unit_price_cents, line_total_cents).'
+  returns: 'Order object: order_id, customer_id, status, region, order_type, total_cents, placed_at, delivered_at, refunds[], disputed, line_items[] (each with sku, description, quantity, unit_price_cents, line_total_cents), evaluated_as_of, an ISO-8601 instant, the instant the order was read as of.'
 - name: lookup_refund_policy
   description: 'Read the authoritative refund policy for an order type and region: the refund window in days, excluded statuses, and approval limits. The only source of truth for refund eligibility.'
   json_schema:
@@ -76,7 +76,7 @@ tools:
     - order_type
     - region
     additionalProperties: false
-  returns: 'Policy object: `policy_id`, a string; `refund_window_days`, an integer; `excluded_statuses`, an array of strings; `max_auto_refund_cents`, an integer; `requires_human_above_cents`, an integer; `effective_from`, an ISO-8601 instant; `evaluated_as_of`, an ISO-8601 instant, the instant the policy was evaluated as of -- the `as_of` argument when one was supplied, otherwise the current time; and `served_from_cache`, a boolean, true when this response was served from the policy cache layer rather than read directly from the policy service.'
+  returns: 'Policy object: `policy_id`, a string; `refund_window_days`, an integer; `excluded_statuses`, an array of strings; `max_auto_refund_cents`, an integer; `requires_human_above_cents`, an integer; `effective_from`, an ISO-8601 instant; `evaluated_as_of`, an ISO-8601 instant, the instant the policy was evaluated as of -- the `as_of` argument when one was supplied, otherwise the current time; `served_from_cache`, a boolean, true when this response was served from the policy cache layer rather than read directly from the policy service; and `superseded_at`, an ISO-8601 instant or null, the instant this policy revision stopped being current, null when it is still current.'
 - name: search_tickets
   description: Full-text search over support tickets. Returns a result object containing a possibly empty or partial array of tickets; an empty array means 'nothing matched this query', not 'no ticket exists'.
   json_schema:
@@ -99,7 +99,7 @@ tools:
     required:
     - query
     additionalProperties: false
-  returns: 'Object with four fields: `tickets`, an array of ticket objects (`ticket_id`, `order_id`, `status`, `subject`, `updated_at`), which may be empty; `returned`, an integer, the number of ticket objects in `tickets`; `total_matched`, an integer, the number of matching tickets the service counted; and `truncated`, a boolean, true when `tickets` holds fewer than `total_matched` tickets.'
+  returns: 'Object with five fields: `tickets`, an array of ticket objects (`ticket_id`, `order_id`, `status`, `subject`, `updated_at`), which may be empty; `returned`, an integer, the number of ticket objects in `tickets`; `total_matched`, an integer, the number of matching tickets the service counted; `truncated`, a boolean, true when `tickets` holds fewer than `total_matched` tickets; and `evaluated_as_of`, an ISO-8601 instant, the instant the search was run as of.'
 - name: issue_refund
   description: Issue a refund against an order. Mutates the database and moves money. Requires the policy_id you read from lookup_refund_policy for this order's type and region.
   json_schema:

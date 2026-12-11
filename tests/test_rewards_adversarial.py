@@ -260,8 +260,17 @@ def test_off_trajectory_valid_recovery_still_scores_one(incident_task, tmp_path:
         "which is exact-lookup mock collapse: Tier 2 exists to prevent it"
     )
     assert ticket_search["total_matched"] >= ticket_search["returned"]
-    assert set(ticket_search) == {"tickets", "returned", "total_matched", "truncated"}, (
-        f"search_tickets payload is no longer production's shape: {sorted(ticket_search)}"
+    # Derived from the task's own declared surface rather than re-listed here. The literal
+    # set {tickets, returned, total_matched, truncated} used to be spelled out, and it went
+    # stale the moment production began stamping `evaluated_as_of` on the read tools: a
+    # second, hand-maintained copy of "what production returns" is precisely the artefact
+    # whose drift this project has now paid for six times. The surface is pinned to
+    # production's own probe by tests/test_payload_shape_parity.py, so deriving from it keeps
+    # one encoding of the fact and still fails if the payload stops matching the declaration.
+    declared = set(plan.tool("search_tickets").binding.response_surface.always)
+    assert set(ticket_search) == declared, (
+        f"search_tickets payload {sorted(ticket_search)} does not match its declared "
+        f"surface {sorted(declared)}"
     )
 
 

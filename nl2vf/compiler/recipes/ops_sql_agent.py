@@ -100,6 +100,21 @@ OPS_TABLES: dict[str, TableSpec] = {
             "max_auto_refund_cents": "INTEGER",
             "requires_human_above_cents": "INTEGER",
             "effective_from": "TEXT",
+            # The instant this revision stopped being current, NULL while it still is.
+            #
+            # A real column rather than a synthesized one, because unlike `evaluated_as_of`
+            # this is not service-computed: production carries it on `PolicyRow` and
+            # `as_tool_payload()` passes it through. Declaring it only on the binding could
+            # never work -- `response_projection` is a filter, so it can remove a key but
+            # never add one, and a projection naming a column the table does not have
+            # produces nothing. That is why appending it to the recipe alone turned the
+            # compile UNCOMPILABLE.
+            #
+            # With the column declared, `_rows_from_span` seeds it from the recorded payload
+            # for traces that carry it and leaves it NULL for those that do not -- and NULL
+            # is production's own value for a policy still in force, so parity holds either
+            # way while the stale-policy incidents reproduce the staleness they recorded.
+            "superseded_at": "TEXT",
         },
         primary_key=["policy_id"],
     ),
@@ -176,11 +191,16 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
                 gated_by="include_refunds",
             ),
         },
+        # Production stamps the instant it evaluated at on all three READ tools, not just
+        # `lookup_refund_policy`. No `clock_argument`: `get_order` has no `as_of` parameter,
+        # so the value is always the world's frozen clock.
+        exposes_clock_as="evaluated_as_of",
         response_surface=ResponseSurface(
             # Pinned to production's own `World.order_payload` by a drift test, not to my
             # reading of the prose `returns` string -- which underclaims: it lists eleven
             # fields and omits `refunded_cents` and `remaining_refundable_cents` entirely.
             always=(
+                "evaluated_as_of",
                 "order_id",
                 "customer_id",
                 "status",
@@ -227,6 +247,7 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
             "effective_from",
             "evaluated_as_of",
             "served_from_cache",
+            "superseded_at",
         ),
         response_surface=ResponseSurface(
             always=(
@@ -238,6 +259,7 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
                 "effective_from",
                 "evaluated_as_of",
                 "served_from_cache",
+                "superseded_at",
             )
         ),
     ),
@@ -260,9 +282,21 @@ OPS_TOOL_BINDINGS: dict[str, ToolBinding] = {
         search_returned_key="returned",
         search_total_matched_key="total_matched",
         search_truncated_key="truncated",
-        response_projection=("tickets", "returned", "total_matched", "truncated"),
+        exposes_clock_as="evaluated_as_of",
+        # `evaluated_as_of` must be listed here as well as declared on the surface. The
+        # projection is applied AFTER `_attach_clock`, so omitting it silently deletes the
+        # clock -- which is exactly what happened on the first attempt, and the parity check
+        # excused it because it discarded this field from both sides. A `ToolBinding`
+        # validator now refuses that combination outright.
+        response_projection=(
+            "tickets",
+            "returned",
+            "total_matched",
+            "truncated",
+            "evaluated_as_of",
+        ),
         response_surface=ResponseSurface(
-            always=("tickets", "returned", "total_matched", "truncated"),
+            always=("evaluated_as_of", "tickets", "returned", "total_matched", "truncated"),
             # Element fields are data-conditional upstream: a suppressed result set has no
             # elements to carry them, so requiring them would reject a correct empty result.
             data_conditional=("ticket_id", "order_id", "status", "subject", "updated_at"),
