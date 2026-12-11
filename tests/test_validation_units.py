@@ -887,3 +887,80 @@ def test_the_synthetic_fixture_workload_matches_benchs_default() -> None:
     assert scn("fixture_saturated") == derive_scenario_id(
         workload=WorkloadId.OPS_SQL_AGENT, scenario_name="fixture_saturated"
     )
+
+
+# ======================================================================================
+# (a) A refusal with nothing to refuse is a ritual, and rituals get overridden
+# ======================================================================================
+
+
+def test_an_empty_unstable_band_yields_a_DETERMINED_denominator() -> None:
+    """RED-first: `UNDECIDED` must not refuse when there is nothing to decide.
+
+    The refuse-to-decide default exists because unstable-band membership is a methodology
+    question reserved for the human (§9.25). With the band EMPTY there is no question: the
+    denominator is the reliable incidents and nothing else.
+
+    Why this matters more than tidiness: on the pre-screened corpus the user just approved,
+    saturation is rare by construction and an empty unstable band is the PERMANENT state. A
+    refusal that fires on every run teaches operators to pass `--denominator
+    exclude_unstable` as boilerplate -- and an override applied by habit is applied in the
+    one case where the refusal actually carried information.
+    """
+    report = build_band_report(
+        [
+            _summary("reliable_a", chaos=True, passed=0),
+            _summary("reliable_b", chaos=True, passed=0),
+            _summary("control_a", chaos=False, passed=5),
+        ]
+    )
+    assert report.unstable == ()
+
+    decision = report.denominator(DenominatorPolicy.UNDECIDED)
+    assert decision.value == 2, decision.rationale
+    assert "nothing to decide" in decision.rationale.lower()
+    assert decision.require() == 2
+
+
+def test_a_non_empty_unstable_band_still_refuses() -> None:
+    """And the refusal survives where it carries information. Both halves, one test file."""
+    report = build_band_report(
+        [
+            _summary("reliable_a", chaos=True, passed=0),
+            _summary("unstable_a", chaos=True, passed=3),
+        ]
+    )
+    assert len(report.unstable) == 1
+    decision = report.denominator(DenominatorPolicy.UNDECIDED)
+    assert decision.value is None
+    assert "REFUSING" in decision.rationale
+
+
+# ======================================================================================
+# Q2: an undeclared family is a soft degradation, so make it countable
+# ======================================================================================
+
+
+def test_unstable_scenarios_without_a_declared_family_are_counted() -> None:
+    """RED-first: a missing FAMILIES entry must be a measurement, not only prose.
+
+    With four Detections firing 0/120 and Workload 1 authoring chaos to trigger them, several
+    NEW unstable scenarios carrying no declared family is the likely state rather than an
+    edge case -- and today the report says "structure is unknown rather than absent" while
+    nothing fails and no number records it. §9.25's instability-concentration finding would
+    quietly become unavailable.
+    """
+    report = build_band_report(
+        [
+            _summary("brand_new_mode_a", chaos=True, passed=2),
+            _summary("brand_new_mode_b", chaos=True, passed=3),
+            _summary("known_mode", chaos=True, passed=1),
+        ],
+        families={_sid("known_mode"): "a_declared_family"},
+    )
+    assert len(report.unstable) == 3
+    assert report.unstable_families == ("a_declared_family",)
+    # The two undeclared ones must be COUNTED, not merely absent from the family tuple.
+    assert report.unstable_families_undeclared == 2
+    assert report.as_measurements()["unstable_families_undeclared"] == 2.0
+    assert "2 of 3" in report.describe()

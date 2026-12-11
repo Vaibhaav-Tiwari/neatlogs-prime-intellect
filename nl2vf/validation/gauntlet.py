@@ -214,6 +214,7 @@ def _run_one_gate(
     bundle: IncidentBundle | None,
     lock: HoldoutLock,
     sufficiency_proof_available: bool,
+    prior_reports: Sequence[GateReport] = (),
 ) -> GateReport:
     """Run one gate, turning an execution failure into an ERRORED report rather than a crash.
 
@@ -304,7 +305,21 @@ def _run_one_gate(
                 summaries=config.summaries,
                 denominator_policy=config.denominator_policy,
                 families=dict(config.families),
-                reference_passed=dict(config.reference_passed),
+                # Gate 1 runs before Gate 6 (GateId order), so its gold verdict for this
+                # run is already available and is carried in as reference evidence. An
+                # explicitly configured value wins, so a caller can override a measurement.
+                reference_passed={
+                    **reference_passed_from_gate1(
+                        prior_reports,
+                        {
+                            task.task_id: scenario_id_for_task(
+                                task, config.scenario_for_task
+                            )
+                            or ""
+                        },
+                    ),
+                    **dict(config.reference_passed),
+                },
                 names=dict(config.scenario_names),
                 scenario_id=scenario_id_for_task(task, config.scenario_for_task),
                 rollouts=config.rollouts,
@@ -374,6 +389,9 @@ def validate_package(
                     bundle=bundle,
                     lock=verified,
                     sufficiency_proof_available=sufficiency,
+                    # Gate 1 runs before Gate 6 in GateId order, so its gold verdict is
+                    # already in here and becomes Gate 6's reference evidence.
+                    prior_reports=result.reports,
                 )
             )
         result.attempts_spent[task.task_id] = attempt
@@ -391,6 +409,53 @@ def validate_package(
         "the repair loop'."
     )
     return result
+
+
+def reference_passed_from_gate1(
+    reports: Sequence[GateReport], scenario_ids: Mapping[str, str]
+) -> dict[str, bool]:
+    """Turn Gate 1's gold verdict into Gate 6's missing reference evidence.
+
+    **Why this exists, and it is a flaw in a corpus decision rather than in code.**
+    Pre-screening a corpus for "the baseline fails" is the same selection that admits tasks
+    *no* agent can solve. Those sit in the Incident Fix Rate denominator depressing every arm
+    equally, which destroys exactly the discrimination an expansion is meant to buy --
+    "hard" and "discriminating" are different properties and the screen tests only the first.
+    Gate 6 cannot tell the two apart: a 0-of-k scenario reads as a reliable incident, which is
+    the band it wants, and impossibility stays unmeasured.
+
+    Gate 1 already generates the evidence. ``gold_reward == 1.0`` proves a passing trajectory
+    **exists** for that task, which is precisely what
+    :attr:`~nl2vf.validation.bands.ScenarioBand.reference_passed` means. So the verdict is
+    carried across rather than measured again.
+
+    Tri-state is preserved, and that is the load-bearing part:
+
+    * gold scored 1.0 -> ``True``: a reference trajectory passes, so the scenario is not
+      impossible;
+    * gold was measured and did not score 1.0 -> ``False``: a reference agent was observed
+      failing, which is the only thing that justifies calling a scenario impossible;
+    * the gold check could not run (no recorded trajectory, so no ``gold_reward``
+      measurement) -> **absent**, never ``False``. A missing measurement must not become a
+      claim; ``None`` and ``False`` are both falsy precisely so the dangerous verdict needs
+      explicit evidence.
+
+    A task with no scenario id contributes nothing, because the id *is* the join key.
+    """
+    out: dict[str, bool] = {}
+    for report in reports:
+        if report.gate is not GateId.G1_STRUCTURAL_PARITY:
+            continue
+        scenario_id = scenario_ids.get(report.task_id)
+        if not scenario_id:
+            continue
+        if "gold_reward" not in report.measurements:
+            # The --only-gold half did not run, so there is no reference evidence at all.
+            continue
+        passed = report.measurements["gold_reward"] == 1.0
+        # If two tasks map to one scenario, any passing reference proves it is possible.
+        out[scenario_id] = out.get(scenario_id, False) or passed
+    return out
 
 
 def scenario_id_for_task(

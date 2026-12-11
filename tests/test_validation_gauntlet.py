@@ -304,6 +304,14 @@ def test_a_gate_failure_after_the_budget_is_written_to_the_taxonomy(tmp_path: Pa
 # ======================================================================================
 
 
+def _derived_sid(name: str) -> str:
+    """A provenance-valid scenario id. Derived, because #31's checksum rejects a made-up one
+    -- which it did to the first version of these tests, correctly."""
+    from nl2vf.contracts import WorkloadId, derive_scenario_id
+
+    return derive_scenario_id(workload=WorkloadId.OPS_SQL_AGENT, scenario_name=name)
+
+
 def _report(task: str, gate: GateId, status: GateStatus, attempt: int = 1) -> GateReport:
     return GateReport(
         task_id=task, gate=gate, status=status, attempt=attempt, reason="synthetic"
@@ -988,3 +996,155 @@ def test_the_manifest_and_the_plans_must_agree_on_the_join_key(tmp_path: Path) -
 
     with pytest.raises(PackageLayoutError, match="two sources of Gate 6's join key"):
         load_package(copy, lock_path=FIXTURE_LOCK)
+
+
+# ======================================================================================
+# (b) "none exist because none can" and "none measured yet" are different facts
+# ======================================================================================
+
+
+def test_the_funnel_says_the_regression_class_is_STRUCTURALLY_ABSENT() -> None:
+    """RED-first: an empty regression-check list must say WHY it is empty.
+
+    §9.25 rule 3 keeps saturated scenarios as chaos-resilience regression checks -- the
+    control that catches an optimizer which fixes seven incidents while breaking one the
+    baseline already handled. Pre-screening removes, BY CONSTRUCTION, every scenario the
+    baseline passes, which IS that set. So on a pre-screened corpus the list is empty not
+    because nothing was measured but because nothing can qualify.
+
+    Printing an empty list conflates that with "not measured yet", and only one of the two is
+    a problem. The funnel has to distinguish them.
+    """
+    funnel = build_funnel(
+        [_report("t1", GateId.G6_SIGNAL_BAND, GateStatus.PASSED)],
+        saturated_bucket=[],
+        regression_checks=[],
+        regression_checks_structurally_absent=True,
+    )
+    assert funnel.regression_checks_structurally_absent is True
+    markdown = render_funnel_markdown(funnel)
+    assert "STRUCTURALLY ABSENT" in markdown
+    assert "none can qualify" in markdown
+    # ...and the not-measured case must read differently.
+    unmeasured = build_funnel(
+        [_report("t1", GateId.G6_SIGNAL_BAND, GateStatus.SKIPPED)],
+        regression_checks=[],
+        regression_checks_structurally_absent=False,
+    )
+    assert "STRUCTURALLY ABSENT" not in render_funnel_markdown(unmeasured)
+
+
+# ======================================================================================
+# (c) Gate 1's gold check is the reference evidence Gate 6 lacks
+# ======================================================================================
+
+
+def test_gate1s_gold_verdict_becomes_gate6s_reference_evidence(tmp_path: Path) -> None:
+    """RED-first: the highest-value fix. Pre-screening admits IMPOSSIBLE tasks.
+
+    The pre-screen selects for "the baseline fails", and that is the same selection that
+    admits tasks no agent can solve. Those would sit in the Incident Fix Rate denominator
+    depressing every arm equally -- destroying the discrimination the expansion was meant to
+    buy. "Hard" and "discriminating" are not the same property.
+
+    Gate 1 already generates the missing evidence: `gold_reward == 1.0` proves a passing
+    trajectory EXISTS. So Gate 1's per-task verdict is exactly Gate 6's `reference_passed`,
+    and wiring it converts `impossibility_unmeasured` into measured.
+
+    Tri-state preserved: gold passing -> True; gold measurably failing -> False; gold check
+    unable to run -> absent, never False. A missing measurement must not become a claim.
+    """
+    from nl2vf.validation.gauntlet import reference_passed_from_gate1
+
+    sid = _derived_sid("some_scenario")
+    passing = _report("t1", GateId.G1_STRUCTURAL_PARITY, GateStatus.PASSED)
+    passing = passing.model_copy(update={"measurements": {"gold_reward": 1.0}})
+    assert reference_passed_from_gate1([passing], {"t1": sid}) == {sid: True}
+
+    failing = _report("t2", GateId.G1_STRUCTURAL_PARITY, GateStatus.FAILED)
+    failing = failing.model_copy(update={"measurements": {"gold_reward": 0.0}})
+    assert reference_passed_from_gate1([failing], {"t2": sid}) == {sid: False}
+
+    # Gold check could not run -> ABSENT, not False.
+    unrun = _report("t3", GateId.G1_STRUCTURAL_PARITY, GateStatus.FAILED)
+    assert reference_passed_from_gate1([unrun], {"t3": sid}) == {}
+
+    # A task with no scenario id contributes nothing, because the key is the join.
+    assert reference_passed_from_gate1([passing], {}) == {}
+
+
+def test_an_impossible_scenario_is_flagged_once_gate1_supplies_the_evidence() -> None:
+    """The consequence: a task the pre-screen let through is now caught rather than counted.
+
+    Without Gate 1's evidence a 0/5 scenario reads as a reliable incident -- the band Gate 6
+    wants. With it, a 0/5 scenario whose gold ALSO fails is flagged impossible and routed to
+    the taxonomy, instead of silently depressing every arm's fix rate.
+    """
+    from nl2vf.contracts import ScenarioBaselineSummary, TraceClass, WorkloadId
+    from nl2vf.validation.bands import Band, build_band_report
+
+    sid = _derived_sid("an_impossible_scenario")
+    summary = ScenarioBaselineSummary.from_classes(
+        scenario_id=sid,
+        baseline_agent="b",
+        classes=[TraceClass.INCIDENT] * 5,
+        seeds=[1, 2, 3, 4, 5],
+        workload=WorkloadId.OPS_SQL_AGENT,
+    )
+    # No evidence: a reliable incident, impossibility merely unmeasured.
+    bare = build_band_report([summary])
+    assert bare.scenarios[0].band is Band.RELIABLE_INCIDENT
+    assert bare.impossible == ()
+    assert len(bare.impossibility_unmeasured) == 1
+
+    # Gate 1 says the gold fails too -> impossible, and now visible.
+    measured = build_band_report([summary], reference_passed={sid: False})
+    assert len(measured.impossible) == 1
+    assert measured.impossibility_unmeasured == ()
+
+
+def test_the_wiring_fires_in_a_real_run_not_only_in_the_helper(tmp_path: Path, bundle) -> None:
+    """End to end: Gate 1's gold verdict reaches Gate 6's measurements in a real gauntlet run.
+
+    A helper that works in isolation while nothing calls it is the gap agent5 documented when
+    its five call sites reported NOT VERIFIED against a function that did not exist. So this
+    drives `validate_package` and reads Gate 6's own report rather than the helper.
+
+    The committed package maps to no scenario, so the evidence has nowhere to land -- which is
+    itself the assertion: `impossibility_unmeasured` stays honest rather than being filled in
+    with a guess. With a scenario mapping supplied, the evidence lands.
+    """
+    from nl2vf.contracts import GateId
+    from nl2vf.validation import load_package
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
+
+    package = load_package(PACKAGE_DIR, lock_path=FIXTURE_LOCK)
+    incident = package.incidents()[0]
+    sid = _derived_sid("refund_window_boundary_day_31")
+
+    config = _config(
+        tmp_path,
+        summaries=measured_summaries(),
+        families=families_by_id(),
+        scenario_names=scenario_names(),
+        scenario_for_task={incident.task_id: sid},
+    )
+    result = validate_package(PACKAGE_DIR, config=config, bundle=bundle)
+
+    gate1 = next(
+        r for r in result.reports
+        if r.gate is GateId.G1_STRUCTURAL_PARITY and r.task_id == incident.task_id
+    )
+    assert gate1.measurements["gold_reward"] == 1.0, "premise: this task's gold passes"
+
+    gate6 = next(
+        r for r in result.reports
+        if r.gate is GateId.G6_SIGNAL_BAND and r.task_id == incident.task_id
+    )
+    # The scenario is a 0/5 reliable incident, and Gate 1 proved a passing trajectory exists,
+    # so impossibility is now MEASURED (and negative) rather than unmeasured.
+    assert gate6.measurements["impossible_scenarios"] == 0.0
+    assert gate6.measurements["impossibility_unmeasured"] < 5.0, (
+        "Gate 1's gold verdict should have converted at least this scenario from unmeasured"
+    )
+    assert gate6.status is GateStatus.PASSED, gate6.reason

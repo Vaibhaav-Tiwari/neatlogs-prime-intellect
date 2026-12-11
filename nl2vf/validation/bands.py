@@ -255,6 +255,22 @@ class BandReport:
         )
 
     @property
+    def unstable_families_undeclared(self) -> int:
+        """How many unstable scenarios carry NO declared failure-mode family.
+
+        Counted rather than merely absent from :attr:`unstable_families`, because an
+        undeclared family is a *soft* degradation: the report can honestly say "structure is
+        unknown rather than absent" while nothing fails and no number records it, and §9.25's
+        instability-concentration finding quietly becomes unavailable.
+
+        Expected to be non-zero rather than exceptional on a growing corpus: four Detections
+        currently fire 0/120 and new chaos is being authored for those modes, so several new
+        unstable scenarios with no ``FAMILIES`` entry is the likely state. A soft degradation
+        nothing counts is the shape of defect this project keeps finding late.
+        """
+        return sum(1 for item in self.unstable if item.family is None)
+
+    @property
     def unstable_families(self) -> tuple[str, ...]:
         """Distinct failure-mode families the unstable scenarios span.
 
@@ -277,6 +293,31 @@ class BandReport:
         unstable = tuple(item.scenario_id for item in self.unstable)
         # Labels, because the rationale is read by a human deciding a methodology question.
         unstable_labels = [item.label for item in self.unstable]
+
+        if policy is DenominatorPolicy.UNDECIDED and not unstable:
+            # A refusal with nothing to refuse. The default exists because unstable-band
+            # membership is a methodology question; with the band empty there is no question,
+            # and the denominator is the reliable incidents and nothing else.
+            #
+            # Returning None here would be worse than pedantic. On a PRE-SCREENED corpus
+            # saturation is rare by construction, so an empty unstable band is the PERMANENT
+            # state -- and a refusal that fires on every run teaches operators to pass
+            # `--denominator exclude_unstable` as boilerplate. An override applied by habit is
+            # applied in the one case where the refusal carried information.
+            return DenominatorDecision(
+                policy=policy,
+                value=len(reliable),
+                included=reliable,
+                excluded=saturated,
+                rationale=(
+                    f"denominator = {len(reliable)} with NOTHING TO DECIDE: the unstable band "
+                    f"is empty, so no methodology choice is outstanding and the default does "
+                    f"not refuse. {len(reliable)} reliable incident(s) included; "
+                    f"{len(saturated)} saturated scenario(s) excluded (§9.25 rule 1 -- they "
+                    f"were never broken). Had any scenario been an unstable discriminator, "
+                    f"this would have refused instead and said so."
+                ),
+            )
 
         if policy is DenominatorPolicy.UNDECIDED:
             return DenominatorDecision(
@@ -332,6 +373,7 @@ class BandReport:
             "band_control": float(len(self.controls)),
             "band_insufficient_evidence": float(len(self.insufficient)),
             "unstable_families": float(len(self.unstable_families)),
+            "unstable_families_undeclared": float(self.unstable_families_undeclared),
             "chaos_resilience_regression_checks": float(len(self.saturated)),
             "impossible_scenarios": float(len(self.impossible)),
             "impossibility_unmeasured": float(len(self.impossibility_unmeasured)),
@@ -358,6 +400,12 @@ class BandReport:
             else "No failure-mode families are declared for the unstable scenarios, so their "
             "structure is unknown rather than absent."
         )
+        if self.unstable_families_undeclared:
+            structure += (
+                f" NOTE: {self.unstable_families_undeclared} of {len(self.unstable)} unstable "
+                f"scenario(s) carry no declared family, so the concentration finding above is "
+                f"incomplete -- it describes only the scenarios that have one."
+            )
         return (
             f"baseline {self.baseline_agent!r}, three bands reported separately and never "
             f"folded together. "
