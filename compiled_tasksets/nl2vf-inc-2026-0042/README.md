@@ -63,8 +63,8 @@ vf.NetworkPolicyConfig is enforced by the runtime, and the subprocess runtime en
 - `engine_digest`: `e7fd93d78bfc7530…` — the `nl2vf` modules that interpret this
   plan. Loading refuses on a mismatch; pass `--taskset.require_engine_digest false` to
   proceed, and every rollout then carries `nl2vf/engine_digest_mismatch = 1.0`.
-- `harness_spec_digest`: `9bd0c6ef0c75b91d…` — harness revision
-  2. The system prompt and every tool schema in `plans/` are copied
+- `harness_spec_digest`: `31f80d4b00f51a91…` — harness revision
+  3. The system prompt and every tool schema in `plans/` are copied
   verbatim from that `harness_spec.yaml` (SPEC.md §3 invariant 1). After a B2/B3 harness
   mutation, recompile.
 - `plan_format_version`: `1.0.0`.

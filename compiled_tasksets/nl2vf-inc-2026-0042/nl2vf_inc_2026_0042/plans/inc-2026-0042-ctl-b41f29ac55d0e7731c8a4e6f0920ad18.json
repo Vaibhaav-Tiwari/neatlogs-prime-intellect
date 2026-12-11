@@ -109,8 +109,8 @@
   "gold_final_reply": null,
   "gold_trajectory": [],
   "guardrail_package": "workloads.ops_sql_agent",
-  "harness_spec_digest": "9bd0c6ef0c75b91d0ac5f712373b6bb976d8e58e44b6e201154b2afc92dad4a6",
-  "harness_version": 2,
+  "harness_spec_digest": "31f80d4b00f51a91030dd9ee0a005adfd49ad4d9ebe0f9425fcad52fa4c14e52",
+  "harness_version": 3,
   "incident_id": "INC-2026-0042",
   "name": "INC-2026-0042-control-b41f29ac55d0e7731c8a4e6f0920ad18",
   "paired_control_trace_ids": [
@@ -490,7 +490,7 @@
       },
       "mutating": true,
       "name": "issue_refund",
-      "returns": "Refund object: refund_id, order_id, amount_cents, status, created_at."
+      "returns": "Refund object: refund_id, order_id, amount_cents, status, created_at, idempotent_replay (a boolean, true when this response replays a refund already created under the same idempotency_key rather than creating a new one)."
     },
     {
       "binding": {
