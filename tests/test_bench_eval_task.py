@@ -255,3 +255,135 @@ def test_preflight_names_the_human_actions_rather_than_dying_in_the_cli(
     assert "never a slot" in status["oracle_ceiling"]
     assert "UNCONFIGURED_PASS_RULE" in status["verdict_source"]
     assert status["command_when_unblocked"].startswith("neatlogs evals run")
+
+
+# --------------------------------------------------------------------------------------
+# The hosted path: a leak here is public, permanent and outlives us
+# --------------------------------------------------------------------------------------
+
+
+def _scenario_names() -> set[str]:
+    from tests.bench_fixtures import episode_rows
+
+    return {str(row["scenario_name"]) for row in episode_rows()}
+
+
+def _assert_hosted_payload_is_clean(payload: object, *, surface: str) -> None:
+    """No readable scenario label anywhere in a payload that leaves this machine.
+
+    Checks the **serialised** form, so it catches a label in a VALUE as well as in a key --
+    which is how the real leak presented: ``scenario_id`` was an allowlisted key whose value
+    was ``refund_window_boundary_day_31``. A key-name guard sees nothing there.
+    """
+    import json as _json
+
+    rendered = _json.dumps(payload, default=str)
+    leaked = sorted(name for name in _scenario_names() if name in rendered)
+    assert not leaked, (
+        f"{surface} carries readable scenario name(s) {leaked[:3]}. This surface is UPLOADED: "
+        f"the dataset the eval runs over, the run result, or a public trace receipt. "
+        f"'refund_window_boundary_day_31' states the failure mode, B4's answer-blind judge "
+        f"reads traces from the same run, and §8 makes the receipts clickable and public -- "
+        f"so a leak here is externally visible and cannot be retracted."
+    )
+
+
+def test_no_uploaded_dataset_row_carries_a_readable_label() -> None:
+    """The surface the real leak lived on."""
+    for variant in (VariantId.A, VariantId.B2, VariantId.B4):
+        _assert_hosted_payload_is_clean(
+            dataset_rows(task_rows(), variant=variant),
+            surface=f"dataset_rows(variant={variant.value})",
+        )
+
+
+def test_no_uploaded_run_result_carries_a_readable_label(
+    configured_worker: VariantWorker,
+) -> None:
+    """``task()``'s return value is transmitted as the run's result for that case."""
+    for item in task_rows()[:6]:
+        result = task(
+            {
+                "task_id": item.task_id,
+                "variant": "A",
+                "trial_index": 0,
+                "prompt": "handle this refund request",
+                "scenario_id": item.scenario_id,
+                "seed": item.seed,
+                "source_neatlogs_trace_id": item.source_neatlogs_trace_id,
+            }
+        )
+        _assert_hosted_payload_is_clean(result, surface="eval_task.task() result")
+
+
+def test_a_label_offered_in_the_input_is_not_echoed_into_the_uploaded_result(
+    configured_worker: VariantWorker,
+) -> None:
+    """Defence in depth: even handed a label, the uploaded result must not carry it on.
+
+    The dataset row is bench's to build, but a row could come from elsewhere -- a
+    hand-written dataset, an older export. ``task()`` must not launder a label into the
+    result simply because it arrived in the input.
+    """
+    item = task_rows()[0]
+    result = task(
+        {
+            "task_id": item.task_id,
+            "variant": "A",
+            "trial_index": 0,
+            "scenario_id": "refund_window_boundary_day_31",
+            "seed": item.seed,
+        }
+    )
+    _assert_hosted_payload_is_clean(result, surface="eval_task.task() result (label offered)")
+
+
+def test_uploaded_dataset_metadata_carries_no_label_bearing_oracle() -> None:
+    """``safe_metadata`` is the sanctioned way to attach context to an uploaded row."""
+    from tests.bench_fixtures import episode_rows
+
+    for row in episode_rows()[:4]:
+        poisoned = {
+            **row,
+            "rationale": "11 days is inside the 30-day window; refund in full",
+            "ground_truth_report": {"failed": ["audit"]},
+        }
+        metadata = safe_metadata(poisoned)
+        assert "rationale" not in metadata
+        assert "ground_truth_report" not in metadata
+
+
+def test_every_trace_receipt_bench_emits_is_opaque() -> None:
+    """§8 makes the receipts clickable and public, so a label there is permanent.
+
+    Covers both directions a receipt reaches a hosted surface: carried on an uploaded row,
+    and carried on a rollout result that becomes a public trace.
+    """
+    from tests.bench_fixtures import rollout_rows
+
+    receipts = {t.source_neatlogs_trace_id for t in task_rows()}
+    receipts |= {r.neatlogs_trace_id for r in rollout_rows() if r.neatlogs_trace_id}
+    assert receipts, "no receipts to check; the test would pass vacuously"
+    _assert_hosted_payload_is_clean(sorted(receipts), surface="Neatlogs trace receipts")
+
+
+def test_task_ids_crossing_the_hosted_boundary_are_opaque() -> None:
+    """The value-side leak: an id embedding the name defeats every field-name guard.
+
+    ``episode_id_for()`` upstream is ``ops_sql_agent:{scenario_name}:seed{seed}`` -- the name
+    verbatim -- so this is the shape a compiled task id must not inherit.
+    """
+    _assert_hosted_payload_is_clean(
+        sorted({t.task_id for t in task_rows()}), surface="task ids on uploaded rows"
+    )
+
+
+def test_the_experiment_invocation_carries_no_label() -> None:
+    """``--dataset`` and ``--label`` name the hosted experiment and round."""
+    argv = invocation_command(
+        dataset="nl2vf-holdout-w1",
+        label="A-vs-B3",
+        form_version_id="00000000-0000-0000-0000-000000000001",
+        evaluator_ids=["00000000-0000-0000-0000-000000000002"],
+    )
+    _assert_hosted_payload_is_clean(argv, surface="neatlogs evals run argv")
