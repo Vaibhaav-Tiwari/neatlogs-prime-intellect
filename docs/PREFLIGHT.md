@@ -9,6 +9,36 @@ executed commands on 2026-12-10. Raw captured output lives in
 Anything I could not verify is marked **UNVERIFIED** rather than guessed.
 Agents 1–6 should treat §9 (SPEC CORRECTIONS) and §10 (BLOCKERS) as binding.
 
+**Every test count here carries the SHA it was measured at** — `1573 passed, 4 skipped @
+947247b`, never a bare `1573`. A bare count is ambiguous by the time it is read: six
+branches rebase against a moving `main` and merge-on-label lands in seconds, so the same
+number means different things at different commits and the reader cannot tell which was
+meant.
+
+This is not hypothetical for this document — three of its own lines were caught by the
+rule when it was applied:
+
+- One paired a CI count with a host count and called them "the same commit". They were
+  `c8cee1a` and `1fde821`.
+- One quoted `15 passed, 22 skipped` for a module that had since grown two regression
+  tests and now reads `14 passed, 24 skipped @ 947247b`.
+- One wrote `1573` for two different trees. `1573 passed, 1 skipped @ 1fde821` (wheel
+  tests included) and `1573 passed, 4 skipped @ 947247b` (wheel tests skipped) are
+  genuinely different measurements that collide on the same leading number, because #29
+  added 3 tests in between.
+
+Every one was true when written and misleading when read. Two practical corollaries:
+
+1. **For a CI figure, give the run id as well as the SHA.** A `push` run tests that
+   commit; a `pull_request` run tests a *merge* of head into whatever base existed at
+   that moment. The head SHA alone does not pin what executed.
+2. **A squash SHA is not the same tree as the branch head it came from** if `main` moved
+   in between — see §12.9a, where `b4c0e55` and `947247b` differ by exactly those 3
+   tests.
+
+If you cite a figure from this document, carry its SHA with it; if a figure here has no
+SHA, treat it as unanchored and re-measure.
+
 Re-check the environment at any time with [`tools/preflight.sh`](../tools/preflight.sh).
 
 ---
@@ -128,14 +158,14 @@ required per §12.8 — imported `nl2vf` and the `nl2vf_harness` shim and ran th
 suite:
 
 ```
-1553 passed, 4 skipped, 3 warnings in 273.11s      # exit 0
+1553 passed, 4 skipped, 3 warnings in 273.11s @ 3d37747      # exit 0
 ```
 
 Three of those skips were `tests/test_wheel_packaging.py` declining to build because
-`uv` was not on that subshell's `PATH`; re-run with `uv` available they are **3 passed**.
-The fourth is the organic benchmark checkout, absent by design. So: **1556 passed, 1
-skipped, nothing failed.** `verifiers.v1.utils.blobs` was absent from that venv,
-confirming it was the release wheel and not the checkout.
+`uv` was not on that subshell's `PATH`; re-run with `uv` available they are **3 passed @
+3d37747**. The fourth is the organic benchmark checkout, absent by design. So:
+**1556 passed, 1 skipped, nothing failed @ 3d37747.** `verifiers.v1.utils.blobs` was
+absent from that venv, confirming it was the release wheel and not the checkout.
 
 That was the check that would have caught the one outcome that mattered — something
 working only on the dev commit. It found none, which is why the pin move in §1.1.4 was
@@ -191,12 +221,17 @@ predicted from it having a single dependent.
 The suite then runs on `main` against that resolution:
 
 ```
-1570 passed, 4 skipped, 3 warnings in 287.49s      # exit 0
+1570 passed, 4 skipped, 3 warnings in 287.49s @ 1fde821      # exit 0
 ```
 
-Three skips are `tests/test_wheel_packaging.py` wanting `uv` on `PATH` (**3 passed** with
-it), the fourth is the absent benchmark checkout — so **1573 passed, 1 skipped, nothing
-failed** on the release in situ. `tests/test_environment.py`'s guard passes too, which is
+Three skips are `tests/test_wheel_packaging.py` wanting `uv` on `PATH` (**3 passed @
+1fde821** with it), the fourth is the absent benchmark checkout — so **1573 passed,
+1 skipped, nothing failed @ 1fde821** on the release in situ. Re-measured at `947247b`,
+the current `main`: **1573 passed, 4 skipped @ 947247b**, or **1576 passed, 1 skipped @
+947247b** with `uv` on `PATH`. The suite grew by 3 in between — #29 took
+`tests/test_withheld_placement.py` from 24 tests to 27 — which is why the two figures
+differ and why neither is quotable without its SHA.
+`tests/test_environment.py`'s guard passes too, which is
 what certifies the 21 `verifiers` integration tests actually executed rather than
 silently skipping.
 
@@ -2152,7 +2187,7 @@ Workload-2-derived tasks.
 > PEP 735 `verifiers` dependency *group* to `[tool.uv] default-groups`**, so a bare
 > `uv sync --locked` — exactly what the workflow runs — now installs `verifiers` and all
 > 15 execute. Confirmed from GitHub Actions, not locally: run `48737588636` installed
-> `verifiers==0.5.1` and finished `1545 passed, 29 skipped`, with **zero** skips in this
+> `verifiers==0.5.1` and finished `1545 passed, 29 skipped @ c8cee1a`, with **zero** skips in this
 > file (the 29 are 24 `test_sandbox.py` + 4 `test_backend.py` isolation skips + 1 absent
 > benchmark checkout). See §12.9a for the full line between what CI does and does not
 > check.
@@ -2530,8 +2565,10 @@ How each works, and what it cost to get right:
 > claims are checkable — so here is the line, drawn from GitHub Actions runs rather than
 > from this sandbox.
 
-Measured in CI run `48737588636` (base `main` post-`a2adbab`, `verifiers==0.5.1`):
-**`1545 passed, 29 skipped`**. Every one of those 29 skips, by file:
+Measured in CI run `48737588636` (head `c8cee1a`, base `main` post-`a2adbab`,
+`verifiers==0.5.1`): **`1545 passed, 29 skipped @ c8cee1a`**. Reproduced by CI run
+`48740235367` at `b4c0e55`, the head that validated this section's text — same totals,
+same split. Every one of those 29 skips, by file:
 
 | File | Skipped in CI | Why |
 | :-- | --: | :-- |
@@ -2539,11 +2576,13 @@ Measured in CI run `48737588636` (base `main` post-`a2adbab`, `verifiers==0.5.1`
 | `tests/test_backend.py` | 4 | no user namespaces |
 | `tests/organic_code_agent/test_benchmark.py` | 1 | benchmark checkout absent by design |
 
-**Zero** skips for a missing `verifiers`. Run `48735728702`, whose base *predates*
-`a2adbab` and which installed `verifiers==0.5.1.dev4` from git, shows the same 24 / 4 / 1
-split — which dates this coverage to #7 rather than to the dependency work in #27.
+**Zero** skips for a missing `verifiers`. Run `48735728702` (head `4a1f238`), whose base
+*predates* `a2adbab` and which installed `verifiers==0.5.1.dev4` from git, shows the same
+24 / 4 / 1 split at `1528 passed, 29 skipped @ 4a1f238` — which dates this coverage to #7
+rather than to the dependency work in #27.
 
-**Now genuinely verified by CI, on every PR:**
+**Now genuinely verified by CI, on every PR** (test counts @ `947247b`; they
+move as tests are added, so re-count rather than trusting these):
 
 | Guarantee | Asserted by | Tests |
 | :-- | :-- | --: |
@@ -2559,7 +2598,8 @@ That last row is the one that makes the rest trustworthy: a skipped suite and a 
 suite look identical in a summary line, so `test_environment.py` **fails** rather than
 skips when `verifiers` is missing. It is why a green CI run can now be read as evidence.
 
-**Still unverified in CI** — needs user namespaces, and no dependency change fixes that:
+**Still unverified in CI** — needs user namespaces, and no dependency change fixes
+that (test counts @ `947247b`):
 
 | Property | Asserted by | Tests |
 | :-- | :-- | --: |
@@ -2581,15 +2621,41 @@ IsolationUnavailable: rootless network isolation is unavailable on this host
 ```
 
 Consequence: all the real isolation tests are skip-marked on the probed capability and
-therefore skip in CI — **29 skipped there against 4 on a host with user namespaces**
-(`1545 passed, 29 skipped` in CI run `48737588636`; `1570 passed, 4 skipped` for the same
-commit in a sandbox that has them). The gap is exactly the 28 isolation tests in the
-second table of §12.9a. What CI does check of §12.9 is the policy that holds everywhere:
-argument validation, the refuse-rather-than-degrade rules, and `child_env`.
+therefore skip in CI. The same commit measured in both places, SHAs attached because the
+whole point is that these two numbers describe one tree and not two:
 
-(An earlier version of this line read "51 skipped there against 29 locally". Both figures
-predated the `verifiers` group landing in #7 and are superseded by the measured numbers
-above.)
+Compared on trees that collect the same 1577 tests, so the gap is the isolation gap and
+nothing else:
+
+| Where | Result | SHA |
+| :-- | :-- | :-- |
+| GitHub runner (no user namespaces), CI run `48753967994` (`push`) | `1548 passed, 29 skipped` | `8c79ff7` |
+| A host that has them, `uv` on `PATH` | `1576 passed, 1 skipped` | `947247b` |
+
+`1576 − 1548 = 28` passes, `29 − 1 = 28` skips: **the 28 isolation-gated tests of the
+second table, exactly.**
+
+> **Why that row is pinned to `8c79ff7` and not to the earlier `b4c0e55` — a worked
+> example of why counts carry SHAs.** CI run `48740235367` measured
+> `1545 passed, 29 skipped @ b4c0e55`. Comparing *that* against the host's `1576` gives
+> 31, not 28, and a reader would reasonably conclude the isolation gap is 31 tests. It is
+> not: `b4c0e55` predates #29, which took `tests/test_withheld_placement.py` from 24
+> tests to 27. That run started at `07:54:49`; #29 landed at `08:00:47`, six minutes
+> later. Collected totals prove the trees differ — 1574 at `b4c0e55`, 1577 at `947247b` —
+> so `31 = 28 isolation + 3 from #29`. The later run `48753967994` sits on a base that
+> includes #29 and collects 1577, which is why it is the honest comparison. Two correct
+> measurements, one wrong conclusion, and the only thing that distinguishes them is
+> *when*.
+
+The gap is exactly the 28 isolation tests in the second table of §12.9a. What CI does
+check of §12.9 is the policy that holds everywhere: argument validation, the
+refuse-rather-than-degrade rules, and `child_env`.
+
+(Two earlier versions of this line were wrong in instructive ways. The first read "51
+skipped there against 29 locally" — both figures predated the `verifiers` group landing
+in #7. The second paired `1545` with `1570` and called them "the same commit"; they were
+`c8cee1a` and `1fde821`. That is precisely the ambiguity this document now avoids by
+quoting a SHA with every count.)
 
 That failing run also exposed a real bug of my own, worth recording because the shape
 recurs: two tests documented as "unit-level, so the policy is checked even where
@@ -2599,8 +2665,10 @@ raised on the runner. The fix was not to special-case the tests but to reorder
 relative `task_view` path is a caller bug and must raise the same `ValueError` on every
 machine, rather than having the API's contract depend on what the host supports. The
 genuinely host-independent tests now pass a synthetic `IsolationSupport`, and the whole
-module was re-run against a simulated runner with user namespaces disabled (15 passed,
-22 skipped, 0 failed) to prove it.
+module was re-run against a simulated runner with user namespaces disabled to prove it:
+**`14 passed, 24 skipped, 0 failed @ 947247b`**. (This read `15 passed, 22 skipped` when
+first written; the module has gained the two regression tests described in §12.9 since,
+which is exactly why the SHA belongs next to the number.)
 
 To verify the isolation claims, run `tests/test_sandbox.py` on a host with user
 namespaces (`unshare --user --map-root-user true` succeeding is the check) — or read
