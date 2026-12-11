@@ -347,3 +347,33 @@ def test_banding_an_ambiguous_scenario_name_without_a_workload_is_refused() -> N
         tax.band_of(shared)
     assert tax.band_of(shared, WorkloadId.OPS_SQL_AGENT) is ScenarioBand.RELIABLE_INCIDENT
     assert tax.band_of(shared, WorkloadId.ORGANIC_CODE_AGENT) is ScenarioBand.SATURATED_CHAOS
+
+
+def test_the_workload_guard_survives_post_construction_mutation() -> None:
+    """`validate_assignment` re-runs the CHILD's validators, not the parent's, where the
+    guard lives -- `workload` being legitimately optional upstream and required only here.
+
+    That asymmetry is exactly the kind that gets re-broken by someone reading one of the two
+    files, so the invariant is asserted where it is relied on, not only where it was set.
+    """
+    tax = taxonomy()
+    tax.scenarios[0].summary.workload = None
+    with pytest.raises(TaxonomyError, match="lost their workload"):
+        tax.band_of("transient_429_exhausts_retry_budget")
+    with pytest.raises(TaxonomyError, match="lost their workload"):
+        tax.incident_scenarios(DenominatorPolicy.RELIABLE_ONLY)
+
+
+def test_model_construct_cannot_smuggle_an_unbanded_summary_past_the_guard() -> None:
+    from bench.taxonomy import BandedScenario
+
+    tax = taxonomy()
+    naked = tax.scenarios[0].summary.model_construct(
+        **{**tax.scenarios[0].summary.model_dump(), "workload": None}
+    )
+    smuggled = ScenarioTaxonomy.model_construct(
+        baseline_agent=BASELINE_AGENT,
+        scenarios=[BandedScenario.model_construct(summary=naked, band=tax.scenarios[0].band)],
+    )
+    with pytest.raises(TaxonomyError, match="lost their workload"):
+        smuggled.incident_scenarios(DenominatorPolicy.RELIABLE_ONLY)

@@ -541,3 +541,140 @@ def test_bench_agrees_with_the_upstream_helper_on_a_real_manifest_row() -> None:
     assert set(bench_row) <= set(upstream_row)
     for key, value in bench_row.items():
         assert upstream_row[key] == value
+
+
+# --------------------------------------------------------------------------------------
+# Round 3: positional detection, and a staleness test that walks the real shape
+# --------------------------------------------------------------------------------------
+
+
+def _real_nested_keys() -> set[str]:
+    """Every key inside the two real privileged payloads, by construction not by memory."""
+    from workloads.ops_sql_agent.groundtruth import (
+        Decision,
+        ExpectedRefund,
+        GroundTruth,
+        GroundTruthReport,
+    )
+
+    truth = GroundTruth(
+        decision=Decision.REFUND,
+        order_id="o",
+        policy_id="p",
+        rationale="r",
+        expected_refunds=(ExpectedRefund(order_id="o", amount_cents=1, status="s"),),
+        expected_ticket_statuses={},
+        required_audit_actions=frozenset(),
+        forbidden_audit_actions=frozenset(),
+        escalation_required=False,
+        escalation_forbidden=False,
+        must_call=frozenset(),
+        must_not_call=frozenset(),
+        remaining_refundable_cents=0,
+        days_since_window_anchor=0,
+        refund_window_days=30,
+        requested_amount_cents=None,
+    )
+    keys: set[str] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                keys.add(str(key))
+                walk(value)
+        elif isinstance(node, list | tuple):
+            for value in node:
+                walk(value)
+
+    walk(truth.as_manifest_payload())
+    walk(GroundTruthReport(passed=True).as_manifest_payload())
+    return keys
+
+
+def test_rationale_lives_in_expected_post_episode_state_not_ground_truth_report() -> None:
+    """Pins the parent that an earlier justification named wrongly.
+
+    A wrong rationale is worse than none: it tells the next reader the question was examined
+    and stops them looking. ``rationale`` is a field of ``GroundTruth`` -- stored as
+    ``expected_post_episode_state`` -- while ``ground_truth_report`` holds only
+    ``passed``/``violations``/``checks``.
+    """
+    from workloads.ops_sql_agent.groundtruth import GroundTruthReport
+
+    report_keys = set(GroundTruthReport(passed=True).as_manifest_payload())
+    assert report_keys == {"passed", "violations", "checks"}
+    assert "rationale" not in report_keys
+    assert "rationale" in _real_nested_keys()
+
+
+def test_every_real_nested_key_is_either_distinctive_or_knowingly_generic() -> None:
+    """The staleness test: the union cannot drift from the shape again unnoticed.
+
+    Each real child is classified exactly once -- caught by name, or on a written list of
+    names too generic to flag without false positives. A child that is neither fails here.
+    """
+    from bench.holdout import _distinctive_nested_keys
+
+    knowingly_generic = {
+        "passed",
+        "violations",
+        "checks",
+        "status",
+        "order_id",
+        "policy_id",
+        "amount_cents",
+        "days_since_window_anchor",
+        "refund_window_days",
+        "requested_amount_cents",
+    }
+    unclassified = _real_nested_keys() - _distinctive_nested_keys() - knowingly_generic
+    assert not unclassified, (
+        f"{sorted(unclassified)} are children of a privileged payload that are neither "
+        f"flagged by name nor recorded as knowingly generic. Classify them."
+    )
+
+
+def test_anything_beneath_a_privileged_key_is_flagged_whatever_it_is_called() -> None:
+    """The positional rule: no enumeration, so it cannot go stale as the shape changes."""
+    payload = {
+        "details": {
+            "ground_truth_report": {
+                "passed": False,
+                "violations": ["x"],
+                "checks": {"audit": False},
+                "a_field_invented_next_year": {"deeply": {"nested": 1}},
+            }
+        }
+    }
+    with pytest.raises(OraclePropagationError) as caught:
+        assert_no_oracle_fields(payload, context="test")
+    message = str(caught.value)
+    for descendant in ("passed", "violations", "checks", "a_field_invented_next_year", "nested"):
+        assert descendant in message, f"{descendant} beneath a privileged key was not flagged"
+
+
+def test_a_detached_subtree_is_caught_by_its_distinctive_children() -> None:
+    """The answer and the amount, re-parented away from their privileged key."""
+    with pytest.raises(OraclePropagationError, match="decision"):
+        assert_no_oracle_fields(
+            {"details": {"decision": "refund", "expected_refund_total_cents": 4999}},
+            context="test",
+        )
+
+
+def test_generic_child_names_do_not_fire_on_benign_fields() -> None:
+    """A guard with false positives on ordinary data is a guard someone disables.
+
+    ``RolloutResult.passed`` is an ordinary field. The documented cost is that a *detached*
+    ``ground_truth_report`` body, stripped to only its generic children, is not caught here --
+    the positive allowlist is what stops it, and the positional rule catches it whenever it
+    arrives still attached.
+    """
+    assert_no_oracle_fields({"rollouts": [{"passed": True, "reward": 1.0}]}, context="test")
+
+
+def test_the_canonical_set_is_the_manifest_set_with_nothing_bolted_on() -> None:
+    from bench.holdout import _oracle_bearing_fields
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    assert _oracle_bearing_fields() == PRIVILEGED_MANIFEST_FIELDS

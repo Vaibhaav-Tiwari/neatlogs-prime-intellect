@@ -198,6 +198,15 @@ class VariantRegistry:
     """
 
     def __init__(self, snapshots: Mapping[VariantId, VariantSnapshot]) -> None:
+        if not snapshots:
+            raise VariantWorkerError(
+                "VariantRegistry cannot be empty. An empty registry makes the holdout "
+                "firewall 'run' over zero arms and report success, which is this project's "
+                "signature failure in a new place: a verifier that passes because it had "
+                "nothing to verify -- the `audit` that exited 0 on an empty directory, the "
+                "`flush()` that returned True while every span failed. Build it with "
+                "from_paths(), which refuses empty with a fuller explanation."
+            )
         self._snapshots = dict(snapshots)
 
     @classmethod

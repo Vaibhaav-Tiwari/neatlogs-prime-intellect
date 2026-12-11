@@ -354,3 +354,57 @@ def test_mixed_candidate_counts_cannot_make_a_pass_at_n() -> None:
             control_task_ids=["t"],
             allow_thin_k=True,
         )
+
+
+def test_an_inconsistent_passed_full_flag_is_refused() -> None:
+    """The oracle's pass bits come from `passed_full`, so a generous flag raises the ceiling.
+
+    The same relaxed-protocol hazard `index_rollouts` refuses for arms, which had no
+    equivalent on the candidate pool: a ceiling drawn above the arms because its pass flags
+    were wrong is the most misleading version of this chart.
+    """
+    candidates = _candidates(task="t", trial=0, rewards=[0.0, 1.0], selected=0)
+    generous = candidates[0].model_copy(update={"passed_full": True})
+    with pytest.raises(MetricIntegrityError, match="inconsistent with"):
+        oracle_ceiling(
+            [generous, candidates[1]],
+            k=1,
+            incident_task_ids=["t"],
+            control_task_ids=["t"],
+            allow_thin_k=True,
+        )
+
+
+def test_the_ceiling_and_the_arms_are_scored_at_the_same_bar() -> None:
+    """A ceiling at a looser threshold than the arms is not a ceiling over them."""
+    candidates = [
+        B4Candidate(
+            task_id="t",
+            trial_index=0,
+            candidate_index=i,
+            selector_score=0.5 - 0.01 * i,
+            full_reward=reward,
+            selected_by_b4=(i == 0),
+            passed_full=reward >= 0.75,
+        )
+        for i, reward in enumerate([0.8, 1.0])
+    ]
+    report = oracle_ceiling(
+        candidates,
+        k=1,
+        pass_threshold=0.75,
+        incident_task_ids=["t"],
+        control_task_ids=["t"],
+        allow_thin_k=True,
+    )
+    assert report.result.pass_pow_k == 1.0
+    # At the strict bar the same flags are inconsistent, and are refused rather than reused.
+    with pytest.raises(MetricIntegrityError):
+        oracle_ceiling(
+            candidates,
+            k=1,
+            pass_threshold=1.0,
+            incident_task_ids=["t"],
+            control_task_ids=["t"],
+            allow_thin_k=True,
+        )

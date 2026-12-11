@@ -324,3 +324,14 @@ def test_snapshot_describe_is_receipt_shaped(base_spec_path: Path) -> None:
     assert len(described["digest"]) == 64
     assert len(described["surface_digest"]) == 64
     assert described["tool_count"] >= 1
+
+
+def test_an_empty_registry_is_refused_through_the_bare_constructor_too() -> None:
+    """from_paths already refused empty; the bare constructor did not.
+
+    An empty registry makes the holdout firewall 'run' over zero arms and report success --
+    this project's signature failure in a new place, alongside an `audit` that exited 0 on an
+    empty directory.
+    """
+    with pytest.raises(VariantWorkerError, match="nothing to verify"):
+        VariantRegistry({})

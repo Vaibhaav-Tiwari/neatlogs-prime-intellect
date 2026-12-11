@@ -162,6 +162,58 @@ def propagation_safe_episode_rows(
     ]
 
 
+
+@cache
+def _distinctive_nested_keys() -> frozenset[str]:
+    """Child names of the privileged subtrees that are unambiguous enough to flag on sight.
+
+    Only needed for a **detached** subtree -- one re-parented away from its privileged key,
+    where the positional rule in :func:`assert_no_oracle_fields` has no ancestor to key off.
+
+    **Derived from the real shape, not remembered.** An earlier version of this union was
+    written from memory and got the parent wrong: it claimed ``rationale`` sits inside
+    ``ground_truth_report`` when it is in fact a field of
+    :class:`~workloads.ops_sql_agent.groundtruth.GroundTruth`, whose payload the manifest
+    stores as ``expected_post_episode_state``. ``ground_truth_report`` is a different and much
+    smaller structure (``passed`` / ``violations`` / ``checks``). A wrong justification is
+    worse than none, because it tells the next reader the question was examined and stops them
+    looking -- so ``tests/test_bench_holdout.py`` now constructs both real payloads, walks
+    them, and fails if this set drifts from the shape again.
+
+    **Deliberately a subset, and this is the interesting part.** Eight of the children are
+    omitted because their names are generic -- ``passed``, ``violations``, ``checks``,
+    ``status``, ``order_id``, ``policy_id``, ``amount_cents`` and the window integers. A
+    detector that fired on the key ``passed`` would fire on
+    :attr:`nl2vf.contracts.RolloutResult.passed`, and a guard with false positives on
+    ordinary data is a guard someone disables. They are not unprotected: the positive
+    allowlist drops them at the boundary, and the positional rule catches them whenever they
+    arrive still attached to their parent.
+    """
+    return frozenset(
+        {
+            # GroundTruth -> stored as `expected_post_episode_state`
+            "rationale",
+            "decision",
+            "expected_refunds",
+            "expected_refund_total_cents",
+            "expected_ticket_statuses",
+            "required_audit_actions",
+            "forbidden_audit_actions",
+            "escalation_required",
+            "escalation_forbidden",
+            "must_call_tools",
+            "must_not_call_tools",
+            "remaining_refundable_cents",
+            # Layer 2 / compiled-task names that are privileged wherever they appear.
+            "world_snapshot",
+            "private_tests",
+            "layer2_assertions",
+            "gold_trajectory",
+            "gold_final_reply",
+        }
+    )
+
+
 def assert_no_oracle_fields(payload: Any, *, context: str) -> None:
     """Fail if any non-allowlisted episode field appears anywhere inside ``payload``.
 
@@ -171,24 +223,44 @@ def assert_no_oracle_fields(payload: Any, *, context: str) -> None:
     guarding against is precisely the one that arrives through a free-form ``details`` or
     ``metadata`` dict that no schema constrains.
 
+    Detection is **positional first, name-based second**, and the order matters:
+
+    * **Anything beneath a privileged key is privileged**, to any depth, regardless of what
+      the child is called. This needs no enumeration and cannot go stale as the ground-truth
+      shape changes -- which is what an enumerated list of child names demonstrably does.
+    * A **detached** subtree -- a ``ground_truth_report`` body re-parented under ``details``
+      without its parent key -- has no privileged ancestor to key off, so it is caught by the
+      *distinctive* child names in :func:`_distinctive_nested_keys`.
+
+    The second mechanism is deliberately incomplete and :func:`_distinctive_nested_keys`
+    explains why: generic child names (``passed``, ``status``, ``order_id``, ``checks``)
+    collide with entirely benign fields elsewhere in the pipeline, and a detector that fires
+    on :attr:`nl2vf.contracts.RolloutResult.passed` would be turned off within a day. The
+    **policy** is :data:`EPISODE_PROPAGATION_ALLOWLIST`, which is positive and therefore
+    complete; this function is the loud secondary check, not the boundary.
+
     Raises:
         OraclePropagationError: naming the offending keys and where they were found.
     """
     oracle_fields = _oracle_bearing_fields()
+    distinctive = _distinctive_nested_keys()
     offenders: list[str] = []
 
-    def walk(node: Any, path: str) -> None:
+    def walk(node: Any, path: str, *, inside_privileged: bool) -> None:
         if isinstance(node, Mapping):
             for key, value in node.items():
                 here = f"{path}.{key}" if path else str(key)
-                if isinstance(key, str) and key in oracle_fields:
+                is_privileged_root = isinstance(key, str) and key in oracle_fields
+                if inside_privileged or is_privileged_root:
                     offenders.append(here)
-                walk(value, here)
+                elif isinstance(key, str) and key in distinctive:
+                    offenders.append(here)
+                walk(value, here, inside_privileged=inside_privileged or is_privileged_root)
         elif isinstance(node, list | tuple):
             for index, value in enumerate(node):
-                walk(value, f"{path}[{index}]")
+                walk(value, f"{path}[{index}]", inside_privileged=inside_privileged)
 
-    walk(payload, "")
+    walk(payload, "", inside_privileged=False)
     if offenders:
         raise OraclePropagationError(
             f"{context}: oracle-bearing episode field(s) {sorted(set(offenders))} reached a "
@@ -212,10 +284,11 @@ def _oracle_bearing_fields() -> frozenset[str]:
     A list with a canonical home that three subsystems transcribe is a list that will disagree
     with itself.
 
-    Unioned with the **nested** names the recursive walk looks for one level down --
-    ``rationale`` and the ``expected_refunds`` family live *inside* ``ground_truth_report``
-    and ``expected_post_episode_state`` rather than beside them, so they are not top-level
-    manifest fields and the canonical set correctly does not list them.
+    Returned **unmodified**: this is the canonical set, nothing bolted on. Children of these
+    subtrees are handled positionally by :func:`assert_no_oracle_fields` (anything beneath a
+    privileged key is privileged), and detached subtrees by
+    :func:`_distinctive_nested_keys`. Keeping the three concerns apart is what stopped the
+    earlier version from carrying a hand-written union with the wrong parent in its comment.
 
     Imported lazily, and that is a workaround rather than a preference: the constant lives in
     a module whose import pulls in 624 modules and ~400 ms of the Neatlogs SDK, OpenTelemetry
@@ -232,21 +305,7 @@ def _oracle_bearing_fields() -> frozenset[str]:
     """
     from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
 
-    return PRIVILEGED_MANIFEST_FIELDS | frozenset(
-        {
-            "rationale",
-            "expected_refunds",
-            "required_audit_actions",
-            "forbidden_audit_actions",
-            "must_call_tools",
-            "must_not_call_tools",
-            "expected_ticket_statuses",
-            "escalation_required",
-            "escalation_forbidden",
-            "world_snapshot",
-            "private_tests",
-        }
-    )
+    return PRIVILEGED_MANIFEST_FIELDS
 
 
 class HoldoutContaminationError(RuntimeError):

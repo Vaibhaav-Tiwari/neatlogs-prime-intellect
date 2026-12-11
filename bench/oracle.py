@@ -44,7 +44,7 @@ from collections.abc import Iterable, Sequence
 
 from pydantic import Field, model_validator
 
-from bench.metrics import HEADLINE_K, MetricIntegrityError
+from bench.metrics import DEFAULT_PASS_THRESHOLD, HEADLINE_K, MetricIntegrityError
 from nl2vf.contracts import (
     SCHEMA_VERSION,
     NL2VFModel,
@@ -260,6 +260,7 @@ def oracle_ceiling(
     candidates: Sequence[B4Candidate],
     *,
     k: int = HEADLINE_K,
+    pass_threshold: float = DEFAULT_PASS_THRESHOLD,
     incident_task_ids: Sequence[str],
     control_task_ids: Sequence[str] | None = None,
     b4_result: VariantResult | None = None,
@@ -280,6 +281,9 @@ def oracle_ceiling(
     Args:
         candidates: every B4 candidate, for incident **and** control tasks.
         k: trials per task. The ceiling must be computed at the same k as the arms.
+        pass_threshold: reward at or above which ``passed_full`` must be ``True``. Must match
+            the threshold the arms were scored at, or the ceiling and the arms are measured
+            against different bars.
         incident_task_ids: the Incident Fix Rate denominator, from
             :class:`bench.holdout.DenominatorSelection`. The ceiling is only meaningful over
             the same population as the arms it is drawn above.
@@ -296,6 +300,24 @@ def oracle_ceiling(
             not exactly ``k`` trials.
     """
     agreement = assert_selector_is_not_oracle(candidates, context="bench.oracle.oracle_ceiling")
+
+    # The oracle's pass bits come from `passed_full`, so an inconsistent flag inflates the
+    # ceiling directly -- the same relaxed-protocol hazard `index_rollouts` refuses for arms,
+    # and it had no equivalent here. A ceiling drawn above the arms because its pass flags
+    # were generous is the most misleading possible version of this chart.
+    inconsistent = [
+        f"{c.task_id}/t{c.trial_index}/c{c.candidate_index}"
+        f"(full_reward={c.full_reward}, passed_full={c.passed_full})"
+        for c in candidates
+        if c.passed_full is not (c.full_reward >= pass_threshold)
+    ]
+    if inconsistent:
+        raise MetricIntegrityError(
+            f"{len(inconsistent)} B4 candidate(s) have a `passed_full` flag inconsistent with "
+            f"their full_reward at pass_threshold={pass_threshold}: {sorted(inconsistent)[:6]}. "
+            f"The oracle ceiling is computed from those flags, so an over-generous one raises "
+            f"the dashed reference line above where the withheld assertions actually put it."
+        )
 
     if b4_result is not None:
         if b4_result.variant is not VariantId.B4:

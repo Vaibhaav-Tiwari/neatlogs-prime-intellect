@@ -229,8 +229,11 @@ class MatrixReport(NL2VFModel):
     arm_provenance: list[ArmProvenance] = Field(default_factory=list)
     arm_provenance_firewall_ran: bool = Field(
         description=(
-            "Whether nl2vf.firewall.assert_no_leakage ran over the arms' optimizer inputs. "
-            "False means the check was SKIPPED, not that it passed (SPEC.md §3 invariant 2)."
+            "Whether nl2vf.firewall.assert_no_leakage ran over at least one arm's optimizer "
+            "inputs. False means the check was SKIPPED, not that it passed. Derived from the "
+            "arms actually checked rather than from a registry being present, so a registry "
+            "holding zero arms cannot report a firewall that ran over nothing "
+            "(SPEC.md §3 invariant 2)."
         )
     )
     missing_arms: list[MissingArm] = Field(default_factory=list)
@@ -586,6 +589,7 @@ def evaluate_matrix(
         oracle = oracle_ceiling(
             b4_candidates,
             k=k,
+            pass_threshold=pass_threshold,
             incident_task_ids=selection.incident_task_ids,
             control_task_ids=selection.control_task_ids,
             b4_result=b4_row,
@@ -615,7 +619,7 @@ def evaluate_matrix(
             index, task_ids=selection.chaos_resilience_task_ids
         ),
         arm_provenance=arm_provenance,
-        arm_provenance_firewall_ran=registry is not None,
+        arm_provenance_firewall_ran=bool(arm_provenance),
         missing_arms=missing,
         unpaired_incident_scenarios=[list(pair) for pair in unpaired],
         variant_registry=registry.describe() if registry is not None else {},

@@ -366,6 +366,32 @@ class ScenarioTaxonomy(NL2VFModel):
 
     # -- banding -----------------------------------------------------------------------
 
+    def _assert_still_banded(self) -> None:
+        """Re-check the workload guard at the point of use, not only at construction.
+
+        Pydantic's ``validate_assignment`` re-runs the **child's** validators on
+        ``taxonomy.scenarios[0].summary.workload = None``, never the **parent's** -- and the
+        parent is where this guard lives, because ``workload`` is legitimately optional on
+        :class:`~nl2vf.contracts.ScenarioBaselineSummary` upstream and required only here.
+        ``model_construct`` bypasses validation entirely for the same reason.
+
+        That asymmetry -- optional upstream, required here -- is exactly the kind that gets
+        re-broken by someone reading only one of the two files, so the invariant is asserted
+        where it is relied on rather than only where it was first established. Cheap: one
+        pass over at most a few dozen summaries, on a call that is not in a hot loop.
+        """
+        unbanded = sorted(
+            banded.scenario_id for banded in self.scenarios if banded.summary.workload is None
+        )
+        if unbanded:
+            raise TaxonomyError(
+                f"summaries for {unbanded} have lost their workload since this taxonomy was "
+                f"constructed (model_construct, or assignment through the child model, both "
+                f"bypass the parent validator). A summary's identity is "
+                f"(workload, scenario_id); without it, two workloads sharing a scenario name "
+                f"are indistinguishable and the §9.25 saturation verdict moves."
+            )
+
     def in_band(self, band: ScenarioBand) -> list[BandedScenario]:
         """Every scenario in ``band``, ordered by scenario id."""
         return sorted(
@@ -390,6 +416,7 @@ class ScenarioTaxonomy(NL2VFModel):
                 assigned to any metric, and silently skipping it would shrink a denominator
                 without saying so.
         """
+        self._assert_still_banded()
         matches = [
             banded
             for banded in self.scenarios
@@ -424,6 +451,7 @@ class ScenarioTaxonomy(NL2VFModel):
                 often a taxonomy built from the wrong baseline, under which every chaos
                 scenario saturates -- is visible immediately.
         """
+        self._assert_still_banded()
         included = policy.included_bands
         chosen = sorted(
             (b for b in self.scenarios if b.band in included), key=lambda b: b.scenario_id
