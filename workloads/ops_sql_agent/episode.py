@@ -66,6 +66,106 @@ DEFAULT_MANIFEST_PATH = Path("artifacts/ops_sql_agent/episodes.jsonl")
 """Default manifest location. ``artifacts/`` is gitignored: episodes are data, not source."""
 
 
+#: Manifest fields that must never reach a solver- or judge-visible surface.
+#:
+#: **Why this is a control and not a nicety.** SPEC.md §9 / PREFLIGHT §12 record that
+#: ``SUPPORTS_TASK_IMAGES`` is honestly ``False``, so isolated grading is unavailable and
+#: reward Layer 2 is withheld *by placement alone*. While a sandbox boundary existed, keeping
+#: the oracle out of ``TaskData`` was belt-and-braces; without one it is the only thing
+#: standing between Variant B4's answer-blind judge and the graded answer. The same artifact
+#: became a single point of failure because of a disclosure made in another subsystem.
+#:
+#: Each entry, and what it leaks:
+#:
+#: * ``expected_post_episode_state`` -- the Layer 2 oracle itself: exact refund rows and
+#:   amounts, required and forbidden audit actions, must-call and must-not-call tool sets. Its
+#:   nested ``rationale`` is the worst single item in the row, because it states the graded
+#:   answer *and its justification* in prose ("11 days is inside the 30-day window in
+#:   POL-US-PHYS-30 ... refund in full and audit it"). Numbers would at least require a judge
+#:   to reason; a sentence hands it the key.
+#: * ``actual_post_episode_state`` -- the real post-episode database, which the agent never
+#:   observes. Compared against the expectation it *is* the grade.
+#: * ``ground_truth_report`` -- the per-check verdict and violation list, i.e. an explicit
+#:   statement of what correct behaviour would have been.
+#: * ``trajectory`` -- for any passing trace this is a worked solution: every tool call with
+#:   its arguments, plus a ``final_response`` spelling the answer out in prose. A compiled
+#:   incident task whose paired control trajectory leaked would be solvable by transcription.
+#: * ``scenario_intent`` -- authored prose stating the correct recovery for the scenario.
+#: * ``expected_failure`` -- authored prose naming the wrong behaviour, which names the right
+#:   one by complement.
+#: * ``chaos_fired`` -- the faults that fired, including world state the agent cannot observe
+#:   (how many tickets a suppressed retrieval withheld, for instance).
+PRIVILEGED_MANIFEST_FIELDS: frozenset[str] = frozenset(
+    {
+        "expected_post_episode_state",
+        "actual_post_episode_state",
+        "ground_truth_report",
+        "trajectory",
+        "scenario_intent",
+        "expected_failure",
+        "chaos_fired",
+    }
+)
+
+#: Manifest fields that are safe on a solver- or judge-visible surface.
+#:
+#: Two judgement calls recorded here rather than left implicit, so they can be overridden:
+#:
+#: * ``passed``, ``trace_class`` and ``passed_injected_chaos`` all encode the *source* trace's
+#:   grade, and are listed safe together because they are the same fact in three forms --
+#:   splitting them would be incoherent, since ``trace_class`` is derivable from
+#:   ``scenario_role`` and ``passed``. They are judged safe because an incident task's
+#:   existence already implies it was compiled from a failing trace: the grade of the source
+#:   trace is not the answer to the task built from it. If that reasoning is rejected, all
+#:   three move together.
+#: * ``reproducible_digest`` is a SHA-256 over privileged content, which is derived from the
+#:   oracle but cannot be read back into it.
+SOLVER_SAFE_MANIFEST_FIELDS: frozenset[str] = frozenset(
+    {
+        "schema_version",
+        "workload",
+        "workflow_name",
+        "episode_id",
+        "scenario_name",
+        "scenario_role",
+        "scenario_family",
+        "pairs_with",
+        "seed",
+        "neatlogs_trace_id",
+        "trace_delivery",
+        "agent_id",
+        "trace_class",
+        "passed",
+        "passed_injected_chaos",
+        "clock_observable",
+        "clock_evidence",
+        "clock_gate_retries",
+        "service_statuses",
+        "reproducible_digest",
+        "recorded_at",
+        "privileged",
+    }
+)
+
+
+def solver_safe_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Strip a manifest row down to what may cross a solver- or judge-visible boundary.
+
+    Call this rather than remembering the rule. A consumer placing manifest data into
+    ``TaskData``, ``TaskData.artifacts`` or any ``task_view`` path should pass it through here
+    first; the people most likely to need the rule are the least likely to have read it.
+
+    Unknown keys are dropped rather than passed through, so a field added to the manifest
+    later cannot reach a solver by default -- it has to be classified first, which
+    ``test_privileged_marker.py`` forces.
+
+    This is **not** a redaction of the manifest. Layer 2 grading legitimately needs every
+    privileged field; extraction and human review get the whole row. The restriction is on
+    placement, not on existence.
+    """
+    return {key: value for key, value in row.items() if key in SOLVER_SAFE_MANIFEST_FIELDS}
+
+
 def episode_id_for(scenario_name: str, seed: int) -> str:
     """Deterministic episode id, so the same episode is the same id on every run."""
     return f"ops_sql_agent:{scenario_name}:seed{seed}"
@@ -149,6 +249,9 @@ class EpisodeResult:
     def as_manifest_entry(self) -> dict[str, Any]:
         """The JSONL line written to the episode manifest."""
         return {
+            # Machine-readable placement rule, carried in every row so a consumer never has
+            # to look it up. See PRIVILEGED_MANIFEST_FIELDS for why each entry is listed.
+            "privileged": sorted(PRIVILEGED_MANIFEST_FIELDS),
             "schema_version": SCHEMA_VERSION,
             "workload": str(WorkloadId.OPS_SQL_AGENT),
             "workflow_name": self.workflow_name,
@@ -563,6 +666,8 @@ def read_manifest(path: Path | str) -> list[dict[str, Any]]:
 
 __all__ = [
     "DEFAULT_MANIFEST_PATH",
+    "PRIVILEGED_MANIFEST_FIELDS",
+    "SOLVER_SAFE_MANIFEST_FIELDS",
     "PairClockCoverage",
     "EpisodeResult",
     "EpisodeRunner",
@@ -572,4 +677,5 @@ __all__ = [
     "pair_clock_coverage",
     "preflight_clock_observable",
     "read_manifest",
+    "solver_safe_row",
 ]
