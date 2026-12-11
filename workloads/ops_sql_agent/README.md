@@ -460,6 +460,7 @@ What it establishes:
 | `scenarios.py` | The chaos candidates and their matched controls |
 | `prescreen.py` | Calibration screen: seed blocks, the five verdicts, the funnel |
 | `corpus_v3_band_inputs.json` | Per-scenario seeds-passed; the gauntlet's banding input. Regenerate with `band-inputs` |
+| `corpus_v3_screen_funnel.json` | The screening funnel: per-candidate verdict, gold and baseline per-seed outcomes |
 | `groundtruth.py` | The ground-truth oracle and the episode checker |
 | `instrumentation.py` | Neatlogs plumbing and loud delivery verification |
 | `neatlogs_mcp.py` | Minimal read-only MCP client for trace readback |

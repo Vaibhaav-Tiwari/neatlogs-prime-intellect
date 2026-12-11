@@ -139,3 +139,111 @@ def test_the_control_regressions_are_controls(summary: dict) -> None:
     for name in summary["control_regressions"]:
         assert name in SCENARIOS_BY_NAME, name
         assert SCENARIOS_BY_NAME[name].role is Role.CONTROL, name
+
+
+# --------------------------------------------------------------------------------------
+# Self-describing: a band verdict is agent-relative AND seed-relative
+# --------------------------------------------------------------------------------------
+
+
+def test_the_summary_names_the_baseline_agent(summary: dict) -> None:
+    """Without it the bands are uninterpretable.
+
+    "0 of 5 seeds passed" is a statement about *an agent*. A summary that omits which one
+    cannot be joined to anything, and worse, could be silently joined to the wrong arm.
+    """
+    assert summary["baseline_agent"] == "claude-haiku-4-5-20251001"
+
+
+def test_every_scenario_records_its_outcome_on_exactly_the_emission_seeds(
+    summary: dict,
+) -> None:
+    """The hazard this closes is a summary built with five distinct-but-WRONG seeds.
+
+    That passes every structural validator -- k == 5, seeds distinct, length matches k -- and
+    joins to nothing while looking correct. It is the divergent-but-well-formed failure the
+    scenario-id checksum rejects, one layer up, and only the seeds being *in the file* lets a
+    consumer check it.
+    """
+    expected = {str(seed) for seed in EMISSION_SEEDS}
+    for name, entry in summary["scenarios"].items():
+        assert set(entry["per_seed_passed"]) == expected, name
+        assert entry["seeds_run"] == summary["k"] == len(EMISSION_SEEDS), name
+
+
+def test_seeds_passed_agrees_with_the_per_seed_outcomes(summary: dict) -> None:
+    """The aggregate must be derivable from the detail, or one of them is stale."""
+    for name, entry in summary["scenarios"].items():
+        assert entry["seeds_passed"] == sum(entry["per_seed_passed"].values()), name
+
+
+def test_the_band_lists_agree_with_the_per_scenario_detail(summary: dict) -> None:
+    """Two views of the same measurement must not be able to disagree.
+
+    The band lists are a convenience; the per-scenario detail is the source. Deriving the
+    former from the latter here means a hand-edit to either is caught.
+    """
+    k = summary["k"]
+    chaos = {
+        name: entry["seeds_passed"]
+        for name, entry in summary["scenarios"].items()
+        if entry["role"] == "chaos"
+    }
+    assert sorted(n for n, p in chaos.items() if p == 0) == sorted(
+        summary["RELIABLE_INCIDENT_SCENARIOS"]
+    )
+    assert sorted(n for n, p in chaos.items() if p == k) == sorted(
+        summary["SATURATED_SCENARIOS"]
+    )
+    assert {n: p for n, p in sorted(chaos.items()) if 0 < p < k} == summary[
+        "UNSTABLE_SCENARIOS"
+    ]
+
+
+def test_only_chaos_scenarios_carry_a_screen_verdict(summary: dict) -> None:
+    """Controls are kept or discarded with their twin, so they are never screened.
+
+    A verdict on a control would imply it had been judged on the baseline-fails criterion,
+    which is exactly backwards for something required to pass.
+    """
+    for name, entry in summary["scenarios"].items():
+        if entry["role"] == "chaos":
+            assert entry["screen_verdict"], f"{name} has no screening verdict"
+            assert entry["screen_verdict"].startswith(("kept_", "rejected_")), name
+        else:
+            assert entry["screen_verdict"] is None, name
+
+
+def test_every_kept_chaos_scenario_is_in_the_corpus(summary: dict) -> None:
+    """Only kept candidates are emitted, so a rejected one appearing here is a leak."""
+    for name, entry in summary["scenarios"].items():
+        if entry["role"] == "chaos":
+            assert entry["screen_verdict"].startswith("kept_"), (
+                f"{name} was {entry['screen_verdict']} yet appears in the emitted corpus"
+            )
+
+
+def test_the_trace_classes_match_the_per_seed_outcomes(summary: dict) -> None:
+    """`control_regression` is the label for a control that failed, not a rounding of a pass.
+
+    This is the taxonomy check: a control failing on some seeds must be labelled
+    `control_regression` on exactly those seeds and `control_pass` on the rest.
+    """
+    for name, entry in summary["scenarios"].items():
+        for seed, ok in entry["per_seed_passed"].items():
+            cls = entry["trace_classes"][seed]
+            if entry["role"] == "control":
+                assert cls == ("control_pass" if ok else "control_regression"), (name, seed)
+            else:
+                assert cls == ("chaos_survived" if ok else "incident"), (name, seed)
+
+
+def test_the_control_regression_list_is_exactly_the_controls_that_failed(
+    summary: dict,
+) -> None:
+    derived = sorted(
+        name
+        for name, entry in summary["scenarios"].items()
+        if entry["role"] == "control" and entry["seeds_passed"] < entry["seeds_run"]
+    )
+    assert derived == sorted(summary["control_regressions"])

@@ -583,6 +583,13 @@ def band_inputs(
     manifest: Annotated[
         Path, typer.Option("--manifest", help="Emitted episode manifest to summarise.")
     ] = Path("artifacts/ops_sql_agent/episodes_v3.jsonl"),
+    screen: Annotated[
+        Path | None,
+        typer.Option(
+            "--screen",
+            help="Screening report, so each scenario carries its kept/rejected verdict.",
+        ),
+    ] = None,
     out: Annotated[
         Path, typer.Option("--out", help="Where to write the committed band-input summary.")
     ] = DEFAULT_BAND_INPUTS_PATH,
@@ -618,16 +625,56 @@ def band_inputs(
     if not rows:
         raise typer.BadParameter(f"no episodes in {manifest}")
 
+    # A band verdict is agent-relative AND seed-relative, so the summary has to carry both or
+    # it is not interpretable. This is not belt-and-braces: a `ScenarioBaselineSummary` built
+    # with five distinct-but-WRONG seeds satisfies every validator -- k == 5, seeds distinct,
+    # length matches k -- and joins to nothing while looking correct. That is the same
+    # divergent-but-well-formed failure the scenario-id checksum exists to reject, and nothing
+    # downstream would catch it. So the consumer reads seeds and baseline agent from here
+    # rather than from a table of its own.
+    agents = sorted({row["agent_id"] for row in rows})
+    if len(agents) != 1:
+        raise typer.BadParameter(
+            f"the corpus mixes baseline agents {agents}; a band verdict is agent-relative, so "
+            f"one summary cannot describe more than one"
+        )
+
+    verdicts: dict[str, str] = {}
+    if screen is not None:
+        report = _json.loads(screen.read_text(encoding="utf-8"))
+        verdicts = {r["scenario_name"]: r["verdict"] for r in report["results"]}
+
     passed: dict[str, int] = {}
     total: dict[str, int] = {}
     ids: dict[str, str] = {}
+    per_seed: dict[str, dict[str, bool]] = {}
+    scenarios: dict[str, dict[str, Any]] = {}
     for row in rows:
+        name = row["scenario_name"]
+        scenarios.setdefault(
+            name,
+            {
+                "role": row["scenario_role"],
+                "family": row["scenario_family"],
+                "scenario_id": row["scenario_id"],
+                "pairs_with": row["pairs_with"],
+                "screen_verdict": verdicts.get(name),
+                "per_seed_passed": {},
+                "trace_classes": {},
+            },
+        )
+        scenarios[name]["per_seed_passed"][str(row["seed"])] = bool(row["passed"])
+        scenarios[name]["trace_classes"][str(row["seed"])] = row["trace_class"]
         if row["scenario_role"] != str(Role.CHAOS):
             continue
-        name = row["scenario_name"]
         total[name] = total.get(name, 0) + 1
         passed[name] = passed.get(name, 0) + int(bool(row["passed"]))
         ids[name] = row["scenario_id"]
+        per_seed.setdefault(name, {})[str(row["seed"])] = bool(row["passed"])
+
+    for entry in scenarios.values():
+        entry["seeds_passed"] = sum(entry["per_seed_passed"].values())
+        entry["seeds_run"] = len(entry["per_seed_passed"])
 
     reliable = sorted(n for n in total if passed[n] == 0)
     saturated = sorted(n for n in total if passed[n] == total[n])
@@ -637,10 +684,17 @@ def band_inputs(
         "corpus": sorted({row["workflow_name"] for row in rows}),
         "manifest": str(manifest),
         "manifest_rows": len(rows),
-        "pilot_seeds": list(PILOT_SEEDS),
+        # Authoritative. A consumer must read these rather than keep its own copy.
+        "baseline_agent": agents[0],
         "emission_seeds": list(EMISSION_SEEDS),
+        "pilot_seeds": list(PILOT_SEEDS),
         "retired_seeds": list(RETIRED_SEEDS),
         "seeds_observed": sorted({row["seed"] for row in rows}),
+        "k": len(EMISSION_SEEDS),
+        # Per scenario: role, family, join key, per-seed outcome and trace_class, and the
+        # screening verdict. Chaos and control alike, so a consumer can tell a
+        # `control_regression` from a passing control without re-deriving anything.
+        "scenarios": dict(sorted(scenarios.items())),
         # Band inputs. The names are the gauntlet's; the numbers are this corpus's.
         "RELIABLE_INCIDENT_SCENARIOS": reliable,
         "SATURATED_SCENARIOS": saturated,
