@@ -22,6 +22,7 @@ bumping :data:`SCHEMA_VERSION`; they must not loosen the strictness settings abo
 from __future__ import annotations
 
 import enum
+import hashlib
 import posixpath
 import re
 import unicodedata
@@ -40,7 +41,7 @@ from pydantic import (
     model_validator,
 )
 
-SCHEMA_VERSION = "1.3.0"
+SCHEMA_VERSION = "1.4.0"
 """Version of the contract surface in this module.
 
 Bump the minor component for backwards-compatible additions (new optional field, new enum
@@ -114,6 +115,9 @@ __all__ = [
     "SEARCH_PATH_SPELLING",
     "SPAN_KIND_ROWS",
     "EXPERIMENTAL_VARIANTS",
+    "SCENARIO_ID_DIGEST_CHARS",
+    "SCENARIO_ID_FORMAT",
+    "SCENARIO_ID_PATTERN",
     "SCHEMA_VERSION",
     "TRACE_ID_ALLOWED_CHARS",
     "TRACE_ID_PATTERN",
@@ -165,7 +169,9 @@ __all__ = [
     "solver_safe_fields",
     "solver_safe_mapping",
     "canonical_id_list_violations",
+    "derive_scenario_id",
     "resolve_span_kind",
+    "scenario_id_violation",
     "trace_id_violation",
 ]
 
@@ -1060,6 +1066,17 @@ class ForensicTrace(NL2VFModel):
             "classification is relative to this identity and is uninterpretable without it."
         ),
     )
+    scenario_id: str | None = Field(
+        default=None,
+        description=(
+            "Opaque join key for the scenario this episode ran, derived with "
+            "derive_scenario_id(). Populated by the extractor -- the only component that "
+            "knows the episode-to-scenario mapping. Gate 6 joins a compiled task to its "
+            "k-seed ScenarioBaselineSummary on this. Deliberately carries no readable "
+            "semantics: a descriptive key would tell a solver the failure mode, and is "
+            "rejected by the validator."
+        ),
+    )
     seed: int | None = Field(
         default=None,
         description=(
@@ -1103,6 +1120,39 @@ class ForensicTrace(NL2VFModel):
                 f"setting them independently"
             )
         return self
+
+    @field_validator("scenario_id")
+    @classmethod
+    def _scenario_id_must_be_opaque(cls, value: str | None) -> str | None:
+        """Reject a readable scenario key, so the obvious shortcut fails loudly.
+
+        ``workflow_name`` is one value for a whole bundle, so joining on it would map every
+        task to the same aggregate -- Gate 6 would look fixed while mis-joining everything,
+        which is worse than inert, because inert is visible and mis-joined is not. A
+        descriptive name leaks the failure mode. Both are refused here.
+        """
+        if value is None:
+            return None
+        problem = scenario_id_violation(value)
+        if problem is not None:
+            raise ValueError(problem)
+        return value
+
+    @property
+    def is_aggregatable(self) -> bool:
+        """True when this episode carries everything ScenarioBaselineSummary needs.
+
+        Namely a scenario to group by, a named baseline to attribute to, a seed to count as
+        one of k, and a class to tally. Exposed so Gate 6 can say "inert: N episodes lack a
+        scenario_id" instead of silently producing no aggregate -- the point being that an
+        unformable aggregate should be *visible*, not quiet.
+        """
+        return (
+            self.scenario_id is not None
+            and bool(self.agent_id)
+            and self.seed is not None
+            and self.trace_class is not None
+        )
 
     @model_validator(mode="after")
     def _trace_class_requires_the_agent_it_is_relative_to(self) -> ForensicTrace:
@@ -1435,6 +1485,98 @@ class TaskSpec(NL2VFModel):
 # --------------------------------------------------------------------------------------
 
 
+SCENARIO_ID_FORMAT = "nl2vf-scenario-id-v1"
+"""Format tag in the scenario-id digest input. Bump with SCHEMA_VERSION if the input changes.
+
+Every previously derived id would change, which is why the tag is in the hashed bytes: an old
+id cannot be silently reinterpreted under a new derivation, it simply stops matching.
+"""
+
+SCENARIO_ID_DIGEST_CHARS = 16
+"""Hex characters of SHA-256 kept. 64 bits -- ample for a corpus of thousands of scenarios."""
+
+SCENARIO_ID_PATTERN = re.compile(rf"\Ascn_[0-9a-f]{{{SCENARIO_ID_DIGEST_CHARS}}}\Z")
+r"""The only legal shape for a scenario id: ``scn_`` plus 16 lowercase hex characters.
+
+This pattern **is** the opacity guard. A descriptive name cannot match it, so the obvious
+shortcut -- joining on the scenario name, or on ``episode_id_for()``'s
+``ops_sql_agent:{scenario_name}:seed{seed}`` which embeds the name verbatim -- fails loudly at
+validation instead of leaking the failure mode into a compiled task.
+
+Anchored ``\A``/``\Z`` rather than ``^``/``$``: Python's ``$`` also matches before a trailing
+newline, so ``^...$`` would accept ``"scn_0123456789abcdef\n"``.
+"""
+
+
+def derive_scenario_id(*, workload: WorkloadId, scenario_name: str) -> str:
+    r"""Derive the opaque, stable join key for a scenario. **The only derivation in the repo.**
+
+    Gate 6 maps a compiled task to its k-seed :class:`ScenarioBaselineSummary` by joining on
+    this key, so the producer of the summary and the consumer in the compiler must compute it
+    identically. If each derived its own, the join would silently yield nothing -- the same
+    hole relocated and made invisible. **Import this function; never restate the formula.**
+    That is the lesson ``PRIVILEGED_MANIFEST_FIELDS`` taught when a hand-copy let a worked
+    solution through Gate 2B.
+
+    Opaque on purpose. ``refund_window_boundary_day_31`` as a key would tell a solver the
+    answer, so the id carries no semantics a solver could read -- only the digest. There is
+    deliberately **no reverse lookup here**: mapping an id back to a scenario name is a
+    privileged operation and belongs with the episode manifest (SPEC.md §9.26), not in a
+    module every compiled task may import.
+
+    Canonical digest input -- lines joined and terminated by a single ``\n`` (U+000A), encoded
+    UTF-8 without BOM, then SHA-256, lowercase hex, first
+    :data:`SCENARIO_ID_DIGEST_CHARS` characters, prefixed ``scn_``::
+
+        nl2vf-scenario-id-v1
+        <workload.value>
+        <scenario_name>
+
+    The workload namespaces the key, so two workloads reusing a scenario name do not collide.
+    It leaks nothing: which workload a task came from is already known to everyone.
+
+    Args:
+        workload: the workload the scenario belongs to.
+        scenario_name: the scenario's human-readable name, exactly as the workload spells it.
+            Whitespace-stripped; must be non-empty. It is hashed, never stored.
+
+    Returns:
+        A key of the form ``scn_<16 hex>``, stable across processes and runs.
+
+    Raises:
+        ValueError: if ``scenario_name`` is empty or whitespace-only.
+    """
+    name = scenario_name.strip()
+    if not name:
+        raise ValueError(
+            "scenario_name must be non-empty: an empty name would give every scenario in a "
+            "workload the same id, and Gate 6 would map every task to one aggregate"
+        )
+    payload = f"{SCENARIO_ID_FORMAT}\n{workload.value}\n{name}\n"
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return f"scn_{digest[:SCENARIO_ID_DIGEST_CHARS]}"
+
+
+def scenario_id_violation(value: object) -> str | None:
+    """Return why ``value`` is not a well-formed scenario id, or ``None`` if it is fine.
+
+    Exists so the same check can be applied by the extractor, the compiler and the gauntlet
+    without any of them re-deriving the rule.
+    """
+    if not isinstance(value, str):
+        return f"{value!r}: must be a string, got {type(value).__name__}"
+    if SCENARIO_ID_PATTERN.match(value):
+        return None
+    return (
+        f"{value!r} is not an opaque scenario id. Expected {SCENARIO_ID_PATTERN.pattern} -- "
+        f"derive it with nl2vf.contracts.derive_scenario_id(). A descriptive name, a "
+        f"workflow_name, or an episode id such as 'ops_sql_agent:<name>:seed<n>' is rejected "
+        f"here on purpose: a readable key tells a solver the failure mode, and joining on a "
+        f"non-unique value like workflow_name would map every task to one aggregate while "
+        f"looking like it worked"
+    )
+
+
 MIN_SATURATION_SEEDS = 5
 """Fewest seeds that can support a saturation verdict (SPEC.md §5 Subsystem E, Gate 6).
 
@@ -1462,7 +1604,13 @@ class ScenarioBaselineSummary(NL2VFModel):
     """
 
     schema_version: str = SCHEMA_VERSION
-    scenario_id: str = Field(min_length=1)
+    scenario_id: str = Field(
+        description=(
+            "The opaque scenario key from derive_scenario_id(), identical to the one on the "
+            "ForensicTrace episodes this summarizes. Both sides must use the same derivation "
+            "or the Gate 6 join silently yields nothing."
+        )
+    )
     baseline_agent: str = Field(
         min_length=1,
         description=(
@@ -1479,6 +1627,20 @@ class ScenarioBaselineSummary(NL2VFModel):
     counts: dict[TraceClass, int] = Field(
         description="Episodes per class. Must sum to k, and must not mix chaos with control."
     )
+
+    @field_validator("scenario_id")
+    @classmethod
+    def _scenario_id_must_be_opaque(cls, value: str) -> str:
+        """The aggregate's key must be the opaque key, not a name.
+
+        If one side of the Gate 6 join used a readable name and the other a digest, the join
+        would produce nothing while both sides looked individually reasonable. Narrowing this
+        field is the point of the change, not a side effect.
+        """
+        problem = scenario_id_violation(value)
+        if problem is not None:
+            raise ValueError(problem)
+        return value
 
     @model_validator(mode="after")
     def _counts_must_describe_exactly_k_episodes(self) -> ScenarioBaselineSummary:
