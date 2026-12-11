@@ -81,7 +81,18 @@ uv run nl2vf-ops-sql-agent screen --out /tmp/v3_screen.json
 #    read tools do not expose the clock.
 uv run nl2vf-ops-sql-agent run --all --corpus v3 --use-emission-seeds \
     --manifest artifacts/ops_sql_agent/episodes_v3.jsonl
+
+# 3. Summarise the corpus into the gauntlet's banding input, and COMMIT the result.
+#    `nl2vf/validation/corpus.py` bands each chaos scenario by how many of its k seeds the
+#    baseline passed; the thresholds are the gauntlet's, the measurement is this workload's.
+#    Committed rather than published as a session artifact, because a worker's artifact
+#    directory is unreadable by any other agent -- consumable data belongs in the repo.
+uv run nl2vf-ops-sql-agent band-inputs
 ```
+
+`run` is restartable: `--resume` skips episodes already in the manifest. That matters because
+Neatlogs loses ~6% of traces and its MCP endpoint rate-limits, so an emission can abort
+partway and a restart from zero would re-spend traces already paid for.
 
 `run` verifies delivery per trace and enforces the observable-clock gate. It exits non-zero on
 any silent loss (`3` = delivery, `4` = clock gate), so a partial or poisoned corpus cannot be
@@ -447,7 +458,8 @@ What it establishes:
 | `llm.py` | Provider-neutral `LLMClient`, real backend, scripted fake |
 | `reference_agents.py` | Deterministic competent/careless agents for the suite |
 | `scenarios.py` | The chaos candidates and their matched controls |
-| `prescreen.py` | Calibration screen: seed blocks, the four verdicts, the funnel |
+| `prescreen.py` | Calibration screen: seed blocks, the five verdicts, the funnel |
+| `corpus_v3_band_inputs.json` | Per-scenario seeds-passed; the gauntlet's banding input. Regenerate with `band-inputs` |
 | `groundtruth.py` | The ground-truth oracle and the episode checker |
 | `instrumentation.py` | Neatlogs plumbing and loud delivery verification |
 | `neatlogs_mcp.py` | Minimal read-only MCP client for trace readback |
