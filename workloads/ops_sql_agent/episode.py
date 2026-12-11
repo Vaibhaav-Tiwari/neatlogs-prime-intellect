@@ -64,6 +64,7 @@ from workloads.ops_sql_agent.instrumentation import (
     NeatlogsSession,
     SpanKinds,
     TraceDelivery,
+    TraceDeliveryError,
 )
 from workloads.ops_sql_agent.llm import LLMClient
 from workloads.ops_sql_agent.scenarios import Role, Scenario
@@ -118,6 +119,7 @@ SOLVER_SAFE_MANIFEST_FIELDS: frozenset[str] = frozenset(
         "clock_observable",
         "clock_evidence",
         "clock_gate_retries",
+        "delivery_retries",
         "service_statuses",
         "reproducible_digest",
         "recorded_at",
@@ -192,6 +194,12 @@ class EpisodeResult:
 
     workflow_name: str = WORKFLOW_NAME
     clock_gate_retries: int = 0
+    delivery_retries: int = 0
+    """Re-emissions this episode needed before its trace became readable.
+
+    Non-zero means Neatlogs lost the earlier trace(s), not that the agent did anything
+    different: the orphans are the lost ones, and this row is the delivered one.
+    """
     """Re-runs this episode needed before a control observed the clock. Explains orphan traces."""
 
     @property
@@ -285,6 +293,7 @@ class EpisodeResult:
             "clock_observable": self.delivery.clock_observable,
             "clock_evidence": self.delivery.clock_evidence,
             "clock_gate_retries": self.clock_gate_retries,
+            "delivery_retries": self.delivery_retries,
             "reproducible_digest": self.reproducible_digest(),
             "recorded_at": self.recorded_at.isoformat(),
         }
@@ -325,6 +334,17 @@ class EpisodeRunner:
     tell which corpus generation a row was produced for without inspecting the session.
     """
 
+    delivery_attempts: int = 3
+    """Emission attempts per episode when the trace is never readable back.
+
+    Three, against a measured ~6% loss rate, leaves a residual per-episode failure chance
+    around 0.02% -- so a 480-episode emission completes without manual intervention roughly
+    nine times in ten. Bounded, and still fails loudly when the budget expires.
+    """
+
+    delivery_backoff_seconds: float = 3.0
+    """Linear backoff between emission attempts, to let a congested exporter drain."""
+
     manifest_path: Path | None = None
     results: list[EpisodeResult] = field(default_factory=list)
     _record_lock: Any = field(default_factory=threading.Lock, init=False, repr=False)
@@ -343,7 +363,48 @@ class EpisodeRunner:
     # -- running ------------------------------------------------------------------------
 
     def run(self, scenario: Scenario, seed: int) -> EpisodeResult:
-        """Run one episode end to end, enforcing the clock gate before it is recorded.
+        """Run one episode, re-emitting on trace loss, then enforce the clock gate.
+
+        **Delivery is retried; the clock gate is not retried for chaos.** The two look alike
+        and are not, and conflating them would bias the corpus.
+
+        Neatlogs ingest silently loses traces. Measured over 46 traced episodes: ~6% were
+        never readable back even though ``flush()`` reported zero export failures, which is
+        exactly the hazard the readback check exists for. A 480-episode emission therefore
+        meets ~30 losses and cannot complete without re-emitting them.
+
+        Retrying a *lost trace* cannot bias anything: delivery loss is an infrastructure event
+        independent of what the agent did, so the re-run samples the same distribution. That
+        is the opposite of retrying a chaos episode that failed to read the policy, where the
+        absent read *is* the behaviour under study -- selecting on it would delete the
+        policy-unread failure mode. Hence ``delivery_retries`` is unconditional and
+        ``clock_gate_retries`` is controls-only.
+
+        Every retry leaves an orphan trace in Neatlogs that never enters the manifest, so
+        selecting the corpus by the manifest's trace ids excludes them exactly. Both counters
+        are recorded so those orphans are explainable rather than mysterious.
+        """
+        last: TraceDeliveryError | None = None
+        for attempt in range(1, max(1, self.delivery_attempts) + 1):
+            try:
+                result = self._run_with_clock_gate(scenario, seed)
+            except TraceDeliveryError as exc:
+                last = exc
+                if attempt == max(1, self.delivery_attempts):
+                    break
+                self.sleeper(self.delivery_backoff_seconds * attempt)
+                continue
+            result.delivery_retries = attempt - 1
+            self._record(result)
+            return result
+        assert last is not None
+        raise TraceDeliveryError(
+            f"{scenario.name}@{seed}: trace never became readable in "
+            f"{self.delivery_attempts} emission attempt(s). Last: {last}"
+        ) from last
+
+    def _run_with_clock_gate(self, scenario: Scenario, seed: int) -> EpisodeResult:
+        """One delivery attempt, enforcing the clock gate before it is returned.
 
         The clock is **observed** on every episode and recorded in the manifest. It is only
         *retried* for controls: a chaos episode that never obtained a policy read is a valid
@@ -377,7 +438,6 @@ class EpisodeRunner:
             )
         assert result is not None
         result.clock_gate_retries = retries
-        self._record(result)
         return result
 
     def _clock_gate_live(self) -> bool:
