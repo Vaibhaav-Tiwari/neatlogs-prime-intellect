@@ -396,3 +396,115 @@ def test_the_receipt_names_the_final_path_not_the_staging_one(
     assert receipt.path == target
     assert target.is_file()
     assert list(tmp_path.glob(".*staging*")) == []
+
+
+# --------------------------------------------------------------------------------------
+# REACHED is not enough: the auditor's null-consumer attack, encoded.
+# --------------------------------------------------------------------------------------
+
+
+def _null_consumer(spec: HarnessSpec) -> object:
+    """Renders all five invariant-1 surfaces faithfully. Enforces none of them."""
+    return {
+        "system": spec.system_prompt,
+        "tools": [
+            {"name": t.name, "description": t.description, "schema": t.json_schema}
+            for t in spec.tools
+        ],
+        "validators": [v.model_dump(mode="json") for v in spec.pre_tool_validators],
+        "retry": spec.retry_policy.model_dump(mode="json"),
+        "exemplars": [e.model_dump(mode="json") for e in spec.exemplars],
+    }
+
+
+def test_reachability_can_be_earned_by_a_consumer_that_enforces_nothing(
+    harness: HarnessSpec,
+) -> None:
+    """The limit of the rendering-based probe, pinned so it cannot be forgotten.
+
+    An audit built exactly this consumer and it scored REACHED on all five surfaces and
+    passed ``require()``. That is not a bug in the probe so much as a limit on what it can
+    see: reachability is a pure function of the spec, and no pure function of the spec can
+    distinguish *rendering* a retry policy from *obeying* one. The negative control catches a
+    consumer that echoes the whole spec, not one that renders the five surfaces and ignores
+    them.
+
+    So this test asserts the weakness **holds**, which is what keeps the stronger gate
+    honest: if someone later makes reachability appear to catch this, they have either fixed
+    something real or broken the probe, and either way this test should be the thing that
+    says so.
+    """
+    report = probe_reachability(
+        harness, _null_consumer, consumer="null (enforces nothing)", surfaces=B3_SURFACES
+    )
+    assert report.control_passed, report.control_detail
+    assert report.not_reached == (), (
+        "the null consumer no longer earns REACHED on every surface. If reachability now "
+        "distinguishes rendering from enforcement, delete this test and say how."
+    )
+    report.require(B3_SURFACES)  # passes -- which is the point
+
+
+def test_the_behavioural_probe_refuses_what_reachability_accepted(
+    careless_backend, small_corpus, harness: HarnessSpec
+) -> None:
+    """The gate that a null consumer cannot earn: a perturbation with an observed consequence.
+
+    Three of five surfaces have a model-independent forced consequence and are shown to move;
+    ``system_prompt`` and ``exemplars`` have none and come back UNPROVEN -- an honest verdict
+    where reachability returned a REACHED that meant nothing.
+    """
+    from nl2vf.optimize.behaviour import Liveness, probe_behaviour
+
+    report = probe_behaviour(
+        careless_backend, harness, small_corpus, surfaces=B3_SURFACES, max_tasks=6
+    )
+    assert set(report.moves) == {
+        Surface.TOOLS,
+        Surface.PRE_TOOL_VALIDATORS,
+        Surface.RETRY_POLICY,
+    }, report.as_payload()
+    assert set(report.unproven) == {Surface.SYSTEM_PROMPT, Surface.EXEMPLARS}
+    assert report.inert == ()
+    # Each MOVES verdict names the signal it forced and both values, so it is auditable.
+    for surface in report.moves:
+        result = report[surface]
+        assert result.liveness is Liveness.MOVES
+        assert result.baseline_value is not None and result.canary_value is not None
+        assert result.baseline_value != result.canary_value
+
+
+def test_every_forced_canary_names_a_real_observable_field() -> None:
+    """A canary asserting on a renamed field would never move and read as INERT.
+
+    That is the inverse of the bug this module exists to fix -- a surface reported dead
+    because the probe broke -- so the signal names are checked against the real field set.
+    """
+    import dataclasses
+
+    from nl2vf.optimize.backends.base import ObservableSignals
+    from nl2vf.optimize.behaviour import FORCED_CANARIES, forced_signal_names
+
+    fields = {field.name for field in dataclasses.fields(ObservableSignals)}
+    assert forced_signal_names() <= fields, sorted(forced_signal_names() - fields)
+    for surface, canary in FORCED_CANARIES.items():
+        assert canary.direction in {"rises", "falls"}, surface
+        assert len(canary.why) > 60, surface
+
+
+def test_the_prose_surfaces_have_no_forced_canary_on_purpose() -> None:
+    """``system_prompt`` and ``exemplars`` are absent from the canary table deliberately.
+
+    Text only influences a model's judgement, so no perturbation of either has a consequence
+    the runtime forces. Adding a canary for them would mean inventing a consequence, which is
+    how a probe starts certifying what it cannot see.
+    """
+    from nl2vf.optimize.behaviour import FORCED_CANARIES
+
+    assert Surface.SYSTEM_PROMPT not in FORCED_CANARIES
+    assert Surface.EXEMPLARS not in FORCED_CANARIES
+    assert set(FORCED_CANARIES) == {
+        Surface.TOOLS,
+        Surface.PRE_TOOL_VALIDATORS,
+        Surface.RETRY_POLICY,
+    }

@@ -47,7 +47,7 @@ from nl2vf.optimize.brief import (
     brief_from_scenarios,
 )
 from nl2vf.optimize.llm import ScriptedCompleter
-from nl2vf.optimize.surfaces import B2_SURFACES, Surface
+from nl2vf.optimize.surfaces import B2_SURFACES, B3_SURFACES, Surface
 
 # ===================================================================== Variant B1
 
@@ -979,3 +979,63 @@ def test_the_b1_prompt_warns_that_a_restated_harness_will_be_cut_off() -> None:
     assert "cut off" in B1_SYSTEM_PROMPT
     assert "mapping" in B1_SYSTEM_PROMPT.lower()
     assert "full replacement list" not in B1_SYSTEM_PROMPT
+
+
+def test_b3_restricts_its_pool_to_surfaces_shown_to_move(
+    careless_backend, transient_corpus, harness: HarnessSpec
+) -> None:
+    """B3 may only claim surfaces a perturbation was *observed* to move.
+
+    SPEC.md §5.F.3 says B3 co-evolves four surfaces. Reachability said all five; the
+    behavioural probe says three. The operator pool follows the behavioural answer, and the
+    other two are reported as claimed-but-unproven rather than quietly counted.
+    """
+    from nl2vf.optimize.behaviour import probe_behaviour
+
+    liveness = probe_behaviour(
+        careless_backend, harness, transient_corpus, surfaces=B3_SURFACES, max_tasks=4
+    )
+    result = run_b3(
+        harness,
+        transient_corpus,
+        careless_backend,
+        generations=1,
+        population=2,
+        seed=11,
+        out_spec=None,
+        liveness=liveness,
+    )
+    assert set(result.surfaces_proven_live) == set(liveness.moves)
+    assert set(result.surfaces_claimed_but_unproven) == {
+        Surface.SYSTEM_PROMPT,
+        Surface.EXEMPLARS,
+    }
+    # No operator that actually fired targeted an unproven surface.
+    from nl2vf.optimize.b3 import default_operators
+
+    by_name = {operator.name: operator for operator in default_operators()}
+    for name in result.operators_used:
+        assert by_name[name].surface in set(result.surfaces_proven_live), name
+
+
+def test_b3_without_behavioural_evidence_claims_nothing_proven(
+    careless_backend, transient_corpus, harness: HarnessSpec
+) -> None:
+    """No probe supplied means nothing is proven, not everything.
+
+    The arm still runs -- a caller may have reasons -- but its report says it demonstrated
+    nothing, which is the opposite of the old behaviour where reachability alone implied all
+    five were live.
+    """
+    result = run_b3(
+        harness,
+        transient_corpus,
+        careless_backend,
+        generations=1,
+        population=1,
+        seed=3,
+        out_spec=None,
+        liveness=None,
+    )
+    assert result.surfaces_proven_live == ()
+    assert set(result.surfaces_claimed_but_unproven) == set(B3_SURFACES)

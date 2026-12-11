@@ -56,6 +56,7 @@ from nl2vf.contracts import (
 from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH
 from nl2vf.optimize.admission import AdmittedInputs
 from nl2vf.optimize.backends.base import RolloutBackend
+from nl2vf.optimize.behaviour import LivenessReport
 from nl2vf.optimize.budget import Budget
 from nl2vf.optimize.label_guard import OptimizerSurface, assert_surface_clean
 from nl2vf.optimize.metrics import CandidateScore, score_candidate
@@ -474,6 +475,20 @@ class B3Result:
     violation. Carried so a B3 number cannot be read as boundary-verified.
     """
 
+    liveness: dict[str, object] = field(default_factory=dict)
+    """The behavioural probe: which surfaces a perturbation was *observed* to move."""
+
+    surfaces_proven_live: tuple[Surface, ...] = ()
+    """Surfaces whose perturbation produced its forced consequence in a real rollout."""
+
+    surfaces_claimed_but_unproven: tuple[Surface, ...] = ()
+    """Surfaces B3 nominally co-evolves that could not be shown to move.
+
+    SPEC.md §5.F.3 claims B3 co-evolves four surfaces. This is the honest subset it could not
+    demonstrate, and it is reported rather than omitted: a surface that cannot be shown to
+    move is not being optimized, however faithfully it is rendered.
+    """
+
     surfaces_at_risk: tuple[Surface, ...] = ()
     """Surfaces whose effect differs between production and the evaluated harness.
 
@@ -518,6 +533,7 @@ def run_b3(
     budget: Budget | None = None,
     out_spec: Path | str | None = DEFAULT_HARNESS_SPEC_PATH,
     sensitivity: SensitivityReport | None = None,
+    liveness: LivenessReport | None = None,
     check_label_boundary: bool = True,
 ) -> B3Result:
     """Run the co-evolution loop and write the frontier's winner back into the artifact.
@@ -556,9 +572,24 @@ def run_b3(
     reachability = probe_reachability(
         spec, backend.observe_harness, consumer=backend.capabilities.name, surfaces=B3_SURFACES
     )
-    live = [surface for surface in B3_SURFACES if reachability[surface].ok]
-    if not live:
+    # Reachability is NECESSARY AND NOT SUFFICIENT. An audit built a consumer that rendered
+    # all five surfaces faithfully and enforced none of them: it scored REACHED on every one
+    # and passed `require()`. So the operator pool is gated on BEHAVIOUR -- a perturbation
+    # with an observed consequence -- and reachability is kept only as the cheaper first
+    # filter and for the report.
+    reachable = [surface for surface in B3_SURFACES if reachability[surface].ok]
+    if not reachable:
         reachability.require(B3_SURFACES)
+    if liveness is not None:
+        liveness.require_any(B3_SURFACES, arm="B3")
+        live = [surface for surface in reachable if liveness[surface].ok]
+        unproven = tuple(surface for surface in B3_SURFACES if surface not in live)
+    else:
+        # No behavioural evidence was supplied, so NOTHING is proven live. The pool falls back
+        # to reachable surfaces and every one of them is reported as claimed-but-unproven --
+        # the arm still runs, and its report says exactly what it could not show.
+        live = list(reachable)
+        unproven = tuple(B3_SURFACES)
     if sensitivity is not None:
         sensitivity.require_any(B3_SURFACES, arm="B3")
 
@@ -569,8 +600,10 @@ def run_b3(
     pool = tuple(operator for operator in pool if operator.surface in set(live))
     if not pool:
         raise ValueError(
-            f"no mutation operator targets a surface that reaches {backend.capabilities.name!r}; "
-            f"live surfaces were {[s.value for s in live]}"
+            f"no mutation operator targets a surface shown to move on "
+            f"{backend.capabilities.name!r}; surfaces proven live were "
+            f"{[s.value for s in live]}, and a surface that cannot be shown to move is not "
+            f"being optimized however faithfully it is rendered"
         )
 
     rng = random.Random(seed)
@@ -678,6 +711,11 @@ def run_b3(
         sensitivity=sensitivity.as_payload() if sensitivity else {},
         surfaces_at_risk=b3_surfaces_at_risk(spec),
         label_boundary_verified=boundary_verified,
+        liveness=liveness.as_payload() if liveness else {},
+        surfaces_proven_live=tuple(
+            surface for surface in B3_SURFACES if surface not in unproven
+        ),
+        surfaces_claimed_but_unproven=unproven,
     )
 
 

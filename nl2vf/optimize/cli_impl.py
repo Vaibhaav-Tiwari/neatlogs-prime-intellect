@@ -89,6 +89,7 @@ def run_optimize(
         Workload1Backend,
         corpus_tasks,
     )
+    from nl2vf.optimize.behaviour import probe_behaviour
     from nl2vf.optimize.budget import Budget
     from nl2vf.optimize.ids import optimizer_slug, variant_for_optimizer
     from nl2vf.optimize.llm import AnthropicTextCompleter
@@ -128,6 +129,12 @@ def run_optimize(
     sensitivity = (
         probe_sensitivity(backend, spec, inputs, surfaces=probed) if probed else None
     )
+    # The behavioural probe: a perturbation with an OBSERVED consequence. Reachability alone
+    # is earnable by a consumer that renders every surface and enforces none, so this is what
+    # B3's operator pool is actually gated on.
+    liveness = (
+        probe_behaviour(backend, spec, inputs, surfaces=probed) if probed else None
+    )
     echo(f"backend {backend.capabilities.name}:")
     if sensitivity is None:
         echo(
@@ -136,7 +143,8 @@ def run_optimize(
         )
     else:
         for result in sensitivity.results:
-            echo(f"  {result.surface.value:32s} {result.sensitivity.value}")
+            moved = liveness[result.surface].liveness.value if liveness else "unprobed"
+            echo(f"  {result.surface.value:32s} {result.sensitivity.value:12s} {moved}")
 
     def build_completer() -> Any:
         if completer_factory is not None:
@@ -238,11 +246,17 @@ def run_optimize(
             budget=budget,
             out_spec=target,
             sensitivity=sensitivity,
+            liveness=liveness,
         )
         summary = result.summary()
         payload = {
             "baseline": result.baseline.as_payload(),
             "winner": result.winner.as_payload() if result.winner else None,
+            "liveness": result.liveness,
+            "surfaces_proven_live": [s.value for s in result.surfaces_proven_live],
+            "surfaces_claimed_but_unproven": [
+                s.value for s in result.surfaces_claimed_but_unproven
+            ],
             "frontier": result.frontier.as_payload(),
             "operators_used": list(result.operators_used),
             "rule": result.rule_description,
