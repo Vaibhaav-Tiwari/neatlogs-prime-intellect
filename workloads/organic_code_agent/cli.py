@@ -34,6 +34,7 @@ from .config import (
 )
 from .episode import (
     EpisodeManifest,
+    apply_timeout_attributions,
     audit_tool_call_evidence,
     summarize,
     write_tool_call_evidence,
@@ -375,6 +376,117 @@ def audit(
     )
 
 
+@app.command("attribute-timeouts")
+def attribute_timeouts(
+    manifest: Annotated[
+        Path,
+        typer.Option(help="Manifest whose timed-out episodes need attribution."),
+    ] = DEFAULT_OUTPUT_DIR / "episodes.jsonl",
+    checkout: Annotated[
+        Path,
+        typer.Option(help="Benchmark checkout directory."),
+    ] = DEFAULT_CHECKOUT,
+    timeout_s: Annotated[
+        float,
+        typer.Option(help="Ceiling to re-measure the submitted solution against."),
+    ] = bench.DEFAULT_SCORE_TIMEOUT_S,
+) -> None:
+    """Decide, from measurement, whether a timed-out episode was the solution's fault.
+
+    Re-scores the agent's own recorded solution against the exercise's reference
+    duration on this machine. If the reference finishes in a small fraction of the ceiling
+    and the submission cannot finish at all, the slowness is the submitted code's -- a real
+    failure, not an indeterminate measurement. Costs no inference.
+
+    Exists because the manifest is append-only: attribution for rows written before it
+    existed is published alongside them, never patched into them.
+    """
+    import tempfile
+
+    root = _checkout(checkout, allow_clone=False)
+    tasks = {t.slug: t for t in bench.discover(root)}
+    records = EpisodeManifest(manifest).read()
+    targets = [r for r in records if r.timed_out_while_scoring and not r.timeout_attribution]
+    if not targets:
+        console.print("[green]no timed-out episodes need attribution[/green]")
+        return
+
+    artifacts = Path(manifest).parent / "episodes"
+    results: dict[str, Any] = {}
+    for record in targets:
+        task = tasks.get(record.task_slug)
+        artifact = artifacts / f"{record.episode_id}.json"
+        if task is None or not artifact.is_file():
+            results[record.episode_id] = {
+                "attribution": "unattributable",
+                "reason": "the recorded solution is no longer available to re-measure",
+            }
+            console.print(
+                f"  {record.task_slug:<28} [yellow]unattributable[/yellow] (no artifact)"
+            )
+            continue
+
+        solution = _recorded_solution(artifact, task, root)
+        with tempfile.TemporaryDirectory(prefix="oca-attr-") as tmp:
+            gold = bench.gold_check(
+                task, Path(tmp) / "g", python_executable=sys.executable, timeout_s=timeout_s
+            )
+            score_dir = bench.materialize_score_dir(
+                task, Path(tmp) / "s", solution=solution
+            )
+            res = bench.run_benchmark_tests(
+                score_dir,
+                task,
+                python_executable=sys.executable,
+                timeout_s=timeout_s,
+                gold_duration_s=gold.duration_s if gold.passed else None,
+            )
+        results[record.episode_id] = {
+            "task_slug": record.task_slug,
+            "attribution": res.timeout_attribution or "unattributable",
+            "timed_out": res.timed_out,
+            "ceiling_s": timeout_s,
+            "gold_duration_s": round(gold.duration_s, 3),
+            "attempt_duration_s": round(res.duration_s, 1),
+            "slowdown_vs_gold": (
+                round(res.slowdown_vs_gold, 1) if res.slowdown_vs_gold else None
+            ),
+            "reason": res.verdict_problems[0] if res.verdict_problems else "",
+        }
+        colour = "red" if res.timeout_attribution == "solution" else "yellow"
+        console.print(
+            f"  {record.task_slug:<28} [{colour}]{res.timeout_attribution}[/{colour}]"
+            f"  gold={gold.duration_s:.2f}s attempt>{res.duration_s:.0f}s"
+        )
+
+    out = Path(manifest).parent / "timeout_attribution.json"
+    out.write_text(json.dumps({"results": results}, indent=2, sort_keys=True), encoding="utf-8")
+    console.print(f"report -> {out}")
+
+
+def _recorded_solution(artifact: Path, task: bench.BenchmarkTask, root: Path) -> dict[str, str]:
+    """Rebuild the solution the agent left behind, from its recorded tool calls."""
+    payload = json.loads(artifact.read_text(encoding="utf-8"))
+    attempts = payload.get("attempts") or [{"agent_run": payload.get("agent_run") or {}}]
+    files = {
+        name: (task.source_dir / name).read_text(encoding="utf-8")
+        for name in task.solution_files
+    }
+    for attempt in attempts:
+        for call in (attempt.get("agent_run") or {}).get("tool_calls") or []:
+            data = call.get("input") or {}
+            target = Path(str(data.get("file_path") or "")).name
+            if target not in files:
+                continue
+            if call.get("name") == "Write" and data.get("content") is not None:
+                files[target] = data["content"]
+            elif call.get("name") == "Edit" and data.get("old_string") is not None:
+                files[target] = files[target].replace(
+                    data["old_string"], data.get("new_string") or ""
+                )
+    return files
+
+
 @app.command()
 def reverify(
     manifest: Annotated[
@@ -516,8 +628,30 @@ def verify_trace(
         show("ROOT")
 
 
-def _report(manifest_path: Path, *, fail_on_unverified: bool) -> None:
+def _load_records(manifest_path: Path) -> list:
+    """Read a manifest, folding in the evidence published beside it."""
     records = EpisodeManifest(manifest_path).read()
+    for name, key in (("timeout_attribution.json", "results"), ("oracle_audit.json", None)):
+        path = Path(manifest_path).parent / name
+        if not path.is_file():
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if key:
+            records = apply_timeout_attributions(
+                records,
+                {eid: v.get("attribution", "") for eid, v in (data.get(key) or {}).items()},
+            )
+        else:
+            flagged = set(data.get("contaminated_episodes") or [])
+            records = [
+                r.model_copy(update={"oracle_access": True}) if r.episode_id in flagged else r
+                for r in records
+            ]
+    return records
+
+
+def _report(manifest_path: Path, *, fail_on_unverified: bool) -> None:
+    records = _load_records(manifest_path)
     stats = summarize(records)
     console.print_json(json.dumps(stats, indent=2, sort_keys=True))
     problems = EpisodeManifest(manifest_path).integrity_problems()

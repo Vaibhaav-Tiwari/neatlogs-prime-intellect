@@ -91,6 +91,20 @@ failed to take, not a capability we observed. Compiling one into a taskset would
 manufacture a failure that says nothing about the agent.
 """
 
+TIMEOUT_ATTRIBUTION_RATIO = 100.0
+"""How much faster the reference must be than the ceiling to blame a timeout on the code.
+
+If the exercise's own reference solution scores in under ``timeout / 100`` and the
+candidate cannot finish in ``timeout`` at all, the gap is not explicable by machine load:
+same box, same suite, seconds apart. Measured case: ``book-store`` gold scores 20 tests in
+**0.399 s** while the agent's attempt failed to finish in **900 s** -- a lower bound of
+**2258x**. That is the agent having written an exponential algorithm, which is a real and
+compilable failure, not an infrastructure artifact.
+
+Below this ratio -- or when the reference duration is unknown -- a timeout stays
+unattributable, because an honest unknown beats a forced classification.
+"""
+
 FEEDBACK_MAX_CHARS = 30_000
 """Cap on the test output fed back on a retry.
 
@@ -147,6 +161,13 @@ class ScoreResult:
     tests_errored: int = 0
     expected_tests: int | None = None
     """Assertions the reference solution produces for this exercise, when known."""
+    gold_duration_s: float | None = None
+    """How long the reference solution took on the same machine, when known."""
+    timeout_attribution: str | None = None
+    """On a timeout: ``"solution"`` (the code is pathologically slow -- a real failure) or
+    ``"unattributable"`` (we cannot tell, so the episode measures nothing)."""
+    slowdown_vs_gold: float | None = None
+    """Lower bound on how much slower the candidate is than the reference."""
     verdict_problems: list[str] = field(default_factory=list)
     """Why this is not a pass. Empty exactly when :attr:`passed` is true."""
     feedback_output: str = ""
@@ -403,6 +424,35 @@ def materialize_score_dir(
     return dest
 
 
+def _attribute_timeout(
+    timeout_s: float, gold_duration_s: float | None
+) -> tuple[str, float | None, str]:
+    """Decide whether a timeout is the solution's fault, on evidence only."""
+    if gold_duration_s is None or gold_duration_s <= 0:
+        return (
+            "unattributable",
+            None,
+            f"the test suite timed out after {timeout_s:.0f}s and the reference duration "
+            f"is unknown, so the cause cannot be attributed: INDETERMINATE",
+        )
+    ratio = timeout_s / gold_duration_s
+    if ratio >= TIMEOUT_ATTRIBUTION_RATIO:
+        return (
+            "solution",
+            ratio,
+            f"the solution did not finish in {timeout_s:.0f}s while the reference scores "
+            f"in {gold_duration_s:.2f}s on the same machine (>={ratio:.0f}x slower): a "
+            f"performance failure of the submitted code, not an infrastructure timeout",
+        )
+    return (
+        "unattributable",
+        ratio,
+        f"the test suite timed out after {timeout_s:.0f}s, but the reference itself takes "
+        f"{gold_duration_s:.2f}s (only {ratio:.0f}x headroom), so the cause cannot be "
+        f"attributed to the solution: INDETERMINATE",
+    )
+
+
 def _parse_counts(stdout: str) -> tuple[int, int, int, str]:
     passed = failed = errored = 0
     lines = [line for line in stdout.strip().splitlines() if line.strip()]
@@ -425,6 +475,7 @@ def run_benchmark_tests(
     python_executable: str,
     timeout_s: float = DEFAULT_SCORE_TIMEOUT_S,
     expected_tests: int | None = None,
+    gold_duration_s: float | None = None,
 ) -> ScoreResult:
     """Run the benchmark's own tests in ``score_dir`` and report their verdict.
 
@@ -452,14 +503,15 @@ def run_benchmark_tests(
         )
     except subprocess.TimeoutExpired as exc:
         tail = (exc.stdout or "")[-4000:] if isinstance(exc.stdout, str) else ""
+        attribution, ratio, problem = _attribute_timeout(timeout_s, gold_duration_s)
         return ScoreResult(
             passed=False,
             returncode=-1,
             expected_tests=expected_tests,
-            verdict_problems=[
-                f"the test suite timed out after {timeout_s:.0f}s: INDETERMINATE, not a "
-                f"failure -- scoring time is not part of the agent's task"
-            ],
+            gold_duration_s=gold_duration_s,
+            timeout_attribution=attribution,
+            slowdown_vs_gold=ratio,
+            verdict_problems=[problem],
             # Upstream substitutes exactly this string for a timeout
             # (aider/benchmark/benchmark.py:884-886).
             feedback_output="Tests timed out!",

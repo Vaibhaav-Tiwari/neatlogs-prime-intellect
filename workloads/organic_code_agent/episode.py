@@ -27,9 +27,16 @@ Outcome = Literal["passed", "failed", "error", "indeterminate"]
 
 * ``passed`` / ``failed`` -- the *benchmark's* verdict. A ``failed`` episode is the product.
 * ``error`` -- the harness or the agent broke before a verdict existed.
-* ``indeterminate`` -- the test suite timed out, so no verdict was reached. Scoring time is
-  not part of the agent's task, so this says nothing about capability; compiling it would
-  manufacture a failure. Excluded from the pass rate, like ``error``.
+* ``indeterminate`` -- scoring timed out and the cause could **not** be attributed to the
+  submitted code, so the episode measures nothing. Excluded from the pass rate, like
+  ``error``.
+
+A timeout is **not** automatically indeterminate. When the exercise's own reference
+solution scores in a small fraction of the ceiling and the candidate cannot finish at all,
+that is the submitted code being pathologically slow -- a ``failed`` episode with
+``timeout_attribution == "solution"``. "The agent wrote an exponential algorithm" is a real
+and compilable failure, and burying it in ``indeterminate`` would remove an organic failure
+from a corpus that exists to collect them.
 """
 
 
@@ -145,6 +152,19 @@ class EpisodeRecord(BaseModel):
         "failure rather than a reasoning failure.",
     )
 
+    timeout_attribution: str | None = Field(
+        default=None,
+        description=(
+            'On a scoring timeout: "solution" (pathologically slow code -- a real failure) '
+            'or "unattributable" (cause unknown -- indeterminate). Decided from the '
+            "reference solution's duration on the same machine, never from judgement."
+        ),
+    )
+    slowdown_vs_gold: float | None = Field(
+        default=None,
+        description="Lower bound on how much slower than the reference the candidate is.",
+    )
+
     gold_scoring_duration_s: float | None = Field(
         default=None,
         description=(
@@ -198,18 +218,32 @@ class EpisodeRecord(BaseModel):
         return data
 
     @property
-    def is_indeterminate(self) -> bool:
-        """No verdict was reached, so this episode measures nothing.
+    def timed_out_while_scoring(self) -> bool:
+        """Whether scoring timed out, however the row spells it.
 
-        Also recognises rows written before ``"indeterminate"`` existed, by the timeout
-        evidence they already carry -- so the two committed corpora reclassify correctly
-        without rewriting a single append-only row.
+        Recognises rows written before the timeout outcomes existed, from the evidence they
+        already carry, so the committed corpora reclassify without rewriting a single
+        append-only row.
         """
-        if self.outcome == "indeterminate":
-            return True
-        if "timed out" in self.test_summary:
-            return True
-        return any("timed out" in p for p in self.verdict_problems)
+        return (
+            self.outcome == "indeterminate"
+            or "timed out" in self.test_summary
+            or any("timed out" in p for p in self.verdict_problems)
+        )
+
+    @property
+    def is_performance_failure(self) -> bool:
+        """A timeout attributed to the submitted code: a real, compilable failure."""
+        return self.timed_out_while_scoring and self.timeout_attribution == "solution"
+
+    @property
+    def is_indeterminate(self) -> bool:
+        """Scoring timed out and the cause could not be pinned on the code.
+
+        A timeout whose slowness is attributable to the solution is a **failure**, not an
+        unknown -- see :data:`Outcome`.
+        """
+        return self.timed_out_while_scoring and not self.is_performance_failure
 
     @property
     def is_valid_observation(self) -> bool:
@@ -221,8 +255,23 @@ class EpisodeRecord(BaseModel):
         )
 
     @property
+    def failure_mode(self) -> str | None:
+        """Short label for *how* a failing episode failed, for the taxonomy."""
+        if not self.is_organic_failure:
+            return None
+        if self.is_performance_failure:
+            return "performance_timeout"
+        if self.tests_passed:
+            return "partial"
+        return "total"
+
+    @property
     def is_organic_failure(self) -> bool:
-        """A real model failure: the benchmark's own tests ran and said no."""
+        """A real model failure: the benchmark's own tests ran and said no.
+
+        Includes a performance failure, where the tests never finished *because* the
+        submitted code was pathologically slow.
+        """
         return self.outcome == "failed" and self.is_valid_observation
 
 
@@ -269,9 +318,22 @@ class EpisodeManifest:
         timed_out = [r.episode_id for r in records if r.is_indeterminate]
         if timed_out:
             problems.append(
-                f"{len(timed_out)} episode(s) timed out during scoring, so they reached no "
-                f"verdict and are INDETERMINATE rather than failures -- they are excluded "
-                f"from the pass rate: " + ", ".join(timed_out[:5])
+                f"{len(timed_out)} episode(s) timed out during scoring without the cause "
+                f"being attributable to the submitted code, so they reached no verdict and "
+                f"are INDETERMINATE rather than failures -- excluded from the pass rate: "
+                + ", ".join(timed_out[:5])
+            )
+        unattributed = [
+            r.episode_id
+            for r in records
+            if r.timed_out_while_scoring and r.timeout_attribution is None
+        ]
+        if unattributed:
+            problems.append(
+                f"{len(unattributed)} timed-out episode(s) carry no attribution, so it is "
+                f"unknown whether the submitted code was pathologically slow or the "
+                f"measurement failed. Resolve with `organic-code-agent attribute-timeouts`: "
+                + ", ".join(unattributed[:5])
             )
 
         scored = [r for r in records if r.is_valid_observation]
@@ -344,6 +406,25 @@ class EpisodeManifest:
         return problems
 
 
+def apply_timeout_attributions(
+    records: list[EpisodeRecord], attributions: dict[str, str]
+) -> list[EpisodeRecord]:
+    """Attach attributions published *beside* an append-only manifest, not patched into it.
+
+    Rows written before :attr:`EpisodeRecord.timeout_attribution` existed carry no
+    attribution, so :func:`organic_code_agent.cli.attribute_timeouts` measures it and
+    writes ``timeout_attribution.json`` alongside. This folds that evidence in at read
+    time, leaving the committed bytes untouched.
+    """
+    out = []
+    for record in records:
+        verdict = attributions.get(record.episode_id)
+        if verdict and record.timed_out_while_scoring and not record.timeout_attribution:
+            record = record.model_copy(update={"timeout_attribution": verdict})
+        out.append(record)
+    return out
+
+
 def summarize(records: list[EpisodeRecord]) -> dict[str, Any]:
     """Aggregate an episode set. Reports both arms; never hides the control count."""
     contaminated = [r for r in records if r.oracle_access]
@@ -362,6 +443,10 @@ def summarize(records: list[EpisodeRecord]) -> dict[str, Any]:
         "contaminated_tasks": sorted(r.task_slug for r in contaminated),
         "indeterminate": len(indeterminate),
         "indeterminate_tasks": sorted(r.task_slug for r in indeterminate),
+        "performance_failures": sum(1 for r in scored if r.is_performance_failure),
+        "failure_modes": dict(
+            sorted(Counter(r.failure_mode for r in failed if r.failure_mode).items())
+        ),
         "scored": len(scored),
         "passed": len(passed),
         "failed": len(failed),

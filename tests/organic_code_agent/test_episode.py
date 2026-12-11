@@ -20,6 +20,7 @@ from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
 from workloads.organic_code_agent.episode import (
     EpisodeManifest,
     EpisodeRecord,
+    apply_timeout_attributions,
     audit_tool_call_evidence,
     new_episode_id,
     oracle_access_findings,
@@ -403,6 +404,63 @@ class TestLegacyManifestRows:
                 continue
             records = EpisodeManifest(path).read()
             assert len(records) == 34, name
+
+
+class TestPublishedAttributions:
+    """Evidence published beside an append-only manifest, never patched into it."""
+
+    def _timed_out(self) -> EpisodeRecord:
+        row = make_record("book-store", "failed").model_dump(mode="json")
+        row["test_summary"] = "timed out after 300s"
+        return EpisodeRecord.model_validate(row)
+
+    def test_a_solution_attribution_turns_a_timeout_into_a_failure(self) -> None:
+        record = self._timed_out()
+        assert record.is_indeterminate  # unattributed
+        (folded,) = apply_timeout_attributions([record], {record.episode_id: "solution"})
+        assert folded.is_performance_failure
+        assert folded.is_organic_failure
+        assert folded.failure_mode == "performance_timeout"
+
+    def test_an_unattributable_verdict_keeps_it_indeterminate(self) -> None:
+        record = self._timed_out()
+        (folded,) = apply_timeout_attributions(
+            [record], {record.episode_id: "unattributable"}
+        )
+        assert folded.is_indeterminate
+        assert not folded.is_organic_failure
+
+    def test_folding_does_not_mutate_the_original_record(self) -> None:
+        """The committed bytes must stay exactly as observed."""
+        record = self._timed_out()
+        apply_timeout_attributions([record], {record.episode_id: "solution"})
+        assert record.timeout_attribution is None
+
+    def test_an_attribution_never_overrides_one_already_recorded(self) -> None:
+        row = self._timed_out().model_dump(mode="json")
+        row["timeout_attribution"] = "unattributable"
+        record = EpisodeRecord.model_validate(row)
+        (folded,) = apply_timeout_attributions([record], {record.episode_id: "solution"})
+        assert folded.timeout_attribution == "unattributable"
+
+    def test_a_non_timeout_row_is_untouched(self) -> None:
+        record = make_record("a", "failed")
+        (folded,) = apply_timeout_attributions([record], {record.episode_id: "solution"})
+        assert folded.timeout_attribution is None
+
+    def test_the_committed_book_store_attribution_is_a_performance_failure(self) -> None:
+        """The real published evidence: gold 0.404s versus >900s, a 2228x lower bound."""
+        from pathlib import Path as P
+
+        path = P("workloads/organic_code_agent/runs-single-attempt/timeout_attribution.json")
+        if not path.is_file():
+            pytest.skip("the single-attempt corpus is not present")
+        data = json.loads(path.read_text(encoding="utf-8"))["results"]
+        (entry,) = data.values()
+        assert entry["task_slug"] == "book-store"
+        assert entry["attribution"] == "solution"
+        assert entry["slowdown_vs_gold"] > 2000
+        assert entry["gold_duration_s"] < 1.0
 
 
 class TestAuditIsNotVacuous:

@@ -33,3 +33,6 @@ workloads/organic_code_agent/runs-single-attempt/*
 # The audit's own verdict ships with the corpus it judges.
 !workloads/organic_code_agent/runs/oracle_audit.json
 !workloads/organic_code_agent/runs-single-attempt/oracle_audit.json
+# Timeout attribution is measured evidence published beside the append-only manifest.
+!workloads/organic_code_agent/runs/timeout_attribution.json
+!workloads/organic_code_agent/runs-single-attempt/timeout_attribution.json

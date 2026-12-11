@@ -334,8 +334,12 @@ class TestRetryProtocol:
         assert record.outcome == "passed"
 
 
-class TestIndeterminateTimeout:
-    """`book-store` legitimately exceeded 300s twice; that is not an agent failure."""
+class TestTimeoutClassification:
+    """`book-store` timed out because the agent wrote an exponential algorithm.
+
+    Measured: its gold scores 20 tests in 0.399s; the agent's solution did not finish in
+    900s. That is a performance failure of the code, not an infrastructure artifact.
+    """
 
     def _slow(self, runner) -> None:
 
@@ -351,47 +355,93 @@ class TestIndeterminateTimeout:
 
         runner.agent.run = run  # type: ignore[method-assign]
 
-    def test_a_scoring_timeout_is_indeterminate_not_failed(self, setup) -> None:
+    def test_a_pathologically_slow_solution_is_a_FAILURE_not_indeterminate(
+        self, setup
+    ) -> None:
+        """The reference scores in milliseconds, so a 2s timeout is the code's fault."""
         runner, _, _, tasks = setup(tries=1, score_timeout_s=2.0)
         self._slow(runner)
+        # Stated explicitly: a real gold duration includes ~0.4s of interpreter startup,
+        # so a 2s ceiling would only be 5x headroom. The production ceiling is 900s
+        # against sub-second references, which is the ratio this is standing in for.
+        runner._expected_cache["tiny-adder"] = 4  # primed, so gold is not re-measured
+        runner._gold_durations["tiny-adder"] = 0.01
+        record = runner.run_episode(tasks["tiny-adder"])
+        assert record.outcome == "failed"
+        assert record.is_performance_failure
+        assert record.is_organic_failure
+        assert record.is_valid_observation
+        assert record.failure_mode == "performance_timeout"
+        assert record.timeout_attribution == "solution"
+        assert record.slowdown_vs_gold and record.slowdown_vs_gold > 100
+
+    def test_an_unattributable_timeout_is_indeterminate(self, setup) -> None:
+        runner, _, _, tasks = setup(tries=1, score_timeout_s=2.0)
+        self._slow(runner)
+        # No reference duration available -> the cause cannot be pinned on the code.
+        runner._expected_tests = lambda task: None  # type: ignore[method-assign]
         record = runner.run_episode(tasks["tiny-adder"])
         assert record.outcome == "indeterminate"
         assert record.is_indeterminate
         assert not record.is_organic_failure
         assert not record.is_valid_observation
+        assert record.timeout_attribution == "unattributable"
 
-    def test_it_is_excluded_from_the_pass_rate(self, setup) -> None:
+    def test_a_performance_failure_counts_in_the_pass_rate(self, setup) -> None:
+        """It is an organic failure, so it belongs in the denominator and the taxonomy."""
         runner, _, config, tasks = setup(tries=1, score_timeout_s=2.0)
         self._slow(runner)
+        runner._expected_cache["tiny-adder"] = 4
+        runner._gold_durations["tiny-adder"] = 0.01
         runner.run_episode(tasks["tiny-adder"])
         stats = summarize(EpisodeManifest(config.manifest_path).read())
         assert stats["episodes"] == 1
+        assert stats["indeterminate"] == 0
+        assert stats["failed"] == 1
+        assert stats["performance_failures"] == 1
+        assert stats["failure_modes"] == {"performance_timeout": 1}
+        assert stats["pass_rate"] == 0.0
+
+    def test_an_unattributable_timeout_is_excluded_from_the_pass_rate(self, setup) -> None:
+        runner, _, config, tasks = setup(tries=1, score_timeout_s=2.0)
+        self._slow(runner)
+        runner._expected_tests = lambda task: None  # type: ignore[method-assign]
+        runner.run_episode(tasks["tiny-adder"])
+        stats = summarize(EpisodeManifest(config.manifest_path).read())
         assert stats["indeterminate"] == 1
         assert stats["failed"] == 0
         assert stats["pass_rate"] is None
-        assert stats["indeterminate_tasks"] == ["tiny-adder"]
-
-    def test_integrity_problems_calls_it_indeterminate(self, setup) -> None:
-        runner, _, config, tasks = setup(tries=1, score_timeout_s=2.0)
-        self._slow(runner)
-        runner.run_episode(tasks["tiny-adder"])
         problems = EpisodeManifest(config.manifest_path).integrity_problems()
         assert any("INDETERMINATE rather than failures" in p for p in problems)
 
-    def test_legacy_timeout_rows_reclassify_without_rewriting_them(self) -> None:
-        """The two committed corpora predate the outcome, so it is derived from evidence."""
+    def test_a_legacy_timeout_row_without_attribution_is_flagged_not_guessed(self) -> None:
+        """The committed corpora predate attribution, so the gap is reported, not filled."""
         from workloads.organic_code_agent.episode import EpisodeRecord
 
         legacy = EpisodeRecord.model_validate(
+            {**_MINIMAL_RECORD, "outcome": "failed", "test_summary": "timed out after 300s"}
+        )
+        assert legacy.timed_out_while_scoring
+        assert legacy.timeout_attribution is None
+        assert legacy.is_indeterminate  # unattributed -> honest unknown
+        assert not legacy.is_performance_failure
+
+    def test_a_legacy_row_with_attribution_becomes_a_performance_failure(self) -> None:
+        from workloads.organic_code_agent.episode import EpisodeRecord
+
+        attributed = EpisodeRecord.model_validate(
             {
                 **_MINIMAL_RECORD,
                 "outcome": "failed",
-                "test_summary": "timed out after 300s",
+                "test_summary": "timed out after 900s",
+                "timeout_attribution": "solution",
+                "slowdown_vs_gold": 2258.0,
             }
         )
-        assert legacy.is_indeterminate
-        assert not legacy.is_organic_failure
-        assert not legacy.is_valid_observation
+        assert attributed.is_performance_failure
+        assert attributed.is_organic_failure
+        assert attributed.is_valid_observation
+        assert attributed.failure_mode == "performance_timeout"
 
     def test_the_gold_scoring_duration_is_recorded(self, setup) -> None:
         """So a future timeout change is evidence-based rather than a guess."""

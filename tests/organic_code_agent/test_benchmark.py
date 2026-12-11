@@ -314,7 +314,9 @@ class TestTestsAreBenchmarkOwned:
         # The "empty exactly when passed" invariant must hold on the timeout path too.
         assert len(result.verdict_problems) == 1
         assert "timed out after 2s" in result.verdict_problems[0]
-        assert "INDETERMINATE, not a failure" in result.verdict_problems[0]
+        # No reference duration was supplied, so the cause is unattributable.
+        assert result.timeout_attribution == "unattributable"
+        assert "INDETERMINATE" in result.verdict_problems[0]
 
     def test_the_timeout_path_keeps_the_expected_count(self, adder_task, tmp_path: Path) -> None:
         solution = {"tiny_adder.py": "import time\ntime.sleep(30)\n"}
@@ -390,6 +392,75 @@ class TestScoringTimeout:
     def test_the_default_exceeds_upstreams_180s(self) -> None:
         """Upstream uses 60*3; a timeout here must be harder to hit, not easier."""
         assert bench.DEFAULT_SCORE_TIMEOUT_S > 180.0
+
+
+class TestTimeoutAttribution:
+    """A timeout is only indeterminate when it cannot be pinned on the submitted code."""
+
+    SLOW = "import time" + chr(10) + "time.sleep(30)" + chr(10)
+
+    def test_a_pathologically_slow_solution_is_a_performance_failure(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        """Measured case: book-store gold scores in 0.399s, the agent's never finished
+        in 900s -- a >2258x lower bound. That is the code, not the machine."""
+        score_dir = bench.materialize_score_dir(
+            adder_task, tmp_path / "s", solution={"tiny_adder.py": self.SLOW}
+        )
+        result = bench.run_benchmark_tests(
+            score_dir, adder_task, python_executable=PY, timeout_s=2.0, gold_duration_s=0.01
+        )
+        assert result.timed_out
+        assert result.timeout_attribution == "solution"
+        assert result.slowdown_vs_gold == pytest.approx(200.0)
+        assert "performance failure of the submitted code" in result.verdict_problems[0]
+
+    def test_an_unknown_reference_duration_stays_unattributable(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        score_dir = bench.materialize_score_dir(
+            adder_task, tmp_path / "s", solution={"tiny_adder.py": self.SLOW}
+        )
+        result = bench.run_benchmark_tests(
+            score_dir, adder_task, python_executable=PY, timeout_s=2.0, gold_duration_s=None
+        )
+        assert result.timeout_attribution == "unattributable"
+        assert "cannot be attributed" in result.verdict_problems[0]
+
+    def test_a_slow_reference_makes_the_timeout_ambiguous(
+        self, adder_task, tmp_path: Path
+    ) -> None:
+        """If the reference itself is near the ceiling, blaming the code is a guess."""
+        score_dir = bench.materialize_score_dir(
+            adder_task, tmp_path / "s", solution={"tiny_adder.py": self.SLOW}
+        )
+        result = bench.run_benchmark_tests(
+            score_dir, adder_task, python_executable=PY, timeout_s=2.0, gold_duration_s=1.0
+        )
+        assert result.timeout_attribution == "unattributable"
+        assert result.slowdown_vs_gold == pytest.approx(2.0)
+        assert "only 2x headroom" in result.verdict_problems[0]
+
+    @pytest.mark.parametrize(
+        ("timeout_s", "gold_s", "expected"),
+        [
+            (900.0, 0.399, "solution"),
+            (100.0, 1.0, "solution"),
+            (99.0, 1.0, "unattributable"),
+            (2.0, 0.0, "unattributable"),
+        ],
+    )
+    def test_the_attribution_threshold(
+        self, timeout_s: float, gold_s: float, expected: str
+    ) -> None:
+        attribution, _, _ = bench._attribute_timeout(timeout_s, gold_s)
+        assert attribution == expected
+
+    def test_the_book_store_case_attributes_to_the_solution(self) -> None:
+        """The real measurement, pinned so the threshold cannot drift past it."""
+        attribution, ratio, _ = bench._attribute_timeout(900.0, 0.399)
+        assert attribution == "solution"
+        assert ratio is not None and ratio > 2000
 
 
 class TestCheckoutSealing:

@@ -502,12 +502,19 @@ class EpisodeRunner:
                 )
 
                 def pytest_body(**__: Any) -> bench.ScoreResult:
+                    # Resolved before the call, not inside the argument list: the gold
+                    # duration is a side effect of _expected_tests populating its cache,
+                    # and relying on argument evaluation order to sequence that would be
+                    # a trap for the next reader.
+                    expected = self._expected_tests(task)
+                    gold_duration = self._gold_durations.get(task.slug)
                     return bench.run_benchmark_tests(
                         score_dir,
                         task,
                         python_executable=self.config.python_executable,
                         timeout_s=self.config.score_timeout_s,
-                        expected_tests=self._expected_tests(task),
+                        expected_tests=expected,
+                        gold_duration_s=gold_duration,
                     )
 
                 result = self.emitter.span(
@@ -557,9 +564,9 @@ class EpisodeRunner:
             outcome = "error"
         elif score.passed:
             outcome = "passed"
-        elif score.timed_out:
-            # Scoring time is not part of the agent's task, so a timeout is a measurement
-            # we failed to take -- never a capability we observed.
+        elif score.timed_out and score.timeout_attribution != "solution":
+            # A timeout we cannot pin on the submitted code is a measurement we failed to
+            # take, not a capability we observed.
             outcome = "indeterminate"
         else:
             outcome = "failed"
@@ -621,6 +628,8 @@ class EpisodeRunner:
             ),
             agent_cli_version=run.cli_version if run else "",
             expected_tests=score.expected_tests if score else None,
+            timeout_attribution=score.timeout_attribution if score else None,
+            slowdown_vs_gold=score.slowdown_vs_gold if score else None,
             gold_scoring_duration_s=self._gold_durations.get(task.slug),
             verdict_problems=list(score.verdict_problems) if score else [],
             harness_error=state.harness_error,

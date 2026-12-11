@@ -87,8 +87,12 @@ Both protocols are kept, because the delta between them is itself a result:
 
 | Corpus | Protocol | Path |
 | :-- | :-- | :-- |
-| **Upstream parity** | `--tries 2` (one retry with the test output) | `runs/` |
+| **Upstream parity**¹ | `--tries 2` (one retry with the test output) | `runs/` |
 | **Single attempt** | `tries = 1`, stricter than upstream | `runs-single-attempt/` |
+
+¹ "Parity" means the *procedure* matches upstream, not that the figures are directly
+comparable: we diverge on the scoring-timeout ceiling and on what a timeout means. See
+**Disclosure** below before quoting these rates next to aider's.
 
 Select with `--tries`. Neither overwrites the other. The difference measures how many
 Exercism failures are **underspecification** (the agent could not have known the contract
@@ -103,15 +107,15 @@ behaviour is unknowable from the agent's own observations.
 Two corpora, both over all 34 declared tasks with `claude-haiku-4-5-20251001` and Claude
 Code `2.1.337`. Manifests, audit evidence and audit verdicts are committed for each.
 
-| | Single attempt (`--tries 1`) | Upstream parity (`--tries 2`) |
+| | Single attempt (`--tries 1`) | Upstream parity (`--tries 2`)¹ |
 | :-- | --: | --: |
 | Path | `runs-single-attempt/` | `runs/` |
 | Episodes | 34 | 34 |
 | **Contaminated (excluded)** | **0** | **6** |
-| **Indeterminate (excluded)** | **1** (`book-store`) | **0** |
-| Valid episodes | 33 | 28 |
-| **Passed / failed** | **5 / 28** | **21 / 7** |
-| **Pass rate** | **15.2 %** | **75.0 %** |
+| Indeterminate (excluded) | 0 | 0 |
+| Valid episodes | 34 | 28 |
+| **Passed / failed** | **5 / 29** | **21 / 7** |
+| **Pass rate** | **14.7 %** | **75.0 %** |
 | Resolved on retry | — | 21 |
 | Traces verified | 34 / 34 | 34 / 34 |
 | Tool-schema contamination | 0 | 0 |
@@ -124,9 +128,9 @@ tool calls; 8.1 M cache-read tokens.
 
 | | Tests visible | Tests withheld, 1 attempt | Tests withheld, 2 attempts |
 | :-- | --: | --: | --: |
-| Pass rate | 100 % | 15.2 % | 75.0 % |
+| Pass rate | 100 % | 14.7 % | 75.0 % |
 
-**22 of the 28 single-attempt failures pass once the test output is fed back** — so roughly
+**22 of the 29 single-attempt failures pass once the test output is fed back** — so roughly
 three quarters of them were **underspecification**, not reasoning errors: the agent could
 not have known the contract without seeing the suite. That is the quantity the two corpora
 exist to measure, and it is why compiling single-attempt failures would have produced tasks
@@ -149,33 +153,64 @@ them.
 
 Six of seven are **partial** — most assertions pass and specific cases fail. That is what a
 compilable incident looks like, and it is a markedly better corpus than the single-attempt
-mix (15 partial / 6 total / 7 contract-shape, plus 1 timeout now excluded as
-indeterminate), where the contract-shape and total failures were mostly artefacts of the
-hidden suite.
+mix (15 partial / 6 total / 7 contract-shape / 1 `performance_timeout`), where the
+contract-shape and total failures were mostly artefacts of the hidden suite.
 
-### A scoring timeout is INDETERMINATE, never a failure
+The coarser `failure_mode` field on each record reports 20 partial / 8 total /
+1 `performance_timeout` for the same corpus; the finer split above comes from reading the
+recorded test output. Both are in the committed artifacts.
 
-`book-store` legitimately exceeded the old 300 s ceiling twice under the single-attempt
-protocol. Scoring time is not part of the agent's task, so a timeout there measures
-nothing about capability — and compiling it into a taskset would manufacture a failure.
-It is now its own outcome, excluded from the pass rate alongside contaminated episodes.
+### A scoring timeout is attributed, not assumed
 
-The ceiling is `DEFAULT_SCORE_TIMEOUT_S = 900 s`, chosen from measurement rather than
-habit: every reference solution in the track scores in well under a second (`paasio`
-~0.40 s is the slowest, `book-store` itself ~0.22 s), so a correct answer has roughly
-2 000× headroom. Upstream uses `60 * 3` = 180 s (`benchmark.py:982`); this is five times
-that, because a timeout must never be the thing that decides an episode.
+`book-store` exceeded the old 300 s ceiling. The tempting move is to call every timeout
+indeterminate and exclude it — but that would **bury an organic failure in an exclusion
+bucket**, in a corpus whose whole purpose is organic failures.
 
-**We diverge from upstream here deliberately.** Upstream counts a timeout as a failure
-(`errors = "Tests timed out!"`, `timeouts += 1`). We do not. Every episode also records
-`gold_scoring_duration_s`, so any future change to the ceiling can be argued from evidence
-instead of guessed.
+So a timeout is **attributed from measurement**, never from judgement:
 
-`EpisodeRecord.is_indeterminate` also recognises rows written *before* this outcome
-existed, from the timeout evidence they already carry — so both committed corpora
-reclassify correctly without rewriting a single append-only row. That is also why a
-reader-side shim folds the pre-`TokenUsage` cache fields rather than migrating the files:
-the bytes on disk stay exactly as they were observed.
+| | Meaning | Outcome |
+| :-- | :-- | :-- |
+| `timeout_attribution = "solution"` | The reference finishes in a small fraction of the ceiling and the submission cannot finish at all | **`failed`**, failure mode `performance_timeout` |
+| `timeout_attribution = "unattributable"` | The reference is itself near the ceiling, or its duration is unknown | `indeterminate`, excluded |
+
+The rule is `TIMEOUT_ATTRIBUTION_RATIO = 100`: the reference must be at least 100× faster
+than the ceiling before slowness is blamed on the code. Same machine, same suite, seconds
+apart — below that margin machine load is a live alternative explanation, and an honest
+unknown beats a forced classification.
+
+**`book-store`, measured:** its reference scores 20 tests in **0.404 s**; the agent's own
+recorded solution did **not finish in 900 s** — a lower bound of **2228×**. The code is a
+memoised recursion that enumerates *all* 2ⁿ subsets of the distinct books at every state
+(and passes the raw basket where per-title counts are expected). "The agent wrote an
+exponential algorithm" is a real, compilable incident, so it is a **failure**, not an
+exclusion. That is why the single-attempt rate is 14.7 % rather than 15.2 %.
+
+Every episode records `gold_scoring_duration_s`, `timeout_attribution` and
+`slowdown_vs_gold`, so the attribution is evidence on the row rather than a claim in prose.
+`organic-code-agent attribute-timeouts` produces it for rows written before those fields
+existed, re-measuring the agent's own recorded solution at no inference cost and publishing
+`timeout_attribution.json` **beside** the append-only manifest rather than patching it.
+
+The ceiling itself is `DEFAULT_SCORE_TIMEOUT_S = 900 s`, chosen from measurement: every
+reference solution in the track scores in well under a second (`paasio` ~0.40 s is the
+slowest), so a correct answer has roughly 2000× headroom.
+
+> #### Disclosure: these rates are not strictly comparable to aider's published figures
+>
+> Parity was the reason for implementing the retry at all, so the two places we knowingly
+> diverge have to travel with any parity claim:
+>
+> 1. **Timeout ceiling.** Upstream uses `60 * 3` = **180 s**
+>    (`aider/benchmark/benchmark.py:982`). We use **900 s**, five times longer.
+> 2. **Timeout meaning.** Upstream counts *every* timeout as a failure
+>    (`errors = "Tests timed out!"`, `timeouts += 1`). We attribute it: a
+>    solution-performance timeout is a failure, an unattributable one is excluded.
+>
+> On *this* corpus the second divergence changes no number — `book-store` is attributed to
+> the solution and so counts as a failure exactly as upstream would count it — but the
+> **rule** differs, and a run containing an unattributable timeout would diverge. A parity
+> claim with an undisclosed semantic divergence is the same class of problem as a README
+> that said tests were withheld when they were not.
 
 ### The retry protocol leaked the withheld tests, and the audit caught it
 
@@ -474,8 +509,9 @@ alongside it rather than by rewriting a row.
   observation: a genuine model failure, which is the product.
 - `error` — the harness or the agent broke before a verdict existed. **Never** counted as
   an organic failure and excluded from the pass-rate denominator.
-- `indeterminate` — scoring timed out, so no verdict was reached. Also excluded. Scoring
-  time is not the agent's task, so this says nothing about capability.
+- `indeterminate` — scoring timed out **and the cause could not be attributed to the
+  submitted code**. Also excluded. A timeout the code *is* responsible for is a `failed`
+  episode with failure mode `performance_timeout`, not an exclusion.
 
 ### Both arms are the deliverable
 
@@ -537,6 +573,7 @@ What the suite deliberately covers beyond the happy path:
 | Retry protocol | resolves an underspecification failure; the same task fails at `tries=1`; a first-attempt pass does not retry; the retry resumes the same session; the retry prompt is the test output plus upstream's template and does **not** repeat the task statement; cost and tool calls summed across attempts; per-attempt spans |
 | Oracle audit | four distinct reach-for-`example.py` commands detected; **absent / empty / corrupt / incomplete evidence all fail rather than pass vacuously**; evidence rebuildable from artifacts |
 | Tool-schema isolation | host tools, host directories, MCP servers, slash commands, skills and a missing tool all detected; **no init message at all is contamination, not cleanliness**; a contaminated schema fails the episode but still records it |
+| Timeout attribution | a pathologically slow solution is a **failure** with mode `performance_timeout`, not indeterminate, and counts in the pass rate; an unknown or near-ceiling reference duration stays unattributable; the 100x threshold is pinned at four points including the real book-store measurement; published attributions fold in without mutating the record, never override one already present, and never touch a non-timeout row |
 | Indeterminate timeouts | a scoring timeout yields `indeterminate`, not `failed`; excluded from the pass rate; reported as indeterminate by `integrity_problems`; **legacy timeout rows reclassify without rewriting them**; the gold scoring duration is recorded; the default ceiling exceeds upstream's 180 s and has 100x+ headroom over the slowest reference solution |
 | Legacy manifests | pre-`TokenUsage` cache fields fold in losslessly; a current row is untouched; an explicit `tokens` block wins; **both committed corpora still parse** |
 | Verdict floor | `os._exit(0)` scores FAIL despite exit 0 with 0 collected; a pass must match the reference assertion count; an ordinary wrong answer is *not* reported as missing tests |
@@ -561,7 +598,7 @@ workloads/organic_code_agent/
 ├── runner.py               # episode orchestration, the attempt loop, the span tree
 ├── config.py               # .env / credential resolution
 ├── cli.py                  # discover | gold-check | run | summary | audit | reverify
-│                           #   | verify-trace
+│                           #   | attribute-timeouts | verify-trace
 ├── runs/                   # upstream-parity corpus (tries=2)
 └── runs-single-attempt/    # stricter corpus (tries=1)
 
