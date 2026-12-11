@@ -81,6 +81,16 @@ DERIVATION_CALL_SITES: frozenset[str] = frozenset(
         "nl2vf/validation/fixtures.py",
         "bench/holdout.py",
         "bench/taxonomy.py",
+        # Subsystem F's `scenario_summaries()`: the optimizer's own aggregate producer. It
+        # emits `ScenarioBaselineSummary` rows for the saturation report, so it is the
+        # aggregate side by the same reasoning as the four above -- and
+        # `derive_scenario_id`'s own docstring names "the producer of the summary" as a
+        # caller that must compute the key identically to the compiler's consumer.
+        #
+        # The task side of Subsystem F still CARRIES: `OptimizationTask` keeps the readable
+        # `scenario_id` only because the backend resolves the scenario with it
+        # (`get_scenario(...)`) and the derivation has no reverse lookup.
+        "nl2vf/optimize/metrics.py",
     }
 )
 

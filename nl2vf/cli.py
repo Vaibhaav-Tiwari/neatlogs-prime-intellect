@@ -528,8 +528,43 @@ def optimize(
         Path, typer.Option("--holdout-lock", help="Holdout lock enforced before any input is read.")
     ] = DEFAULT_HOLDOUT_LOCK_PATH,
     model: Annotated[
-        str, typer.Option("--model", help="Cheap inference model driving the optimizer's rollouts.")
-    ] = "gpt-4o-mini",
+        str,
+        typer.Option(
+            "--model",
+            help=(
+                "Inference model driving the optimizer. Current-generation ids are "
+                "429-throttled on this relay, so Haiku 4.5 is not a cost choice "
+                "(SPEC.md §9.17)."
+            ),
+        ),
+    ] = "claude-haiku-4-5-20251001",
+    agent: Annotated[
+        str,
+        typer.Option(
+            "--agent",
+            help=(
+                "Workload-1 agent driving rollouts: 'careless' or 'competent' (deterministic, "
+                "free, offline) or 'live' (bills; needs --budget-usd)."
+            ),
+        ),
+    ] = "careless",
+    seeds: Annotated[
+        str, typer.Option("--seeds", help="Comma-separated corpus seeds to optimize over.")
+    ] = "1",
+    scenario: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--scenario",
+            help=(
+                "Restrict to these Workload 1 scenarios; repeatable. Omit for the whole "
+                "corpus. Pair a chaos scenario with its declared control, or Control "
+                "Retention measures a different scenario's health."
+            ),
+        ),
+    ] = None,
+    trials: Annotated[
+        int, typer.Option("--trials", "-k", min=1, help="Rollouts per task per candidate.")
+    ] = 1,
     generations: Annotated[
         int, typer.Option("--generations", min=1, help="Evolutionary generations (B2/B3).")
     ] = 8,
@@ -540,13 +575,56 @@ def optimize(
         int,
         typer.Option("--best-of-n", min=1, help="Candidate trajectories per task (B4 reranking)."),
     ] = 8,
+    budget_usd: Annotated[
+        float,
+        typer.Option(
+            "--budget-usd",
+            min=0.0,
+            help=(
+                "Spend ceiling for this run, enforced BEFORE each billable call. 0 admits only "
+                "free work, which is the default on purpose."
+            ),
+        ),
+    ] = 0.0,
+    seed: Annotated[
+        int, typer.Option("--seed", help="Makes the B2/B3 search reproducible.")
+    ] = 0,
     out_spec: Annotated[
         Path | None,
         typer.Option("--out-spec", help="Write the evolved harness here instead of in place."),
     ] = None,
+    research_log: Annotated[
+        Path,
+        typer.Option("--research-log", help="Append-only JSONL log of this iteration (§7 rule 3)."),
+    ] = Path("research_log/iterations.jsonl"),
 ) -> None:
-    """Run B1 brief patch, B2 vf-gepa, B3 harness co-evolution, or B4 best-of-n reranking."""
-    raise _not_implemented("Agent 5", "§5 Subsystem F (Zero-GPU Optimization Engine)")
+    """Run B1 brief patch, B2 GEPA prompt evolution, B3 harness co-evolution, or B4 reranking.
+
+    B2 is GEPA via the external `gepa` package: `vf-gepa` does not exist (SPEC.md §9.1).
+    Every mutation is serialized back into harness_spec.yaml through `nl2vf.harness`, and the
+    writeback is verified by re-reading the file (SPEC.md §3 invariant 1).
+    """
+    from nl2vf.optimize.cli_impl import run_optimize
+
+    run_optimize(
+        mode=mode,
+        taskset=taskset,
+        harness_spec=harness_spec,
+        holdout_lock=holdout_lock,
+        model=model,
+        agent=agent,
+        seeds=seeds,
+        scenario=scenario,
+        trials=trials,
+        generations=generations,
+        population=population,
+        best_of_n=best_of_n,
+        budget_usd=budget_usd,
+        seed=seed,
+        out_spec=out_spec,
+        research_log=research_log,
+        echo=typer.echo,
+    )
 
 
 @app.command(name="export-rl")
@@ -574,9 +652,31 @@ def export_rl(
             help="Package for the Prime Intellect Environment Hub.",
         ),
     ] = False,
+    harness_spec: Annotated[
+        Path,
+        typer.Option("--harness-spec", help="Harness whose system prompt the SFT records carry."),
+    ] = DEFAULT_HARNESS_SPEC_PATH,
 ) -> None:
-    """Emit a drop-in rl.toml plus rejection-sampled trajectories for prime-rl."""
-    raise _not_implemented("Agent 5", "§5 Subsystem F.5 (Zero-Cost RL-Readiness Export)")
+    """Emit a drop-in rl.toml plus rejection-sampled trajectories for prime-rl.
+
+    `TrainClient` belongs to `verifiers`, not `prime-rl`, and there is no taskset-level
+    "TrainClient contract" to validate against (SPEC.md §9.13); the actionable equivalent --
+    that the taskset resolves and loads under `env.taskset.id` -- is what gets checked.
+    `--package-hub` writes the package and the upload command but never uploads: Hub
+    requirements are unverified and there is no PRIME_API_KEY.
+    """
+    from nl2vf.optimize.cli_impl import run_export_rl
+
+    run_export_rl(
+        taskset=taskset,
+        out_dir=out_dir,
+        rollouts=rollouts,
+        sft=sft,
+        dpo=dpo,
+        package_hub=package_hub,
+        harness_spec=harness_spec,
+        echo=typer.echo,
+    )
 
 
 @app.command()
