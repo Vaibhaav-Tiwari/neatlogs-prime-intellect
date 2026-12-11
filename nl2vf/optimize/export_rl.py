@@ -44,6 +44,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import json
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -162,6 +163,49 @@ def _base_name(base: ast.expr) -> str:
     return ""
 
 
+def _resolve_through_verifiers(taskset_id: str, problems: list[str]) -> bool | None:
+    """Resolve ``taskset_id`` through ``verifiers``' own loader, leaving no import behind.
+
+    The strong half of the check: only the loader can confirm the loader. But resolving
+    *imports the taskset package*, and leaving it in ``sys.modules`` is a side effect nobody
+    asked a validator for -- and a consequential one. Measured: validating the committed
+    ``nl2vf-inc-2026-0042`` left it cached from its repository path, which then shadowed
+    Subsystem C's own test when that test copied the package to a tmp directory and asserted
+    the module's ``PACKAGE_DIR`` pointed there. The test failed only in a full-suite run,
+    passed in isolation, and blamed the wrong subsystem.
+
+    So the newly-imported modules are removed afterwards. The resolved class is deliberately
+    discarded rather than returned: a caller holding it would be holding exactly the stale
+    binding this function exists to avoid.
+
+    Returns ``True`` (resolved), ``False`` (the loader refused -- appended to ``problems``),
+    or ``None`` (the optional extra is absent, so unknown rather than false).
+    """
+    if importlib.util.find_spec("verifiers") is None:
+        return None
+
+    module_name = taskset_module_name(taskset_id)
+    before = set(sys.modules)
+    try:
+        from verifiers.v1.utils.loaders import (  # type: ignore[import-not-found]
+            taskset_class,
+        )
+
+        taskset_class(taskset_id)
+        return True
+    except ImportError:
+        return None
+    except Exception as exc:  # noqa: BLE001 - the loader's own refusal is the result
+        problems.append(f"verifiers' own loader refused {taskset_id!r}: {exc}")
+        return False
+    finally:
+        for name in sorted(set(sys.modules) - before):
+            # Only the taskset's own tree. Anything else newly imported (a verifiers
+            # submodule, say) is a legitimate, shared import and must stay.
+            if name == module_name or name.startswith(f"{module_name}."):
+                sys.modules.pop(name, None)
+
+
 def validate_taskset(package_dir: Path | str, taskset_id: str) -> TasksetValidation:
     """Check an emitted taskset package against the three rules the loader enforces.
 
@@ -244,20 +288,7 @@ def validate_taskset(package_dir: Path | str, taskset_id: str) -> TasksetValidat
             f"({list(classes)}); exactly one is required and the loader raises ValueError"
         )
 
-    resolved: bool | None = None
-    if importlib.util.find_spec("verifiers") is not None:
-        try:
-            from verifiers.v1.utils.loaders import (  # type: ignore[import-not-found]
-                taskset_class,
-            )
-
-            taskset_class(taskset_id)
-            resolved = True
-        except ImportError:
-            resolved = None
-        except Exception as exc:  # noqa: BLE001 - the loader's own refusal is the result
-            resolved = False
-            problems.append(f"verifiers' own loader refused {taskset_id!r}: {exc}")
+    resolved = _resolve_through_verifiers(taskset_id, problems)
 
     return TasksetValidation(
         package_dir=root,

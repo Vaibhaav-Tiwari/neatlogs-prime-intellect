@@ -563,3 +563,39 @@ def test_the_cli_refuses_an_invalid_package_before_writing_into_the_repo(
     assert not (REPO_ROOT / "compiled_tasksets" / "rl").exists(), (
         "the run wrote into the repository tree despite --out pointing elsewhere"
     )
+
+
+def test_validation_leaves_no_taskset_import_behind() -> None:
+    """A validator must not permanently import the artifact it validates.
+
+    ``validate_taskset``'s strong check resolves the id through ``verifiers``' own loader,
+    which imports the package. Leaving it in ``sys.modules`` binds the module name to
+    whichever path it was first imported from, and that cached binding then shadows any later
+    import of the same name from a different directory.
+
+    Measured: validating the committed ``nl2vf-inc-2026-0042`` left it cached from its
+    repository path, which shadowed Subsystem C's own test when that test copied the package
+    to a tmp directory and asserted the module's ``PACKAGE_DIR`` pointed there. The test
+    failed only in a full-suite run, passed in isolation, and blamed the wrong subsystem --
+    which is the worst combination a failure can have.
+    """
+    import sys
+
+    compiled = REPO_ROOT / "compiled_tasksets"
+    ids = sorted(path.name for path in compiled.glob("nl2vf-*")) if compiled.is_dir() else []
+    if not ids:
+        pytest.skip("no compiled taskset is committed yet")
+
+    from nl2vf.optimize.backends.vf_run import taskset_module_name
+
+    module = taskset_module_name(ids[0])
+    for name in [n for n in sys.modules if n == module or n.startswith(f"{module}.")]:
+        sys.modules.pop(name, None)
+
+    validate_taskset(compiled / ids[0], ids[0])
+
+    leaked = [name for name in sys.modules if name == module or name.startswith(f"{module}.")]
+    assert leaked == [], (
+        f"validate_taskset left {leaked} in sys.modules, bound to the repository path. A "
+        f"later import of the same module name from elsewhere will silently get this one."
+    )

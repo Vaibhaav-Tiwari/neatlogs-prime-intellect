@@ -166,3 +166,39 @@ def transient_corpus(lock_path: Path) -> AdmittedInputs:
         context="test/transient-cluster",
         lock_path=lock_path,
     )
+
+
+@pytest.fixture
+def load_taskset():
+    """Load a compiled taskset through ``verifiers``' loader and undo the import afterwards.
+
+    Importing a taskset package leaves it in ``sys.modules``, bound to whichever path it was
+    first imported from. That cached binding then shadows any later import of the *same*
+    module name from a different directory -- which is exactly what Subsystem C's own tests
+    do, copying the package to a tmp directory and asserting the module's ``PACKAGE_DIR``
+    points there. Measured: that test failed only in a full-suite run, passed in isolation,
+    and blamed the wrong subsystem.
+    """
+    import sys
+
+    loaded: list[str] = []
+
+    def load(taskset_id: str):
+        from verifiers.v1.utils.loaders import taskset_class, taskset_config_type
+
+        from nl2vf.optimize.backends.vf_run import taskset_module_name
+
+        module_name = taskset_module_name(taskset_id)
+        before = set(sys.modules)
+        taskset = taskset_class(taskset_id)(taskset_config_type(taskset_id)())
+        loaded.extend(
+            name
+            for name in set(sys.modules) - before
+            if name == module_name or name.startswith(f"{module_name}.")
+        )
+        return taskset
+
+    yield load
+
+    for name in loaded:
+        sys.modules.pop(name, None)

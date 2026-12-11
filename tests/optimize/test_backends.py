@@ -379,7 +379,7 @@ def _installed(taskset_id: str) -> bool:
 @requires_verifiers
 @requires_compiled
 def test_the_argv_resolves_to_subprocess_on_a_real_compiled_taskset(
-    tmp_path: Path, harness: HarnessSpec
+    tmp_path: Path, harness: HarnessSpec, load_taskset
 ) -> None:
     """``--dry-run`` writes the resolved config, so the runtime choice is *verified*, not asserted.
 
@@ -399,10 +399,7 @@ def test_the_argv_resolves_to_subprocess_on_a_real_compiled_taskset(
             f"uv pip install -e compiled_tasksets/{taskset_id}"
         )
 
-    from verifiers.v1.utils.loaders import taskset_class, taskset_config_type
-
-    taskset = taskset_class(taskset_id)(taskset_config_type(taskset_id)())
-    ids = [task.data.id for task in taskset.load()]
+    ids = [task.data.id for task in load_taskset(taskset_id).load()]
     assert ids, f"{taskset_id} loaded no tasks"
 
     from nl2vf.firewall import write_holdout_lock
@@ -447,7 +444,7 @@ def test_the_argv_resolves_to_subprocess_on_a_real_compiled_taskset(
 @requires_verifiers
 @requires_compiled
 def test_the_subprocess_firewall_layer_really_reaches_the_taskset(
-    tmp_path: Path, harness: HarnessSpec
+    tmp_path: Path, harness: HarnessSpec, load_taskset
 ) -> None:
     """``--select.include.files.ids`` lands, and the field that proves it is not the obvious one.
 
@@ -461,13 +458,10 @@ def test_the_subprocess_firewall_layer_really_reaches_the_taskset(
     if not _installed(taskset_id):
         pytest.skip(f"{taskset_id} is not installed")
 
-    from verifiers.v1.utils.loaders import taskset_class, taskset_config_type
-
     from nl2vf.firewall import write_holdout_lock
     from nl2vf.optimize.admission import OptimizationTask, admit
 
-    taskset = taskset_class(taskset_id)(taskset_config_type(taskset_id)())
-    ids = [task.data.id for task in taskset.load()]
+    ids = [task.data.id for task in load_taskset(taskset_id).load()]
     held_out = f"{taskset_id}-heldout-0000"
     lock = tmp_path / "holdout_lock.json"
     tasks = [OptimizationTask(task_id=task_id, chaos="-inc-" in task_id) for task_id in ids]
