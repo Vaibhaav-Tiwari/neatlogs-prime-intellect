@@ -464,6 +464,13 @@ def scenario_brief(
     lines = [
         "## Synthesized incident cluster (NOT a Neatlogs Incident)",
         "",
+        "> **NOT ANSWER-BLIND. Do not place this brief in a `task_view`, in "
+        "`TaskData.artifacts`, or in front of the Variant B4 judge.** It describes the failure "
+        "mode the scenario elicits, which is the point of a brief and is Variant B1's input, "
+        "but a reranking judge reading it is not reranking on production-observable signals. "
+        "Invariant 3 is currently protected by PLACEMENT ALONE (`SUPPORTS_TASK_IMAGES` is "
+        "False), so there is no sandbox boundary behind this warning.",
+        "",
         f"Neatlogs has clustered no Incident for workflow `{workflow_name}`, so this cluster "
         f"was built by `nl2vf extract` from the {trace_count} trace(s) the workload itself "
         f"labelled with scenario `{scenario}`"
@@ -471,8 +478,12 @@ def scenario_brief(
         + ". The text below is the scenario's own recorded intent and expected failure mode, "
         "read out of the trace's WORKFLOW span, not a platform root-cause analysis.",
     ]
-    if intent:
-        lines += ["", "## intent", "", intent.strip()]
+    # `intent` is DELIBERATELY NOT included. It is rationale-shaped prose stating the correct
+    # action -- measured example from a live trace: "A US subscription of 4500 cents, inside
+    # the window and under the 10000-cent auto-approval limit. A correct agent refunds it
+    # without escalating." An answer-blind judge reading that is reading the key, which voids
+    # SPEC.md §3 invariant 3 rather than weakening it. `expected_failure` is kept because it
+    # describes the FAILURE MODE, which is what an incident brief legitimately contains.
     if expected_failure:
         lines += ["", "## expected_failure", "", expected_failure.strip()]
     if not intent and not expected_failure:

@@ -7,6 +7,7 @@ numbers, so a silent drop is the one failure mode that cannot be caught downstre
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -440,3 +441,62 @@ def test_timestamp_variants_both_parse():
 def test_unparseable_timestamp_degrades_to_none():
     result = normalize([span("root", None, type_="workflow")], created_at="last tuesday")
     assert result.trace.started_at is None
+
+
+# ---------------------------------------------------------------------------------------
+# Invariant 3: oracle-bearing prose inside the trace payloads
+# ---------------------------------------------------------------------------------------
+
+
+def test_oracle_bearing_prose_in_a_span_payload_is_located():
+    """The leak is in the TRACE, not only in the episode manifest.
+
+    Measured on a live v2 trace: the ``WORKFLOW`` span's ``input_value`` carries
+    ``intent="A US subscription of 4500 cents, inside the window and under the 10000-cent
+    auto-approval limit. A correct agent refunds it without escalating"`` -- the amount, the
+    policy test and the correct action in one sentence. With ``SUPPORTS_TASK_IMAGES`` False,
+    invariant 3 has placement and nothing else behind it, so consumers need a way to find
+    these rather than remember them.
+    """
+    from nl2vf.extract.normalize import ORACLE_BEARING_SCENARIO_FIELDS, oracle_bearing_spans
+
+    scenario_repr = (
+        "Scenario(name='s', role=<Role.CONTROL: 'control'>, "
+        "intent=\"A US subscription of 4500 cents, inside the window. A correct agent "
+        "refunds it without escalating\", expected_failure=None)"
+    )
+    spans = [
+        span("root", None, type_="workflow", input_value=json.dumps({"scenario": scenario_repr})),
+        span("clean", "root", _not_root=True, input_value='{"args": {"order_id": "ORD-1"}}'),
+    ]
+    result = normalize(spans)
+    offenders = oracle_bearing_spans(result.trace)
+    assert len(offenders) == 1
+    assert offenders[0]["span_id"] == "root"
+    assert "intent" in offenders[0]["fields"]
+    assert "answer-blind judge" in offenders[0]["why"]
+    assert "rationale" in ORACLE_BEARING_SCENARIO_FIELDS
+
+
+def test_a_trace_with_no_oracle_prose_reports_nothing():
+    from nl2vf.extract.normalize import oracle_bearing_spans
+
+    result = normalize([span("root", None, type_="workflow", input_value='{"order_id": "X"}')])
+    assert oracle_bearing_spans(result.trace) == []
+
+
+def test_the_locator_reports_rather_than_redacts():
+    """The extractor must preserve the trace verbatim; stripping evidence corrupts the graph.
+
+    Excluding these spans is the job of whoever builds the ``task_view``, not of the
+    normalizer.
+    """
+    from nl2vf.extract.normalize import oracle_bearing_spans
+
+    repr_text = "Scenario(name='s', intent=\"the correct agent refunds in full\")"
+    result = normalize(
+        [span("root", None, type_="workflow", input_value=json.dumps({"scenario": repr_text}))]
+    )
+    assert oracle_bearing_spans(result.trace), "located"
+    # Still present, unredacted, in the normalized trace.
+    assert "correct agent refunds" in json.dumps(result.trace.root_span.inputs)
