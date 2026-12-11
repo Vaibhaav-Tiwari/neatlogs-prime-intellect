@@ -1,0 +1,7 @@
+{"failed_after_repair":1,"failed_before_repair":5,"gate":"1","uncompilable":0}
+{"failed_after_repair":1,"failed_before_repair":4,"gate":"2A","uncompilable":1}
+{"failed_after_repair":2,"failed_before_repair":3,"gate":"2B","uncompilable":1}
+{"failed_after_repair":2,"failed_before_repair":6,"gate":"3","uncompilable":1}
+{"failed_after_repair":1,"failed_before_repair":2,"gate":"4","uncompilable":0}
+{"failed_after_repair":1,"failed_before_repair":3,"gate":"5","uncompilable":1}
+{"failed_after_repair":5,"failed_before_repair":5,"gate":"6","uncompilable":5}

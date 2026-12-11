@@ -19,7 +19,7 @@ from typing import Annotated
 
 import typer
 
-from nl2vf.contracts import SCHEMA_VERSION, GateId, OptimizerId, SplitName, VariantId, WorkloadId
+from nl2vf.contracts import SCHEMA_VERSION, GateId, OptimizerId, SplitName, WorkloadId
 from nl2vf.firewall import DEFAULT_HOLDOUT_LOCK_PATH
 from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH
 
@@ -582,19 +582,20 @@ def export_rl(
 @app.command()
 def report(
     results: Annotated[
-        list[Path],
+        Path,
         typer.Argument(
-            help="RolloutResult / VariantResult JSONL artifact(s) from the bench matrix."
+            help=(
+                "MatrixReport JSON written by `python -m bench.run_matrix`. The report "
+                "already records the denominator policy, baseline, k and provenance that "
+                "produced its numbers, so rendering never re-decides any of them."
+            )
         ),
     ],
-    variant: Annotated[
-        list[VariantId] | None,
-        typer.Option("--variant", "-v", help="Restrict the report to these variants; repeatable."),
-    ] = None,
     gate_reports: Annotated[
         Path | None,
         typer.Option(
-            "--gate-reports", help="GateReport JSONL used to draw the gate survival funnel."
+            "--gate-reports",
+            help="Per-gate funnel counts (JSONL) used to draw the gate survival funnel.",
         ),
     ] = None,
     out_dir: Annotated[
@@ -605,18 +606,89 @@ def report(
         bool,
         typer.Option("--charts/--no-charts", help="Render the three publication-grade charts."),
     ] = True,
-    oracle_ceiling: Annotated[
+    workload: Annotated[
+        WorkloadId | None,
+        typer.Option("--workload", "-w", help="Render one workload. Omit for the combined figure."),
+    ] = None,
+    dark: Annotated[
+        bool, typer.Option("--dark/--light", help="Chart theme. Light is the publication default.")
+    ] = False,
+    acknowledge_unmeasured_cost: Annotated[
         bool,
         typer.Option(
-            "--oracle-ceiling/--no-oracle-ceiling",
-            help="Overlay the dashed oracle pass@N reference ceiling (analysis only).",
+            "--acknowledge-unmeasured-cost",
+            help=(
+                "Render the Pareto cost axis from rollouts whose cost was never measured. "
+                "The chart is then labelled COST NOT MEASURED; without this it is refused, "
+                "because an arm plotted at $0 per 100 runs reads as free."
+            ),
         ),
-    ] = True,
+    ] = False,
 ) -> None:
-    """Render the holdout comparison matrix, gate funnel and cost/latency Pareto curve."""
-    raise _not_implemented(
-        "Agent 6", "§6 (Experimental Validation Matrix & Required Metrics & Charts)"
+    """Render the holdout comparison matrix, gate funnel and cost/reliability Pareto curve."""
+    from bench.plots import ThemeMode, fix_vs_retention, gate_funnel, zero_gpu_pareto
+    from bench.run_matrix import MatrixReport, load_jsonl
+
+    matrix = MatrixReport.read(results)
+    mode = ThemeMode.DARK if dark else ThemeMode.LIGHT
+
+    typer.echo(f"denominator policy : {matrix.denominator_policy.value}")
+    typer.echo(f"baseline agent     : {matrix.baseline_agent}")
+    typer.echo(f"k                  : {matrix.k}")
+    typer.echo(f"incident tasks (n) : {matrix.selection.incident_count}")
+    typer.echo(f"provenance         : {matrix.data_provenance.kind.value}")
+    typer.echo(
+        "arm firewall       : "
+        + ("ran" if matrix.arm_provenance_firewall_ran else "SKIPPED (not the same as passed)")
     )
+    typer.echo(f"holdout lock       : {matrix.holdout_lock_digest[:16]}…")
+    typer.echo("")
+    for row in matrix.headline_table():
+        typer.echo(
+            f"  {row['variant']:<4} pass@1={row['incident_pass_at_1']:.3f} "
+            f"pass@k={row['incident_pass_at_k']:.3f} pass^k={row['incident_pass_pow_k']:.3f} "
+            f"retention={row['control_retention_pass_pow_k']:.3f} "
+            f"joint={row['joint_reliability']:.3f}"
+        )
+    if matrix.oracle is not None:
+        typer.echo(
+            f"  {'oracle':<4} pass^k={matrix.oracle.result.pass_pow_k:.3f} "
+            f"(DASHED REFERENCE CEILING over Variant B4's candidate pool, analysis only)"
+        )
+    for missing in matrix.missing_arms:
+        typer.echo(f"\n  NOT RUN {missing.variant.value}: {missing.reason}")
+    for note in matrix.notes:
+        typer.echo(f"\n  note: {note}")
+
+    if not charts:
+        return
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    rendered = [
+        fix_vs_retention(
+            matrix, out_path=out_dir / "fix_vs_retention.png", workload=workload, mode=mode
+        ),
+        zero_gpu_pareto(
+            matrix,
+            out_path=out_dir / "zero_gpu_pareto.png",
+            workload=workload,
+            mode=mode,
+            acknowledge_unmeasured_cost=acknowledge_unmeasured_cost,
+        ),
+    ]
+    if gate_reports is not None:
+        rendered.insert(
+            0, gate_funnel(load_jsonl(gate_reports), matrix, out_path=out_dir / "gate_funnel.png",
+                           mode=mode)
+        )
+    else:
+        typer.echo(
+            "\n  gate_funnel.png NOT rendered: pass --gate-reports with the per-gate counts. "
+            "A §6 deliverable that silently did not render is worse than one that says so."
+        )
+    typer.echo("")
+    for path in rendered:
+        typer.echo(f"wrote {path}  (+ {path.with_suffix('.csv').name})")
 
 
 if __name__ == "__main__":  # pragma: no cover - module entrypoint

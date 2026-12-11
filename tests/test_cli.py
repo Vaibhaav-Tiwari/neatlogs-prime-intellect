@@ -20,13 +20,14 @@ runner = CliRunner()
 COMMANDS = ["extract", "compile", "validate", "optimize", "export-rl", "report"]
 
 # One minimal, real invocation per command, plus the agent that owns the body.
+# `report` is absent: Agent 6 has implemented it, so it no longer defers to anyone. Its
+# behaviour is covered by tests/test_bench_matrix_and_plots.py and asserted below.
 INVOCATIONS = [
     (["extract", "--workload", "ops_sql_agent"], "Agent 2"),
-    # `compile` (Agent 3) and `validate` (Agent 4) are implemented and so are deliberately
-    # absent from this list.
+    # `compile` (Agent 3), `validate` (Agent 4) and `report` (Agent 6) are implemented and
+    # so are deliberately absent from this list.
     (["optimize", "--mode", "b2_vf_gepa"], "Agent 5"),
     (["export-rl", "compiled_tasksets/inc_0001"], "Agent 5"),
-    (["report", "artifacts/report/rollouts.jsonl"], "Agent 6"),
 ]
 
 
@@ -85,6 +86,17 @@ def test_validate_is_implemented_and_no_longer_defers() -> None:
     result = runner.invoke(app, ["validate", "compiled_tasksets/does-not-exist"])
     assert result.exit_code != 0
     assert not isinstance(result.exception, NotImplementedError)
+
+def test_report_is_implemented_and_reads_a_matrix_report() -> None:
+    """`report` is Agent 6's and is no longer a stub.
+
+    It takes a MatrixReport JSON -- which already records the denominator policy, baseline
+    and provenance that produced its numbers -- so rendering never re-decides any of them.
+    A missing file is a FileNotFoundError, not a NotImplementedError.
+    """
+    result = runner.invoke(app, ["report", "artifacts/report/does-not-exist.json"])
+    assert not isinstance(result.exception, NotImplementedError)
+    assert isinstance(result.exception, FileNotFoundError)
 
 
 def test_unknown_option_is_rejected_before_the_body_runs() -> None:
