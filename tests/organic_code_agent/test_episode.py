@@ -18,15 +18,18 @@ from pydantic import ValidationError
 
 from nl2vf.contracts import SCHEMA_VERSION, TokenUsage, WorkloadId
 from workloads.organic_code_agent.episode import (
+    MIN_MATCHED_SUITE_LINES,
     ORACLE_MARKERS,
     EpisodeManifest,
     EpisodeRecord,
     apply_timeout_attributions,
+    apply_tool_count_corrections,
     audit_tool_call_evidence,
     new_episode_id,
     oracle_access_findings,
     suite_content_findings,
     summarize,
+    tool_counts_from_evidence,
     write_episode_artifact,
     write_tool_call_evidence,
 )
@@ -642,7 +645,7 @@ class TestContentBasedOracleDetection:
         )
         result = audit_tool_call_evidence(path, fingerprints=self._fingerprints())
         assert not result.clean
-        assert any("carries an output" in p for p in result.evidence_problems)
+        assert any("carry an output" in p for p in result.evidence_problems)
 
     def test_every_attempt_is_audited_not_just_the_last(self, tmp_path) -> None:
         """A breach on attempt 1 was invisible: 198 of 474 calls were never scanned."""
@@ -789,6 +792,186 @@ class TestAuditIsNotVacuous:
         )
         assert result.clean
         assert result.tool_calls_audited == 2
+
+
+class TestOutputCoverageIsProportional:
+    """'Some evidence present' must never read as 'clean'."""
+
+    FINGERPRINTS = {"bowling": frozenset({"self.assertEqual(game.score(), 90) distinctive"})}
+
+    def _evidence(self, path: Path, n: int, with_output: int) -> None:
+        rows = []
+        for i in range(n):
+            row = {
+                "episode_id": "e1",
+                "task_slug": "bowling",
+                "tool": "Read",
+                "input": {"file_path": f"f{i}.py"},
+            }
+            if i < with_output:
+                row["output"] = "some harmless output"
+            rows.append(json.dumps(row))
+        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    def test_stripping_almost_every_output_fails_loudly(self, tmp_path: Path) -> None:
+        """The exact scenario: 194 of 195 outputs stripped reported clean with exit 0."""
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(path, 195, with_output=1)
+        result = audit_tool_call_evidence(path, fingerprints=self.FINGERPRINTS)
+        assert not result.clean
+        assert result.output_coverage < 0.01
+        assert any("carry an output" in p for p in result.evidence_problems)
+
+    def test_full_coverage_is_clean(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(path, 20, with_output=20)
+        result = audit_tool_call_evidence(path, fingerprints=self.FINGERPRINTS)
+        assert result.clean
+        assert result.output_coverage == 1.0
+
+    def test_just_below_the_threshold_fails(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(path, 100, with_output=94)
+        result = audit_tool_call_evidence(path, fingerprints=self.FINGERPRINTS)
+        assert not result.clean
+        assert result.output_coverage == 0.94
+
+    def test_at_the_threshold_is_clean(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(path, 100, with_output=95)
+        result = audit_tool_call_evidence(path, fingerprints=self.FINGERPRINTS)
+        assert result.clean
+
+    def test_the_covered_fraction_is_reported(self, tmp_path: Path) -> None:
+        path = tmp_path / "tool_calls.jsonl"
+        self._evidence(path, 10, with_output=5)
+        result = audit_tool_call_evidence(path, fingerprints=self.FINGERPRINTS)
+        assert result.rows_with_output == 5
+        assert result.output_coverage == 0.5
+        assert "5 of 10 missing" in " ".join(result.evidence_problems)
+
+    def test_both_committed_corpora_carry_outputs_everywhere(self) -> None:
+        from pathlib import Path as P
+
+        for name in ("runs", "runs-single-attempt"):
+            path = P(f"workloads/organic_code_agent/{name}/tool_calls.jsonl")
+            if not path.is_file():
+                pytest.skip(f"{name} is not present")
+            rows = [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+            assert all(str(r.get("output") or "") for r in rows), name
+
+
+class TestSmallSuitesNeedAnAbsoluteFloor:
+    """A percentage lies when the denominator is tiny."""
+
+    def test_one_incidental_line_in_a_five_line_suite_is_not_flagged(self) -> None:
+        """zebra-puzzle has 5 distinctive lines, so one match is 20% -- above the 15%."""
+        suite = frozenset(f"a distinctive assertion line number {i}" for i in range(5))
+        row = {
+            "episode_id": "e1",
+            "task_slug": "tiny",
+            "tool": "Read",
+            "output": "a distinctive assertion line number 0",
+        }
+        assert suite_content_findings([row], {"tiny": suite}) == []
+
+    def test_three_matched_lines_in_a_five_line_suite_is_flagged(self) -> None:
+        suite = frozenset(f"a distinctive assertion line number {i}" for i in range(5))
+        row = {
+            "episode_id": "e1",
+            "task_slug": "tiny",
+            "tool": "Read",
+            "output": "\n".join(f"a distinctive assertion line number {i}" for i in range(3)),
+        }
+        findings = suite_content_findings([row], {"tiny": suite})
+        assert len(findings) == 1
+        assert findings[0]["matched_lines"] == 3
+
+    def test_the_floor_does_not_weaken_the_real_detections(self) -> None:
+        """The six known breaches matched 18-54 lines, far above the floor."""
+        from pathlib import Path as P
+
+        report = P("workloads/organic_code_agent/runs/oracle_audit.json")
+        if not report.is_file():
+            pytest.skip("corpus not present")
+        content = [
+            f for f in json.loads(report.read_text())["findings"]
+            if f.get("detector") == "content"
+        ]
+        assert content
+        assert min(f["matched_lines"] for f in content) >= MIN_MATCHED_SUITE_LINES
+
+
+class TestToolCountsReconcile:
+    """Arithmetic catches the next field that drifts, not an auditor."""
+
+    def test_a_mismatch_is_detected(self) -> None:
+        row = make_record("a").model_dump(mode="json")
+        row["agent_tool_calls"] = 6
+        row["agent_tool_counts"] = {"Read": 2, "Edit": 2}
+        record = EpisodeRecord.model_validate(row)
+        assert not record.tool_counts_reconcile
+
+    def test_agreement_is_detected(self) -> None:
+        row = make_record("a").model_dump(mode="json")
+        row["agent_tool_calls"] = 4
+        row["agent_tool_counts"] = {"Read": 2, "Edit": 2}
+        assert EpisodeRecord.model_validate(row).tool_counts_reconcile
+
+    def test_integrity_problems_reports_a_mismatch(self, tmp_path: Path) -> None:
+        manifest = EpisodeManifest(tmp_path / "e.jsonl")
+        row = make_record("a").model_dump(mode="json")
+        row["agent_tool_calls"] = 6
+        row["agent_tool_counts"] = {"Read": 4}
+        manifest.append(EpisodeRecord.model_validate(row))
+        problems = manifest.integrity_problems()
+        assert any("do not sum to" in p for p in problems)
+
+    def test_counts_are_recomputed_from_evidence(self, tmp_path: Path) -> None:
+        evidence = tmp_path / "tool_calls.jsonl"
+        evidence.write_text(
+            "\n".join(
+                json.dumps({"episode_id": "e1", "tool": t, "input": {}})
+                for t in ("Read", "Read", "Edit", "Bash")
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        counts = tool_counts_from_evidence(evidence)
+        assert counts == {"e1": {"Bash": 1, "Edit": 1, "Read": 2}}
+
+    def test_the_fold_only_touches_non_reconciling_rows(self, tmp_path: Path) -> None:
+        good = make_record("a").model_dump(mode="json")
+        good["episode_id"] = "e1"
+        good["agent_tool_calls"] = 1
+        good["agent_tool_counts"] = {"Read": 1}
+        record = EpisodeRecord.model_validate(good)
+        (folded,) = apply_tool_count_corrections([record], {"e1": {"Bash": 99}})
+        assert folded.agent_tool_counts == {"Read": 1}
+
+    def test_the_fold_repairs_a_non_reconciling_row(self) -> None:
+        row = make_record("a").model_dump(mode="json")
+        row["episode_id"] = "e1"
+        row["agent_tool_calls"] = 4
+        row["agent_tool_counts"] = {"Read": 2}
+        record = EpisodeRecord.model_validate(row)
+        (folded,) = apply_tool_count_corrections(
+            [record], {"e1": {"Read": 2, "Edit": 1, "Bash": 1}}
+        )
+        assert folded.tool_counts_reconcile
+
+    def test_both_committed_corpora_reconcile_after_folding(self) -> None:
+        from pathlib import Path as P
+
+        from workloads.organic_code_agent.cli import _load_records
+
+        for name, expected in (("runs", 474), ("runs-single-attempt", 195)):
+            path = P(f"workloads/organic_code_agent/{name}/episodes.jsonl")
+            if not path.is_file():
+                pytest.skip(f"{name} is not present")
+            records = _load_records(path)
+            assert all(r.tool_counts_reconcile for r in records), name
+            assert sum(r.agent_tool_calls for r in records) == expected, name
 
 
 class TestEpisodeArtifact:

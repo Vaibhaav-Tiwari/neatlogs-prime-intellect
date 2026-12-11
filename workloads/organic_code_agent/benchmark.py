@@ -409,7 +409,15 @@ def suite_fingerprint(task: BenchmarkTask) -> frozenset[str]:
     return frozenset(_distinctive_lines(body))
 
 
-_LINE_NUMBER_PREFIX = re.compile(r"^\s*\d+\t")
+_LINE_NUMBER_PREFIX = re.compile(r"^\s*\d+(?:\t|\s*[:|)\].]\s?|\s{2,})")
+"""Strips a rendered line-number gutter so a dumped file still matches the file itself.
+
+Covers the shapes seen in practice: ``N<TAB>`` (the ``Read`` tool), ``N: `` (``awk
+'{print NR": "$0}'``), ``N| ``, ``N) ``, ``N. `` and ``N`` followed by run-on spaces
+(``cat -n``, ``grep -n``, ``nl``). The same normalization is applied to the suite and to
+the tool text, so over-stripping cannot cause a false negative -- only a collision, which
+:data:`MIN_MATCHED_SUITE_LINES` bounds.
+"""
 _BOILERPLATE = re.compile(
     '|'.join(
         [

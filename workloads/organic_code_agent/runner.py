@@ -142,6 +142,20 @@ class _EpisodeState:
     def total_tool_calls(self) -> int:
         return sum(len(a.agent_run.tool_calls) for a in self.attempts)
 
+    @property
+    def total_tool_counts(self) -> dict[str, int]:
+        """Per-tool counts across **all** attempts.
+
+        An earlier version took the last attempt's counts while the total came from every
+        attempt, so 28 of 34 parity rows disagreed with themselves by exactly the 198-call
+        shortfall that the evidence builder had. Same bug, neighbouring field.
+        """
+        counts: dict[str, int] = {}
+        for attempt in self.attempts:
+            for name, n in attempt.agent_run.tool_name_counts().items():
+                counts[name] = counts.get(name, 0) + n
+        return dict(sorted(counts.items()))
+
 
 class EpisodeRunner:
     """Runs episodes and records every one of them -- passes and failures alike."""
@@ -612,7 +626,7 @@ class EpisodeRunner:
             harness_spec_version=self.config.harness_spec_version,
             agent_turns=run.num_turns if run else 0,
             agent_tool_calls=state.total_tool_calls if state.attempts else 0,
-            agent_tool_counts=run.tool_name_counts() if run else {},
+            agent_tool_counts=state.total_tool_counts if state.attempts else {},
             agent_stop_reason=run.stop_reason if run else None,
             agent_error=run.error if run else None,
             oracle_access=any(

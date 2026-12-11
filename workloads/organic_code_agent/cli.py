@@ -36,8 +36,10 @@ from .episode import (
     ORACLE_CONTENT_COVERAGE,
     EpisodeManifest,
     apply_timeout_attributions,
+    apply_tool_count_corrections,
     audit_tool_call_evidence,
     summarize,
+    tool_counts_from_evidence,
     write_tool_call_evidence,
 )
 
@@ -651,6 +653,9 @@ def verify_trace(
 def _load_records(manifest_path: Path) -> list:
     """Read a manifest, folding in the evidence published beside it."""
     records = EpisodeManifest(manifest_path).read()
+    corrected = tool_counts_from_evidence(Path(manifest_path).parent / "tool_calls.jsonl")
+    if corrected:
+        records = apply_tool_count_corrections(records, corrected)
     for name, key in (("timeout_attribution.json", "results"), ("oracle_audit.json", None)):
         path = Path(manifest_path).parent / name
         if not path.is_file():

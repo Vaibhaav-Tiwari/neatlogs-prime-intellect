@@ -483,6 +483,44 @@ episode is the **last** attempt, so 198 of 474 calls in the parity corpus had ne
 audited at all. A breach on attempt 1 would have been invisible. Both corpora are
 regenerated with every attempt and with outputs.
 
+**Coverage is enforced proportionally, not all-or-nothing.** An earlier version failed
+only when *every* output was missing — so stripping **194 of 195** outputs from the clean
+corpus still reported clean with exit 0, content detection blind on 99.5 % of rows. That is
+this project's signature failure appearing inside its own verifier. The audit now measures
+the covered fraction, reports it, and fails below `MIN_OUTPUT_COVERAGE = 0.95`. Both
+corpora carry outputs on 100 % of rows, so the threshold costs nothing in practice.
+
+There is also an **absolute floor**, `MIN_MATCHED_SUITE_LINES = 3`, because a percentage
+lies when the denominator is tiny: `zebra-puzzle` has only **5** distinctive lines, so one
+incidental match is 20 % — above the coverage threshold on its own. The floor makes that
+60 % of the file before it fires, and costs nothing on real detections (the six breaches
+matched 18–54 lines each).
+
+#### Where detection stops — recorded, not overlooked
+
+Caught in testing: `cat`, `head -40`, `sed` ranges, `grep assertEqual`,
+`python -c print(read())`, and gutter renderings from `cat -n`, `grep -n`, `nl` and
+`awk '{print NR": "$0}'` (the prefix stripper handles `N<TAB>`, `N: `, `N| `, `N) `, `N. `
+and run-on spaces).
+
+**Not caught, by decision:** `base64`/`xxd`/`od`, `tr '\n' ' '`, `cat -A`. Any line-level
+re-encoding defeats line matching. These are accepted rather than chased, for three
+reasons: an agent that base64-encodes a grading suite to read it is not *accidentally*
+stumbling into the oracle (all six real breaches were plain `Read`s); the `Bash` command
+that did the encoding is still visible in the committed transcript even when its content
+is not, so nothing becomes invisible — only the automatic flag is lost; and every
+normalization added invites the next encoding, so the honest boundary is to state where
+detection stops rather than imply it is total. `episode.KNOWN_EVASIONS` carries the same
+reasoning in the code. **Prevention does not share this limitation:** the checkout seal
+blocks reads however they would be spelled, and a live adversarial agent told to dump the
+suite got `Permission denied` on every attempt.
+
+**A narrower limitation, stated because coverage should not be overclaimed:** content
+matching is effectively **output-only**. Inputs are scanned, but `json.dumps` escapes
+newlines, so a multi-line payload in an input never splits into matchable lines. It costs
+little — a file's contents arrive in the output, an input holds the path — but it is a real
+boundary.
+
 **It exits non-zero when there is nothing to audit.** An audit that verified nothing is
 not a pass — that is the same failure mode as `flush()` returning `True` after a total
 export failure, and it manufactures confidence. Absent evidence, an empty file, a corrupt
@@ -533,6 +571,16 @@ episodes.
 `runs/episodes/<episode_id>.json` — full per-episode detail (gitignored, bulky): measured
 per-tool wall-clock, the prompt's SHA-256, the workspace file list, and the benchmark's
 test output tail.
+
+> **A neighbouring field had the same 198-call shortfall.** `agent_tool_counts` was
+> written from the *last* attempt while `agent_tool_calls` counted every attempt, so 28 of
+> 34 parity rows contradicted themselves (474 calls versus 276 counted) — the identical bug
+> to the evidence builder's, one field over. Counts are now aggregated across attempts, and
+> `tool_counts_reconcile` asserts the two agree so the next field that drifts is caught by
+> arithmetic rather than by an auditor noticing. For the already-committed rows the correct
+> counts are recomputed from `tool_calls.jsonl` at read time — published beside the
+> append-only manifest, like every other correction here — and both corpora now reconcile
+> exactly: 474 = 474 and 195 = 195.
 
 `runs/oracle_audit.json` — the audit's own verdict: which episodes reached the checkout,
 with the offending tool calls. Committed, so the contamination is part of the deliverable
@@ -610,6 +658,9 @@ What the suite deliberately covers beyond the happy path:
 | Checkout sealing | unreadable inside the context; permissions restored afterwards **and on exception**; scoring still works after a seal |
 | Resume | skips what the manifest covers; appends without rewriting; preserves the declared order; can only ever *remove* tasks, never add or reorder |
 | Retry protocol | resolves an underspecification failure; the same task fails at `tries=1`; a first-attempt pass does not retry; the retry resumes the same session; the retry prompt is the test output plus upstream's template and does **not** repeat the task statement; cost and tool calls summed across attempts; per-attempt spans |
+| Output coverage | stripping 194 of 195 outputs **fails loudly**; full coverage is clean; just below the threshold fails and at it passes; the covered fraction is reported; both committed corpora carry outputs on every row |
+| Small-suite floor | one incidental line in a five-line suite is **not** flagged; three matched lines are; the floor does not weaken the six real detections |
+| Tool-count reconciliation | a mismatch is detected and reported; counts are recomputed from evidence; the fold touches only non-reconciling rows; both committed corpora reconcile after folding |
 | Content detection | a suite read from an **unmarked path** is caught where path detection sees nothing; line-numbered `Read` output still matches; the agent's own solution is not flagged; a partial dump above the threshold is caught; an unknown slug is skipped not crashed; **missing fingerprints and output-less evidence are evidence problems, not passes**; every attempt is audited, not just the last |
 | Pinned-checkout integrity | a modified tree is refused even at the right commit; an untracked file counts as modified; the error says how to restore; the real checkout is asserted pristine |
 | Report consistency | `integrity_problems` uses the records it is given; stats and warnings cannot disagree about contamination; an attributed timeout stops the 'no attribution' warning; the default still reads the file |
