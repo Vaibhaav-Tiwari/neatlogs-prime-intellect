@@ -197,7 +197,7 @@ The suite then runs on `main` against that resolution:
 Three skips are `tests/test_wheel_packaging.py` wanting `uv` on `PATH` (**3 passed** with
 it), the fourth is the absent benchmark checkout — so **1573 passed, 1 skipped, nothing
 failed** on the release in situ. `tests/test_environment.py`'s guard passes too, which is
-what certifies the 19 `verifiers` integration tests actually executed rather than
+what certifies the 21 `verifiers` integration tests actually executed rather than
 silently skipping.
 
 > **Worth knowing if you are reading #26's green CI as release evidence: it is not.**
@@ -1964,12 +1964,20 @@ total export failure (§6.3). `unenforceable_reason()` is the decision function 
 `tests/test_backend.py` pins the table. (A concrete `allow` alongside a non-empty `block`
 cannot occur — `verifiers` rejects that config as mutually exclusive.)
 
-> **Unverified in CI.** Everything measured in this subsection — egress denial, the
-> route allowlist, the filesystem/PID/environment isolation in §12.9 — is checked only
-> on a host with user namespaces. GitHub runners have none, so all 22 of those tests
-> skip there (24 of them) and a green CI run asserts none of it. Verify on a host where
-> `unshare --user --map-root-user true` succeeds, or read
+> **The isolation measurements are unverified in CI; the policy rules are verified.**
+> Egress denial, the route allowlist, and the filesystem/PID/environment isolation in
+> §12.9 are checked only on a host with user namespaces. GitHub runners have none, so
+> **28** tests covering them skip there (24 in `tests/test_sandbox.py`, 4 in
+> `tests/test_backend.py`) and a green CI run asserts none of *that*. Verify on a host
+> where `unshare --user --map-root-user true` succeeds, or read
 > `docs/preflight_outputs/rootless_isolation.txt`.
+>
+> What CI *does* check on every PR is this subsection's refuse-rather-than-degrade
+> contract — `unenforceable_reason()`'s table, the concrete-allowlist raise, the
+> blocklist-over-open-egress raise — because those need no namespaces. Corrected
+> 2026-12-11: this marker previously read "Unverified in CI" over the whole subsection
+> and gave a self-contradictory count ("all 22 of those tests ... (24 of them)"). §12.9a
+> has the full breakdown.
 
 Honest limits, declared in the backend's flags rather than papered over:
 `SUPPORTS_TASK_IMAGES = False` (it cannot materialize an arbitrary OCI image), so
@@ -2137,10 +2145,17 @@ Workload-2-derived tasks.
 
 ### 12.5 The container-free path that does exist
 
-> **Unverified in CI.** The byte-identical-prompt guarantee below is asserted by
-> `tests/test_harness_prompt_fidelity.py`, which is one of the 28 tests behind the
-> optional `verifiers` extra; CI's default sync omits it, so a green run does not check
-> this. Run `uv sync --locked --extra verifiers && uv run pytest -q` to check it.
+> **Verified in CI, on every PR** — corrected 2026-12-11; this marker previously read
+> "Unverified in CI" and was stale. The byte-identical-prompt guarantee below is asserted
+> by `tests/test_harness_prompt_fidelity.py`. Those 15 tests used to sit behind the
+> optional `verifiers` extra, which CI's default sync omitted. **#7 (`3d37747`) added a
+> PEP 735 `verifiers` dependency *group* to `[tool.uv] default-groups`**, so a bare
+> `uv sync --locked` — exactly what the workflow runs — now installs `verifiers` and all
+> 15 execute. Confirmed from GitHub Actions, not locally: run `48737588636` installed
+> `verifiers==0.5.1` and finished `1545 passed, 29 skipped`, with **zero** skips in this
+> file (the 29 are 24 `test_sandbox.py` + 4 `test_backend.py` isolation skips + 1 absent
+> benchmark checkout). See §12.9a for the full line between what CI does and does not
+> check.
 
 `nl2vf.runtime.harness.Nl2vfHarness` (harness id `nl2vf-harness`) keeps `bash`'s proven
 chat loop, drops the framing, and sources every inference-time surface from
@@ -2182,8 +2197,9 @@ It no longer buys "Workload 2 at all". It buys:
 # capability probes and the honest-flag assertions (no container, no inference)
 uv run pytest -q tests/test_sandbox.py tests/test_spec_adapter.py
 
-# the byte-identical-prompt guarantee and the backend contract (needs the extra)
-uv sync --locked --extra verifiers
+# the byte-identical-prompt guarantee and the backend contract. A bare sync is enough
+# since #7 put `verifiers` in [tool.uv] default-groups -- no `--extra` needed (§12.9a)
+uv sync --locked
 uv run pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py
 
 # Tier 4 enforced end to end, with a real model, no container
@@ -2225,18 +2241,26 @@ producing a wheel containing the shim zero times.
   network, so it is a script rather than a default test. Verified to fail on the old
   config and pass on the fixed one.
 
-**2. The `verifiers` glue tests — 28 of them.** `tests/test_harness_prompt_fidelity.py`
-and `tests/test_backend.py` skip without the optional extra, and the default CI sync does
-not install it — so the byte-identical-prompt guarantee (§12.5), the honest capability
-flags, the loud failure on image-pinned tasks and the policy refusals (§12.2.3) are *not*
-currently checked by CI. Run them with:
+**2. ~~The `verifiers` glue tests — 28 of them.~~ No longer true: CI runs them.** This
+item claimed that `tests/test_harness_prompt_fidelity.py` and `tests/test_backend.py`
+skip without the optional extra, so the byte-identical-prompt guarantee (§12.5), the
+honest capability flags, the loud failure on image-pinned tasks and the policy refusals
+(§12.2.3) went unchecked. **That was true when written and stopped being true at #7
+(`3d37747`)**, which added a `verifiers` dependency *group* to `[tool.uv]
+default-groups`. The extra alone never installed under a bare sync; a PEP 735 group does.
+Nothing about the workflow file changed — which is why this went unnoticed: the fix came
+from the other side of the problem.
+
+So §12.7a is down to **one** check CI cannot run, the heavier end-to-end wheel install
+above. The glue tests need no special invocation any more:
 
 ```bash
-uv sync --locked --extra verifiers
-uv run pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py \
-  tests/test_wheel_packaging.py
-tools/check_wheel_install.sh
+uv sync --locked      # installs verifiers via default-groups; no --extra needed
+uv run pytest -q      # the 53 glue tests run; only the 28 isolation tests skip
+tools/check_wheel_install.sh      # still the one thing not wired into CI
 ```
+
+The section title is kept as-is for stable cross-references; read it as "one check".
 
 A maintainer adding these as workflow steps closes both gaps. Until then, treat a green
 CI run as *not* having checked the prompt-fidelity guarantee.
@@ -2322,6 +2346,13 @@ ecosystems were built against. (Both were measured; 7.37.0 also worked.)
 
 Verified rather than assumed, because an override that broke OTLP export would be a
 silent failure of invariant 4:
+
+> **Reading this capture today.** It is kept verbatim, and two lines in it no longer
+> describe the project: `uv sync --locked` reporting `verifiers present: False` was true
+> before #7 (`3d37747`) added the `verifiers` dependency group to `[tool.uv]
+> default-groups` — a bare sync now installs it (§12.9a) — and `verifiers: 0.5.0` was the
+> version the extra then resolved to, now `0.5.1` (§1.1.4). The `protobuf` conclusion
+> below is unaffected and was re-walked against the release in §1.1.3.
 
 ```console
 $ uv sync --locked                       # default: no extra
@@ -2488,25 +2519,60 @@ How each works, and what it cost to get right:
   not an OCI image, so `ScoringConfig(mode="isolated")` remains unavailable on this
   backend (§12.2.1).
 
-#### CI does not verify any of this
+#### 12.9a Exactly what CI does and does not verify
 
-GitHub runners have **no user namespaces** (and no `socat`), so every measurement above
-is unreproducible there. Quantified (re-measured on this branch, since the count moves
-as tests are added — a re-audit measured 22 and 29 before the two regression tests below
-were written):
+> **Corrected 2026-12-11.** This subsection used to be titled "CI does not verify any of
+> this" and said 24 isolation tests *and* 28 glue tests assert nothing. **The glue half is
+> no longer true.** #7 (`3d37747`) added a PEP 735 `verifiers` dependency *group* to
+> `[tool.uv] default-groups`, so the bare `uv sync --locked` the workflow runs installs
+> `verifiers` and the glue tests execute. A stale "unverified" marker understates
+> coverage, which is the safer direction to be wrong in, but §12's worth is that its
+> claims are checkable — so here is the line, drawn from GitHub Actions runs rather than
+> from this sandbox.
 
-```console
-$ pytest -q tests/test_sandbox.py            # no user namespaces
-14 passed, 24 skipped
-$ pytest -q tests/test_harness_prompt_fidelity.py tests/test_backend.py   # no extra
-8 passed, 28 skipped
-```
+Measured in CI run `48737588636` (base `main` post-`a2adbab`, `verifiers==0.5.1`):
+**`1545 passed, 29 skipped`**. Every one of those 29 skips, by file:
 
-So **24 isolation tests** and **28 glue tests** assert nothing in CI — between them every
-property §12.2.3, §12.5 and §12.9 claim: egress denial, the route allowlist, the
-filesystem/PID/environment isolation, the byte-identical prompt, the honest capability
-flags, the loud failure on image-pinned tasks, and the policy refusals. The
-wheel-packaging guard is the one thing in §12 that CI **does** check. Observed in the
+| File | Skipped in CI | Why |
+| :-- | --: | :-- |
+| `tests/test_sandbox.py` | 24 | no user namespaces |
+| `tests/test_backend.py` | 4 | no user namespaces |
+| `tests/organic_code_agent/test_benchmark.py` | 1 | benchmark checkout absent by design |
+
+**Zero** skips for a missing `verifiers`. Run `48735728702`, whose base *predates*
+`a2adbab` and which installed `verifiers==0.5.1.dev4` from git, shows the same 24 / 4 / 1
+split — which dates this coverage to #7 rather than to the dependency work in #27.
+
+**Now genuinely verified by CI, on every PR:**
+
+| Guarantee | Asserted by | Tests |
+| :-- | :-- | --: |
+| The byte-identical-prompt guarantee — what invariant 1 rests on | `test_harness_prompt_fidelity.py` | 15 |
+| An emitted package is a real `verifiers` v1 taskset | `test_compiled_taskset_vf.py` | 21 |
+| The honest-flag contract | `test_capability_flags_are_honest` | 1 |
+| Image-pinned tasks fail loudly | `test_an_image_pinned_task_fails_loudly` | 1 |
+| Policy refusal rather than silent over-enforcement | `test_only_honourable_policies_are_accepted` (6 params), `test_a_concrete_allowlist_raises_instead_of_over_enforcing`, `test_a_blocklist_over_open_egress_raises` | 8 |
+| The wheel ships the plugin shim | `test_wheel_packaging.py` | 3 |
+| `verifiers` is importable at all, so none of the above can silently skip | `test_environment.py` | 1 |
+
+That last row is the one that makes the rest trustworthy: a skipped suite and a passing
+suite look identical in a summary line, so `test_environment.py` **fails** rather than
+skips when `verifiers` is missing. It is why a green CI run can now be read as evidence.
+
+**Still unverified in CI** — needs user namespaces, and no dependency change fixes that:
+
+| Property | Asserted by | Tests |
+| :-- | :-- | --: |
+| Egress denial, route allowlist, filesystem/PID/environment isolation (§12.9) | `test_sandbox.py` | 24 |
+| `tmpfs_paths` without filesystem isolation is rejected | `test_backend.py` | 1 |
+| A restrictive policy seals the runtime and wraps argv | `test_backend.py` | 1 |
+| `expose` refuses while sealed | `test_backend.py` | 1 |
+| `active_network` reports only what is applied | `test_backend.py` | 1 |
+
+So **28 tests** assert nothing in CI, all of them isolation-gated — not 24 isolation plus
+28 glue. **A green CI run still says nothing about whether the sandbox isolates
+anything.** Verify that on a host where `unshare --user --map-root-user true` succeeds,
+or read `docs/preflight_outputs/rootless_isolation.txt`. Observed in the
 failing run that caught the namespace limit:
 
 ```
@@ -2515,10 +2581,15 @@ IsolationUnavailable: rootless network isolation is unavailable on this host
 ```
 
 Consequence: all the real isolation tests are skip-marked on the probed capability and
-therefore skip in CI — 51 skipped there against 29 locally. **A green CI run says nothing
-about whether the sandbox isolates anything.** What CI does check is the policy that
-holds everywhere: argument validation, the refuse-rather-than-degrade rules, and
-`child_env`.
+therefore skip in CI — **29 skipped there against 4 on a host with user namespaces**
+(`1545 passed, 29 skipped` in CI run `48737588636`; `1570 passed, 4 skipped` for the same
+commit in a sandbox that has them). The gap is exactly the 28 isolation tests in the
+second table of §12.9a. What CI does check of §12.9 is the policy that holds everywhere:
+argument validation, the refuse-rather-than-degrade rules, and `child_env`.
+
+(An earlier version of this line read "51 skipped there against 29 locally". Both figures
+predated the `verifiers` group landing in #7 and are superseded by the measured numbers
+above.)
 
 That failing run also exposed a real bug of my own, worth recording because the shape
 recurs: two tests documented as "unit-level, so the policy is checked even where

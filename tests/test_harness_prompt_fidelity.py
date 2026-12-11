@@ -29,6 +29,10 @@ from nl2vf.runtime.spec_adapter import initial_messages, openai_tools, system_pr
 
 HAS_VERIFIERS = importlib.util.find_spec("verifiers") is not None
 
+NEEDS_VF = "needs `verifiers` installed: uv sync --locked (PREFLIGHT 12.9a)"
+"""Why a test skipped. `verifiers` installs under a bare sync since #7 put it in
+`[tool.uv] default-groups`, so in CI this reason should never appear."""
+
 # Framing strings that must never reach the model from our side. The first two are the
 # built-in `bash` harness's; the rest are generic wrappers that would signal drift.
 FORBIDDEN_FRAMING = (
@@ -149,7 +153,7 @@ def test_rendered_tools_are_independent_copies(repo_root: Path) -> None:
     assert openai_tools(spec)[0]["function"]["parameters"] == spec.tools[0].json_schema
 
 
-@pytest.mark.skipif(not HAS_VERIFIERS, reason="needs the `verifiers` extra")
+@pytest.mark.skipif(not HAS_VERIFIERS, reason=NEEDS_VF)
 def test_harness_resolve_prompt_is_byte_identical(repo_root: Path) -> None:
     """End-to-end through the real ``verifiers`` harness object.
 
@@ -168,7 +172,7 @@ def test_harness_resolve_prompt_is_byte_identical(repo_root: Path) -> None:
     assert delivered == spec.system_prompt
 
 
-@pytest.mark.skipif(not HAS_VERIFIERS, reason="needs the `verifiers` extra")
+@pytest.mark.skipif(not HAS_VERIFIERS, reason=NEEDS_VF)
 def test_harness_declares_no_container_and_emits_its_own_system_prompt() -> None:
     """The two flags that make invariant 1 hold and keep the harness container-free."""
     from nl2vf.runtime.harness import Nl2vfHarness
@@ -180,7 +184,7 @@ def test_harness_declares_no_container_and_emits_its_own_system_prompt() -> None
     assert Nl2vfHarness.SUPPORTS_MCP is True
 
 
-@pytest.mark.skipif(not HAS_VERIFIERS, reason="needs the `verifiers` extra")
+@pytest.mark.skipif(not HAS_VERIFIERS, reason=NEEDS_VF)
 def test_harness_id_resolves_through_the_top_level_shim() -> None:
     """``--env.agent.harness.id nl2vf-harness`` must actually resolve."""
     from verifiers.v1.utils.loaders import harness_class
@@ -190,7 +194,7 @@ def test_harness_id_resolves_through_the_top_level_shim() -> None:
     assert harness_class("nl2vf-harness") is Nl2vfHarness
 
 
-@pytest.mark.skipif(not HAS_VERIFIERS, reason="needs the `verifiers` extra")
+@pytest.mark.skipif(not HAS_VERIFIERS, reason=NEEDS_VF)
 def test_local_tools_are_off_by_default() -> None:
     """Built-in bash/edit are undeclared tools, so they must not be on by default."""
     from nl2vf.runtime.harness import Nl2vfHarnessConfig
@@ -198,7 +202,7 @@ def test_local_tools_are_off_by_default() -> None:
     assert Nl2vfHarnessConfig(id="nl2vf-harness").local_tools is False
 
 
-@pytest.mark.skipif(not HAS_VERIFIERS, reason="needs the `verifiers` extra")
+@pytest.mark.skipif(not HAS_VERIFIERS, reason=NEEDS_VF)
 def test_the_framework_network_notice_cannot_hijack_the_prompt(repo_root: Path) -> None:
     """Enabling Tier 4 must not silently change the prompt.
 
@@ -228,7 +232,7 @@ def test_the_framework_network_notice_cannot_hijack_the_prompt(repo_root: Path) 
     assert harness.prompt_contamination(contaminated) == notice
 
 
-@pytest.mark.skipif(not HAS_VERIFIERS, reason="needs the `verifiers` extra")
+@pytest.mark.skipif(not HAS_VERIFIERS, reason=NEEDS_VF)
 def test_prompt_contamination_is_none_for_a_clean_task(repo_root: Path) -> None:
     import verifiers.v1 as vf
 
@@ -245,7 +249,7 @@ def test_prompt_contamination_is_none_for_a_clean_task(repo_root: Path) -> None:
     )
 
 
-@pytest.mark.skipif(not HAS_VERIFIERS, reason="needs the `verifiers` extra")
+@pytest.mark.skipif(not HAS_VERIFIERS, reason=NEEDS_VF)
 def test_task_prompt_override_is_opt_in(repo_root: Path) -> None:
     """An optimizer may trial a candidate prompt, but only by asking explicitly."""
     import verifiers.v1 as vf
