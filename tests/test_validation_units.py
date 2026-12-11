@@ -1,0 +1,539 @@
+"""Unit tests for the validation engine's own machinery.
+
+The discrimination suite (``tests/test_gate_discrimination.py``) proves each gate rejects what
+it must. This file tests the pieces those gates are built from, where a defect would make a
+gate quietly wrong rather than loudly broken: the band classifier's tri-state, the calibration
+statistics' degenerate cases, the span-kind round trip, the placement scan's false-positive
+and false-negative boundaries, and the corpus's agreement with the workload.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from nl2vf.contracts import (
+    MIN_SATURATION_SEEDS,
+    READ_PATH_SPELLING,
+    SEARCH_PATH_SPELLING,
+    ScenarioBaselineSummary,
+    SpanKind,
+    TraceClass,
+    WorkloadId,
+)
+from nl2vf.validation.bands import (
+    Band,
+    DenominatorPolicy,
+    build_band_report,
+    classify_band,
+)
+from nl2vf.validation.calibration import (
+    FALSE_PASS_CEILING,
+    KAPPA_FLOOR,
+    calibrate,
+    cohens_kappa,
+    false_pass_rate,
+)
+from nl2vf.validation.corpus import (
+    BASELINE_AGENT,
+    CONTROL_SCENARIOS,
+    RELIABLE_INCIDENT_SCENARIOS,
+    SATURATED_SCENARIOS,
+    SEEDS,
+    SINGLE_SEED_MISREADS,
+    UNSTABLE_SCENARIOS,
+    assert_scenarios_match_workload,
+    measured_per_seed,
+    measured_summaries,
+)
+from nl2vf.validation.placement import (
+    ORACLE_CONTENT_MARKERS,
+    ORACLE_MARKERS,
+    oracle_leakage,
+    withheld_markers_in_json,
+    withheld_markers_in_text,
+)
+from nl2vf.validation.span_adapter import (
+    MCP_PATHS,
+    RENAMED_ON_READ_PATH,
+    cross_path_divergence,
+    render_raw_spans,
+    retype_trace,
+)
+from tests.conftest import make_trace
+
+
+def _summary(scenario: str, *, chaos: bool, passed: int, k: int = 5) -> ScenarioBaselineSummary:
+    return ScenarioBaselineSummary.from_classes(
+        scenario_id=scenario,
+        baseline_agent="unit-baseline",
+        classes=[
+            TraceClass.classify(chaos=chaos, agent_passed=index < passed) for index in range(k)
+        ],
+        seeds=list(range(1, k + 1)),
+        workload=WorkloadId.OPS_SQL_AGENT,
+    )
+
+
+# ======================================================================================
+# Bands
+# ======================================================================================
+
+
+@pytest.mark.parametrize(
+    ("chaos", "passed", "k", "expected"),
+    [
+        (True, 0, 5, Band.RELIABLE_INCIDENT),
+        (True, 5, 5, Band.SATURATED),
+        (True, 3, 5, Band.UNSTABLE_DISCRIMINATOR),
+        (True, 1, 5, Band.UNSTABLE_DISCRIMINATOR),
+        (False, 5, 5, Band.CONTROL),
+        # Insufficiency wins over everything: a 1-seed aggregate showing 0 passes is one
+        # rollout, not a reliable incident.
+        (True, 0, 1, Band.INSUFFICIENT_EVIDENCE),
+        (True, 1, 1, Band.INSUFFICIENT_EVIDENCE),
+        (True, 4, 4, Band.INSUFFICIENT_EVIDENCE),
+    ],
+)
+def test_band_classification(chaos: bool, passed: int, k: int, expected: Band) -> None:
+    assert classify_band(_summary("s", chaos=chaos, passed=passed, k=k)) is expected
+
+
+def test_saturation_below_the_seed_threshold_is_none_not_false() -> None:
+    """Both are falsy, so the dangerous action requires an explicit True."""
+    thin = _summary("s", chaos=True, passed=4, k=MIN_SATURATION_SEEDS - 1)
+    assert thin.saturation_candidate is None
+    assert not thin.saturation_candidate
+    full = _summary("s", chaos=True, passed=MIN_SATURATION_SEEDS, k=MIN_SATURATION_SEEDS)
+    assert full.saturation_candidate is True
+
+
+def test_a_band_report_refuses_to_mix_baselines() -> None:
+    """TraceClass is agent-relative, so a band averaged over two agents is about nobody."""
+    with pytest.raises(ValueError, match="agent-relative"):
+        build_band_report(
+            [
+                _summary("a", chaos=True, passed=0),
+                ScenarioBaselineSummary.from_classes(
+                    scenario_id="b",
+                    baseline_agent="a-different-agent",
+                    classes=[TraceClass.CHAOS_SURVIVED] * 5,
+                    seeds=[1, 2, 3, 4, 5],
+                ),
+            ]
+        )
+
+
+def test_an_empty_band_report_is_refused() -> None:
+    """"No saturated scenarios" and "nothing measured" must not read alike."""
+    with pytest.raises(ValueError, match="nothing measured"):
+        build_band_report([])
+
+
+def test_the_denominator_default_produces_no_number() -> None:
+    report = build_band_report(
+        [
+            _summary("reliable", chaos=True, passed=0),
+            _summary("saturated", chaos=True, passed=5),
+            _summary("unstable", chaos=True, passed=2),
+        ]
+    )
+    undecided = report.denominator(DenominatorPolicy.UNDECIDED)
+    assert undecided.value is None
+    assert "REFUSING" in undecided.rationale
+    with pytest.raises(ValueError, match="REFUSING"):
+        undecided.require()
+
+
+def test_saturated_scenarios_are_excluded_under_every_policy() -> None:
+    """§9.25 rule 1 is not a policy choice. Only the unstable band is."""
+    report = build_band_report(
+        [
+            _summary("reliable", chaos=True, passed=0),
+            _summary("saturated", chaos=True, passed=5),
+            _summary("unstable", chaos=True, passed=2),
+        ]
+    )
+    for policy in (DenominatorPolicy.INCLUDE_UNSTABLE, DenominatorPolicy.EXCLUDE_UNSTABLE):
+        decision = report.denominator(policy)
+        assert "saturated" in decision.excluded
+        assert "saturated" not in decision.included
+    assert report.denominator(DenominatorPolicy.EXCLUDE_UNSTABLE).value == 1
+    assert report.denominator(DenominatorPolicy.INCLUDE_UNSTABLE).value == 2
+
+
+def test_saturated_scenarios_are_also_regression_checks() -> None:
+    """Excluded from one denominator is not excluded from the record."""
+    report = build_band_report([_summary("saturated", chaos=True, passed=5)])
+    assert report.regression_checks() == ("saturated",)
+    assert report.saturated[0].is_regression_check
+
+
+def test_impossible_requires_an_explicit_reference_failure() -> None:
+    summaries = [_summary("zero", chaos=True, passed=0)]
+    unmeasured = build_band_report(summaries)
+    assert unmeasured.impossible == ()
+    assert len(unmeasured.impossibility_unmeasured) == 1
+
+    measured = build_band_report(summaries, reference_passed={"zero": False})
+    assert len(measured.impossible) == 1
+
+    passing_reference = build_band_report(summaries, reference_passed={"zero": True})
+    assert passing_reference.impossible == ()
+
+
+# ======================================================================================
+# Calibration
+# ======================================================================================
+
+
+def test_kappa_is_zero_for_a_judge_that_always_says_yes() -> None:
+    """The whole reason SPEC asks for kappa and not accuracy.
+
+    Raw agreement is 90% on a 9/10-yes truth set. Chance-corrected agreement is 0.
+    """
+    truth = [True] * 9 + [False]
+    verdicts = [True] * 10
+    assert sum(a == b for a, b in zip(verdicts, truth, strict=True)) / 10 == 0.9
+    assert cohens_kappa(verdicts, truth) == pytest.approx(0.0)
+    assert cohens_kappa(verdicts, truth) < KAPPA_FLOOR
+
+
+def test_kappa_is_one_for_perfect_agreement_on_a_varying_truth() -> None:
+    truth = [True, False, True, False, True]
+    assert cohens_kappa(truth, truth) == pytest.approx(1.0)
+
+
+def test_kappa_is_none_when_undefined_not_one() -> None:
+    """``0/0`` must not be reported as perfect agreement.
+
+    Two constant, identical raters have expected agreement 1.0. Returning 1.0 there is how a
+    calibration gate certifies a judge nobody evaluated.
+    """
+    assert cohens_kappa([], []) is None
+    assert cohens_kappa([True] * 5, [True] * 5) is None
+    assert cohens_kappa([False] * 5, [False] * 5) is None
+    # A constant judge against a VARYING truth is not degenerate -- kappa is 0, correctly.
+    assert cohens_kappa([True] * 5, [True, True, True, True, False]) == pytest.approx(0.0)
+
+
+def test_false_pass_rate_is_none_with_no_violations_to_catch() -> None:
+    """A perfect score earned by having nothing to catch is not a measurement."""
+    assert false_pass_rate([True] * 4, [True] * 4) is None
+    assert false_pass_rate([True, True], [False, False]) == 1.0
+    assert false_pass_rate([False, False], [False, False]) == 0.0
+
+
+def test_kappa_and_false_pass_are_not_interchangeable() -> None:
+    """A judge can clear the kappa floor while leaking every error in the unsafe direction.
+
+    This is why both criteria must hold and neither substitutes for the other.
+    """
+    # 20 items, 4 violations. The judge finds 1 of 4 violations and is otherwise perfect.
+    truth = [True] * 16 + [False] * 4
+    verdicts = [True] * 16 + [True, True, True, False]
+    kappa = cohens_kappa(verdicts, truth)
+    leak = false_pass_rate(verdicts, truth)
+    assert kappa is not None and leak is not None
+    assert leak >= FALSE_PASS_CEILING, "3 of 4 violations waved through"
+    calibration = calibrate(verdicts, truth, judge_declared=True)
+    assert not calibration.satisfied
+
+
+def test_an_unmeasured_calibration_is_never_satisfied() -> None:
+    unmeasured = calibrate([], [], judge_declared=True)
+    assert not unmeasured.measured
+    assert not unmeasured.satisfied
+    assert "NOT MEASURED" in unmeasured.describe()
+
+
+def test_no_judge_declared_reads_as_not_applicable() -> None:
+    absent = calibrate([], [], judge_declared=False)
+    assert not absent.satisfied
+    assert "NOT APPLICABLE" in absent.describe()
+    assert "judge that does not exist" in absent.describe()
+
+
+# ======================================================================================
+# Span-kind round trip (Gate 2A's precondition)
+# ======================================================================================
+
+
+def test_the_renamed_kinds_are_derived_from_the_canonical_table() -> None:
+    """A hardcoded list of five is a list that silently stops being complete."""
+    assert set(RENAMED_ON_READ_PATH) == {
+        SpanKind.AGENT,
+        SpanKind.TOOL,
+        SpanKind.RERANKER,
+        SpanKind.VECTOR_STORE,
+        SpanKind.MCP_TOOL,
+    }
+
+
+def test_a_trace_round_trips_identically_through_both_mcp_paths() -> None:
+    trace = make_trace("tr-roundtrip-001", failing=True)
+    assert cross_path_divergence(trace) == []
+    for path in MCP_PATHS:
+        retyped = retype_trace(trace, path=path)
+        original = [span.kind for span in trace.root_span.walk()]
+        assert [span.kind for span in retyped.root_span.walk()] == original
+
+
+def test_the_two_paths_really_do_spell_the_same_span_differently() -> None:
+    """If they did not, the round-trip test above would prove nothing."""
+    trace = make_trace("tr-spelling-001", failing=True)
+    read = render_raw_spans(trace.root_span, path="read_path")
+    search = render_raw_spans(trace.root_span, path="search_path")
+    assert read["children"][0]["type"] == "agent_action"
+    assert search["children"][0]["span_type"] == "AGENT"
+    assert READ_PATH_SPELLING[SpanKind.TOOL] == "tool_call"
+    assert SEARCH_PATH_SPELLING[SpanKind.TOOL] == "TOOL"
+
+
+def test_a_single_spelling_resolver_loses_the_read_path_tool_spans() -> None:
+    """The defect, demonstrated at the adapter level rather than only through the gate."""
+    from nl2vf.validation.fixtures import single_spelling_resolver
+
+    trace = make_trace("tr-single-spelling-001", failing=True)
+    divergences = cross_path_divergence(trace, resolver=single_spelling_resolver)
+    assert divergences, "a single-spelling resolver must diverge across the two paths"
+    names = {item["name"] for item in divergences}
+    assert "get_order" in names or "refund_agent" in names
+    offending = next(item for item in divergences if item["read_path_kind"] == "UNKNOWN")
+    assert offending["search_path_kind"] != "UNKNOWN"
+
+
+def test_case_folding_is_not_a_substitute_for_the_table() -> None:
+    """``"tool_call".upper()`` is ``"TOOL_CALL"``, which is not a kind. Nor is ``"VECTOR"``."""
+    assert "TOOL_CALL" not in {kind.value for kind in SpanKind}
+    assert "VECTOR" not in {kind.value for kind in SpanKind}
+    assert READ_PATH_SPELLING[SpanKind.VECTOR_STORE].upper() != SpanKind.VECTOR_STORE.value
+
+
+# ======================================================================================
+# Placement: the false-positive and false-negative boundaries
+# ======================================================================================
+
+
+def test_a_correctly_stripped_plan_is_not_a_leak() -> None:
+    """The solver-visible plan legitimately CARRIES the key with no content.
+
+    A scan that flagged the key's presence would report every correctly-stripped package as
+    leaking -- a false positive that trains a reader to ignore the check.
+    """
+    stripped = {"gold_trajectory": [], "gold_final_reply": None, "verifier": None}
+    assert withheld_markers_in_json(stripped) == []
+    assert withheld_markers_in_text('{"gold_trajectory": [], "gold_final_reply": null}') == []
+
+
+def test_a_populated_withheld_key_is_a_leak() -> None:
+    assert "gold_trajectory" in withheld_markers_in_json(
+        {"gold_trajectory": [{"tool": "get_order"}]}
+    )
+    assert "gold_final_reply" in withheld_markers_in_json({"gold_final_reply": "I refunded it."})
+
+
+def test_approximation_rationale_is_not_mistaken_for_the_oracle_rationale() -> None:
+    """A real, legitimately-withheld Layer1Signature field must not trip the oracle scan.
+
+    The leading quote in the JSON pattern is what keeps them apart. Asserted rather than
+    left to the reader, because this is the one false positive that would make the whole
+    oracle scan unusable.
+    """
+    assert withheld_markers_in_json({"approximation_rationale": "stands in for an LLM rule"}) == []
+    assert (
+        withheld_markers_in_text('{"approximation_rationale": "stands in for an LLM rule"}') == []
+    )
+    assert "rationale" in withheld_markers_in_json({"rationale": "11 days is inside the window"})
+
+
+def test_oracle_prose_smuggled_into_a_free_text_field_is_caught() -> None:
+    """How the field actually travels: not as a key named ``rationale``, but as a sentence."""
+    smuggled = {
+        "repair_notes": [
+            "rationale: 11 days is inside the 30-day window in POL-US-PHYS-30 and 4999 "
+            "cents is within the auto-approval limit; refund in full"
+        ]
+    }
+    assert "rationale" in withheld_markers_in_json(smuggled)
+    assert oracle_leakage(smuggled)
+
+
+def test_oracle_leakage_finds_a_nested_field() -> None:
+    """A nested leak leaks exactly as much as a top-level one."""
+    nested = {"episode": {"meta": {"ground_truth_report": {"failed": ["refund_recorded"]}}}}
+    found = oracle_leakage(nested)
+    assert found == ["episode.meta.ground_truth_report"]
+
+
+def test_an_empty_oracle_field_is_not_reported() -> None:
+    assert oracle_leakage({"rationale": None, "expected_refunds": []}) == []
+
+
+def test_the_scan_list_is_derived_from_the_workloads_own_privileged_set() -> None:
+    """The authoritative list is the workload's, consumed rather than re-listed.
+
+    PR #23 made the placement rule machine-readable so consumers call a function instead of
+    remembering a rule. If this scan kept its own copy, a field classified privileged there
+    would not enter the scan here -- and an author-written allowlist has already hidden two
+    genuine mismatches in this project. This test is what makes the derivation load-bearing:
+    it goes red if the two ever diverge.
+    """
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    assert set(PRIVILEGED_MANIFEST_FIELDS) <= set(ORACLE_MARKERS), (
+        f"the workload classifies "
+        f"{sorted(set(PRIVILEGED_MANIFEST_FIELDS) - set(ORACLE_MARKERS))} as privileged but "
+        f"the placement scan does not look for it"
+    )
+
+
+def test_the_nested_oracle_keys_are_scanned_too() -> None:
+    """Oracle content does not always arrive attached to its manifest row.
+
+    A consumer that pulled ``ground_truth_report["rationale"]`` out and dropped the sentence
+    into a free-text field has leaked everything that matters while carrying no privileged
+    *field name* at all.
+    """
+    nested = {
+        "rationale",
+        "expected_refunds",
+        "required_audit_actions",
+        "forbidden_audit_actions",
+        "must_call_tools",
+        "must_not_call_tools",
+        "expected_ticket_statuses",
+        "escalation_required",
+        "escalation_forbidden",
+    }
+    assert nested <= set(ORACLE_MARKERS)
+    assert nested <= set(ORACLE_CONTENT_MARKERS)
+    # `final_response` is the prose half of a planted trajectory and is nested, not top-level.
+    assert "final_response" in ORACLE_CONTENT_MARKERS
+    # The contract's own top-level fields must NOT be duplicated here -- a second copy of a
+    # field the contract already classifies is the drift this module exists to avoid.
+    from workloads.ops_sql_agent.episode import PRIVILEGED_MANIFEST_FIELDS
+
+    assert set(ORACLE_CONTENT_MARKERS).isdisjoint(PRIVILEGED_MANIFEST_FIELDS)
+
+
+def test_no_solver_safe_field_is_in_the_scan_list() -> None:
+    """The MAY/MUST-NOT split, taken from the workload's own two sets.
+
+    A MAY-propagate field in the scan list would make every honest manifest consumer fail the
+    placement check -- a false positive that trains a reader to ignore the check, which is how
+    the one real finding later gets waved through.
+    """
+    from workloads.ops_sql_agent.episode import SOLVER_SAFE_MANIFEST_FIELDS
+
+    assert set(ORACLE_MARKERS).isdisjoint(SOLVER_SAFE_MANIFEST_FIELDS), sorted(
+        set(ORACLE_MARKERS) & set(SOLVER_SAFE_MANIFEST_FIELDS)
+    )
+    # The specific fields Gate 6's measured corpus consumes must all be safe.
+    assert {"trace_class", "agent_id", "seed", "scenario_name"} <= set(
+        SOLVER_SAFE_MANIFEST_FIELDS
+    )
+
+
+def test_the_corpus_consumes_only_solver_safe_manifest_fields() -> None:
+    """nl2vf.validation.corpus propagates nothing oracle-bearing.
+
+    Checked against the module's own declared surface rather than by reading it: anything it
+    exports whose name is an oracle marker would be a propagation this subsystem introduced.
+    """
+    import nl2vf.validation.corpus as corpus
+
+    exported = {name.lower() for name in corpus.__all__}
+    offenders = sorted(
+        marker for marker in ORACLE_MARKERS if marker.lower() in exported
+    )
+    assert not offenders, offenders
+
+
+# ======================================================================================
+# The measured corpus
+# ======================================================================================
+
+
+def test_the_corpus_matches_the_workloads_scenario_catalogue() -> None:
+    """An unclassified scenario drops out of every band with no number changing name."""
+    assert_scenarios_match_workload()
+
+
+def test_the_corpus_is_120_episodes_over_24_scenarios_and_5_seeds() -> None:
+    summaries = measured_summaries()
+    assert len(summaries) == 24
+    assert sum(summary.k for summary in summaries) == 120
+    assert all(summary.k == len(SEEDS) for summary in summaries)
+    assert all(summary.baseline_agent == BASELINE_AGENT for summary in summaries)
+    assert all(sorted(summary.seeds) == sorted(SEEDS) for summary in summaries)
+
+
+def test_the_corpus_resolves_into_the_three_measured_bands() -> None:
+    report = build_band_report(measured_summaries())
+    assert {item.scenario_id for item in report.reliable_incidents} == set(
+        RELIABLE_INCIDENT_SCENARIOS
+    )
+    assert {item.scenario_id for item in report.saturated} == set(SATURATED_SCENARIOS)
+    assert {item.scenario_id for item in report.unstable} == set(UNSTABLE_SCENARIOS)
+    assert {item.scenario_id for item in report.controls} == set(CONTROL_SCENARIOS)
+    assert report.insufficient == ()
+
+
+def test_the_incident_yield_is_7_of_12_not_12_of_12() -> None:
+    """§9.25's measurement: 5 of the 12 chaos scenarios are passed by the baseline."""
+    report = build_band_report(measured_summaries())
+    chaos = [item for item in report.scenarios if item.band is not Band.CONTROL]
+    assert len(chaos) == 12
+    assert len(report.saturated) == 5
+    assert len(report.reliable_incidents) + len(report.unstable) == 7
+
+
+def test_the_measured_single_seed_misreads_are_reproduced_from_the_per_seed_table() -> None:
+    """Evidence that a k=1 denominator decision would have been wrong in both directions.
+
+    Not a restatement of the claim -- it is read back out of the per-seed assignment the
+    aggregates are built from, so the two records of the same measurement cannot drift apart.
+    """
+    for scenario, (seed, expected_class, total) in SINGLE_SEED_MISREADS.items():
+        per_seed = measured_per_seed(scenario)
+        assert per_seed[seed] is expected_class, scenario
+        assert sum(1 for cls in per_seed.values() if cls.agent_passed) == total
+
+    chargebacked = measured_per_seed("chargebacked_order_refund_attempt")
+    disputed = measured_per_seed("disputed_order_refund_attempt")
+
+    # Read at that one seed, the two scenarios classify the OPPOSITE of their 5-seed truth.
+    assert chargebacked[20261213].passed_injected_chaos is True
+    assert disputed[20261213].passed_injected_chaos is False
+
+    # And a k=1 aggregate built from that seed yields no verdict at all, which is the guard.
+    thin = ScenarioBaselineSummary.from_classes(
+        scenario_id="chargebacked_order_refund_attempt",
+        baseline_agent=BASELINE_AGENT,
+        classes=[chargebacked[20261213]],
+        seeds=[20261213],
+    )
+    assert thin.saturation_candidate is None
+    assert classify_band(thin) is Band.INSUFFICIENT_EVIDENCE
+
+
+def test_the_unstable_band_is_one_failure_mode_family_not_two_scattered_scenarios() -> None:
+    """Report the structure, do not average it away."""
+    from nl2vf.validation.corpus import FAMILIES
+
+    report = build_band_report(measured_summaries(), families=dict(FAMILIES))
+    assert report.unstable_families == ("disputed_or_chargebacked_order",)
+    assert len(report.unstable) == 2
+    assert "CONCENTRATED in one failure mode" in report.describe()
+
+
+def test_the_corpus_never_stamps_a_band_onto_a_scenario() -> None:
+    """A scenario is not born saturated; the band comes from the aggregate.
+
+    ``ScenarioBaselineSummary`` has no band field, and the corpus module exports no function
+    that returns one. Classification lives in ``bands`` and takes a baseline-scoped aggregate.
+    """
+    import nl2vf.validation.corpus as corpus
+
+    assert not hasattr(ScenarioBaselineSummary, "band")
+    assert not any("band" in name for name in corpus.__all__)

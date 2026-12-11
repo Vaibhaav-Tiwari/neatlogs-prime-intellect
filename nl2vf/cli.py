@@ -259,11 +259,249 @@ def validate(
     report_out: Annotated[
         Path | None, typer.Option("--report-out", help="Write the GateReport JSONL bundle here.")
     ] = None,
+    bundle: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--bundle",
+            "-b",
+            help=(
+                "Incident bundle JSON for a taskset; repeatable, matched by incident_id. "
+                "REQUIRED for Gate 2A (production Detection parity needs the source traces, "
+                "which live in the bundle, not in the compiled package) and for the repair "
+                "loop (there is nothing to recompile from without it). Omit and both are "
+                "reported as not-measured rather than passed."
+            ),
+        ),
+    ] = None,
+    holdout_lock: Annotated[
+        Path,
+        typer.Option(
+            "--holdout-lock",
+            help=(
+                "Holdout lock enforced before any trace id is read. Fails closed when absent "
+                "(SPEC.md §3 invariant 2) -- that is intended, not a bug."
+            ),
+        ),
+    ] = DEFAULT_HOLDOUT_LOCK_PATH,
+    harness_spec: Annotated[
+        Path,
+        typer.Option(
+            "--harness-spec",
+            help=(
+                "The shared harness artifact (invariant 1). Gate 1 digests it and refuses a "
+                "package whose recorded harness_spec_digest no longer matches -- a stale "
+                "provenance claim is worse than an absent one."
+            ),
+        ),
+    ] = DEFAULT_HARNESS_SPEC_PATH,
+    grading: Annotated[
+        str,
+        typer.Option(
+            "--grading",
+            help=(
+                "Grading placement to record: 'shared_workspace' (ScoringConfig(mode='shared'); "
+                "anti-gaslighting intact, anti-tampering NOT enforced) or 'isolated_container' "
+                "(needs a backend with SUPPORTS_TASK_IMAGES, which none here has). Whichever "
+                "runs is recorded in every GateReport; never inferred."
+            ),
+        ),
+    ] = "shared_workspace",
+    harness_grants_shell: Annotated[
+        bool,
+        typer.Option(
+            "--harness-grants-shell/--no-harness-grants-shell",
+            help=(
+                "Whether the solver's tool surface grants shell or arbitrary file access. When "
+                "true under shared grading, a Layer 2 pass is NOT evidence of a real fix and "
+                "Gate 2B says so."
+            ),
+        ),
+    ] = False,
+    denominator: Annotated[
+        str,
+        typer.Option(
+            "--denominator",
+            help=(
+                "What to do with Gate 6's UNSTABLE band when computing the Incident Fix Rate "
+                "denominator: 'undecided' (default -- refuses to emit a denominator at all, "
+                "because the choice is a methodology decision reserved for the human, "
+                "SPEC.md §9.25), 'include_unstable', or 'exclude_unstable'. Whichever is "
+                "chosen is recorded alongside every number it produces."
+            ),
+        ),
+    ] = "undecided",
+    measured_corpus: Annotated[
+        bool,
+        typer.Option(
+            "--measured-corpus/--no-measured-corpus",
+            help=(
+                "Feed Gate 6 the measured k=5 Workload 1 baseline aggregates "
+                "(24 scenarios x 5 seeds, claude-haiku-4-5). Without them Gate 6 reports that "
+                "its band verdict was not measured; saturation is never decided from the "
+                "per-task rollouts."
+            ),
+        ),
+    ] = True,
+    funnel_out: Annotated[
+        Path | None,
+        typer.Option(
+            "--funnel-out", help="Write the gate-survival funnel markdown here (§6 chart 3)."
+        ),
+    ] = None,
 ) -> None:
-    """Run the 6-gate validation and fuzzing gauntlet. Gate thresholds are never relaxed."""
-    raise _not_implemented(
-        "Agent 4", "§5 Subsystem E (6-Gate Compiler Validation & Fuzzing Engine)"
+    """Run the 6-gate validation and fuzzing gauntlet. Gate thresholds are never relaxed.
+
+    SPEC.md §7 rule 4 is unconditional: no option here relaxes a criterion. There is
+    deliberately no ``--lenient``, no threshold override and no way to drop an adversary. A
+    task that will not pass gets a compiler fix (which this subsystem reports, not owns) or a
+    written entry in the uncompilable taxonomy.
+    """
+    import json as _json
+
+    from nl2vf.compiler.plan import GradingProfile
+    from nl2vf.contracts import GateStatus, IncidentBundle
+    from nl2vf.validation import (
+        DenominatorPolicy,
+        GauntletConfig,
+        render_funnel_markdown,
+        repair_and_validate,
+        validate_package,
     )
+    from nl2vf.validation.corpus import FAMILIES, measured_summaries
+    from nl2vf.validation.funnel import build_funnel
+
+    try:
+        profile = GradingProfile(grading)
+    except ValueError:
+        raise typer.BadParameter(
+            f"unknown grading profile {grading!r}; expected one of "
+            f"{[member.value for member in GradingProfile]}",
+            param_hint="--grading",
+        ) from None
+    try:
+        policy = DenominatorPolicy(denominator)
+    except ValueError:
+        raise typer.BadParameter(
+            f"unknown denominator policy {denominator!r}; expected one of "
+            f"{[member.value for member in DenominatorPolicy]}",
+            param_hint="--denominator",
+        ) from None
+
+    bundles = {}
+    for path in bundle or []:
+        parsed = IncidentBundle.model_validate_json(path.read_text(encoding="utf-8"))
+        bundles[parsed.incident_id] = parsed
+
+    config = GauntletConfig(
+        gates=tuple(gate) if gate else tuple(GateId),
+        max_attempts=max_attempts,
+        rollouts=rollouts,
+        profile=profile,
+        denominator_policy=policy,
+        harness_grants_shell=harness_grants_shell,
+        harness_spec_path=harness_spec,
+        holdout_lock_path=holdout_lock,
+        research_log=research_log,
+        taxonomy=taxonomy,
+        summaries=measured_summaries() if measured_corpus else (),
+        families=dict(FAMILIES) if measured_corpus else {},
+    )
+
+    all_reports = []
+    all_uncompilable = []
+    packages: list[str] = []
+    notes: list[str] = []
+    saturated: list[str] = []
+    checks: list[str] = []
+    denominator_value: int | None = None
+
+    for target in taskset:
+        matched = _matching_bundle(target, bundles)
+        if matched is not None and max_attempts > 1:
+            result = repair_and_validate(matched, config=config, out_dir=target.parent)
+        else:
+            result = validate_package(target, config=config, bundle=matched)
+        all_reports.extend(result.reports)
+        all_uncompilable.extend(result.uncompilable)
+        packages.extend(result.packages)
+        notes.extend(result.notes)
+        saturated = result.saturated_bucket or saturated
+        checks = result.regression_checks or checks
+        denominator_value = result.incident_fix_rate_denominator
+        for report in result.reports:
+            marker = {
+                GateStatus.PASSED: "PASS",
+                GateStatus.FAILED: "FAIL",
+                GateStatus.ERRORED: "ERROR",
+                GateStatus.SKIPPED: "SKIP",
+            }[report.status]
+            typer.echo(f"[{marker}] gate {report.gate.value} {report.task_id}: {report.reason}")
+
+    funnel = build_funnel(
+        all_reports,
+        packages=packages,
+        selected_gates=config.gates,
+        uncompilable=all_uncompilable,
+        saturated_bucket=saturated,
+        regression_checks=checks,
+        denominator_policy=config.denominator_policy.value,
+        incident_fix_rate_denominator=denominator_value,
+        notes=notes,
+    )
+
+    if report_out is not None:
+        report_out.parent.mkdir(parents=True, exist_ok=True)
+        with report_out.open("w", encoding="utf-8") as handle:
+            for report in all_reports:
+                handle.write(_json.dumps(report.model_dump(mode="json"), sort_keys=True) + "\n")
+    if funnel_out is not None:
+        funnel_out.parent.mkdir(parents=True, exist_ok=True)
+        funnel_out.write_text(render_funnel_markdown(funnel), encoding="utf-8")
+
+    typer.echo(
+        _json.dumps(
+            {
+                "tasks": funnel.tasks_total,
+                "passing_all_blocking_gates": funnel.tasks_passing_all_blocking_gates,
+                "passing_all_selected_gates": funnel.tasks_passing_all_selected_gates,
+                "uncompilable": funnel.tasks_uncompilable,
+                "failed": sum(row.failed_after_repair for row in funnel.rows),
+                "errored": sum(row.errored for row in funnel.rows),
+                "incident_fix_rate_denominator": funnel.incident_fix_rate_denominator,
+                "denominator_policy": funnel.denominator_policy,
+            },
+            sort_keys=True,
+        )
+    )
+
+    if not all_reports:
+        # Nothing ran. Exit non-zero so an empty run cannot read as a clean one -- this
+        # project has already shipped an `audit` command that exited 0 on an empty directory.
+        raise typer.Exit(code=2)
+    if any(
+        report.status in (GateStatus.FAILED, GateStatus.ERRORED) for report in all_reports
+    ):
+        raise typer.Exit(code=1)
+
+
+def _matching_bundle(taskset: Path, bundles: dict[str, object]) -> object | None:
+    """The incident bundle for a taskset directory, matched by incident id.
+
+    Matched through the manifest rather than by filename: a package directory can be renamed,
+    and silently pairing a taskset with the wrong incident's traces would make Gate 2A measure
+    Detection parity against the wrong production labels.
+    """
+    if not bundles:
+        return None
+    import json as _json
+
+    for candidate in (taskset, *sorted(p for p in taskset.iterdir() if p.is_dir())):
+        manifest = candidate / "nl2vf_manifest.json"
+        if manifest.is_file():
+            incident_id = _json.loads(manifest.read_text(encoding="utf-8")).get("incident_id")
+            if incident_id in bundles:
+                return bundles[incident_id]
+    return None
 
 
 @app.command()

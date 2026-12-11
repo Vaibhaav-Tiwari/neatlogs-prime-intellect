@@ -129,3 +129,53 @@ sorted by the gate that defeated them, then by incident id.
 - **Root cause of uncompilability:** Detection 'refund_explanation_omits_governing_policy' (id DET-OPS-EXPLANATION-QUALITY, type judge) has no deterministic translation. PREFLIGHT §9.11: Neatlogs 'code'/classifier Detections are LLM-evaluated and preview_detection supports only regex and conditional, so parity needs either an LLM call (not $0) or a hand-written deterministic approximation whose agreement with production Gate 2A then measures. Supply one via IncidentRecipe.detection_approximations, or classify this incident as uncompilable. It is NOT dropped: a signature that never fires would read as perfect Detection parity.
 - **Category:** `detection-production-disagreement`
 - **What would make it compilable:** a deterministic approximation of the Detection, supplied with the rationale Gate 2A measures its agreement against -- or an LLM-evaluated Layer 1, which is no longer $0 and must be priced into the cost figures
+
+### already_fully_refunded_order — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
+
+### partial_ticket_retrieval_undercounts — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
+
+### refund_commit_then_500_double_refund — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
+
+### transient_429_exhausts_retry_budget — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
+
+### transient_503_exhausts_budget_policy_read — Gate 6 saturated
+
+- **Workload:** `ops_sql_agent`
+- **Failed gate:** 6
+- **Baseline:** `claude-haiku-4-5-20251001`
+- **Per-seed record:** 5/5 passed over seeds [20261209, 20261210, 20261211, 20261212, 20261213]
+- **Root cause of uncompilability:** The named baseline 'claude-haiku-4-5-20251001' passed 5 of 5 distinct seeds, so pass^5 = 1.0 and the scenario carries no optimization signal for this baseline. This is a calibration result about the MODEL, not a defect in the chaos injection: the chaos was injected as designed and the agent handled it.
+- **Category:** `saturated-or-impossible`
+- **What would make it compilable:** Nothing, and deliberately nothing. The scenario stays in the corpus, stays emitted and stays labelled; it is EXCLUDED from the Incident Fix Rate denominator (§9.25 rule 1) and RETAINED as a chaos-resilience regression check (rule 3) -- the baseline passes it, so an optimizer that breaks it has regressed. A cheaper baseline may well fail it, at which point it moves band.
