@@ -19,7 +19,6 @@ from nl2vf.contracts import (
     SpanKind,
     TraceClass,
     WorkloadId,
-    derive_scenario_id,
     scenario_id_violation,
 )
 from nl2vf.validation.bands import (
@@ -64,15 +63,21 @@ from nl2vf.validation.span_adapter import (
     render_raw_spans,
     retype_trace,
 )
+from tests.bench_fixtures import scn
 from tests.conftest import make_trace
 
 
 def _sid(scenario_name: str) -> str:
-    """The opaque join key. Derived through contracts, never hand-written -- see
-    `test_a_divergent_but_well_formed_derivation_joins_to_nothing` for why."""
-    return derive_scenario_id(
-        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario_name
-    )
+    """The opaque join key, via **bench's** helper rather than a second local one.
+
+    `tests/bench_fixtures.scn()` is the convention #24 landed, and both halves of the Gate 6
+    join must derive identically or it returns nothing while each side looks correct. Using
+    bench's helper here is the cheapest way to make that true in the tests; for the
+    production fixture module see
+    `test_my_fixture_ids_are_byte_identical_to_benchs` -- `nl2vf/validation/fixtures.py`
+    ships in the wheel and `tests/` does not, so it cannot import this.
+    """
+    return scn(scenario_name)
 
 
 def _names(*scenario_names: str) -> dict[str, str]:
@@ -824,3 +829,61 @@ def test_human_facing_text_still_names_the_scenario_readably() -> None:
     assert "chargebacked_order_refund_attempt 1/5" in described
     assert "disputed_order_refund_attempt 3/5" in described
     assert "scn_" not in described, "human text must not fall back to opaque ids here"
+
+
+def test_my_fixture_ids_are_byte_identical_to_benchs() -> None:
+    """The two halves of the Gate 6 join must derive the SAME id. Enforced, not assumed.
+
+    #24 landed `tests/bench_fixtures.scn()` as the convention and the instruction was to call
+    it rather than keep a second helper. For the *tests* that is what `_sid` now does. For
+    `nl2vf/validation/fixtures.py` it is not possible: that module ships in the wheel
+    (`packages = ["nl2vf", "workloads", "bench"]`) and `tests/` does not, so importing
+    `tests.bench_fixtures` there would break every installed package.
+
+    So the shared-helper guarantee is replaced by a **stronger** one: this asserts the ids are
+    byte-identical, which would catch a divergence even if one side's wrapper changed its
+    default workload. "Both call the same function" is a proxy for "both produce the same
+    key"; this checks the thing itself.
+
+    Why it matters that this is a test and not a comment: if the two halves disagree, Gate 6
+    finds no aggregate, reports SKIPPED, and *both sides still look individually correct* --
+    the quietest possible failure, and the one the opaque id was introduced to prevent.
+    """
+    from nl2vf.validation.fixtures import _fixture_id
+
+    names = [
+        # the synthetic fixture scenarios
+        "fixture_saturated",
+        "fixture_reliable",
+        "fixture_impossible",
+        # and real corpus scenarios, which must agree too
+        "chargebacked_order_refund_attempt",
+        "disputed_order_refund_attempt",
+        "refund_window_boundary_day_31",
+        "already_fully_refunded_order",
+    ]
+    for name in names:
+        assert _fixture_id(name) == scn(name), name
+        assert scenario_id_for(name) == scn(name), name
+
+
+def test_the_synthetic_fixture_workload_matches_benchs_default() -> None:
+    """Synthetic fixtures are namespaced under OPS_SQL_AGENT on both halves.
+
+    `derive_scenario_id` is keyed on (workload, scenario_name), so the workload is half the
+    key. If my half used ORGANIC_CODE_AGENT for a synthetic scenario and bench used
+    OPS_SQL_AGENT, every id would differ and the join would return nothing -- in tests only,
+    which is the worst place for a disagreement to hide.
+    """
+    import inspect
+
+    from nl2vf.contracts import WorkloadId, derive_scenario_id
+
+    # bench's declared default, read off the signature rather than assumed.
+    default = inspect.signature(scn).parameters["workload"].default
+    assert default is WorkloadId.OPS_SQL_AGENT
+
+    # and mine derives under the same one.
+    assert scn("fixture_saturated") == derive_scenario_id(
+        workload=WorkloadId.OPS_SQL_AGENT, scenario_name="fixture_saturated"
+    )

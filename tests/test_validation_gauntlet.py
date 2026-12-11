@@ -839,3 +839,112 @@ def test_the_real_run_reports_the_population_rate_on_the_result(tmp_path: Path, 
     assert result.control_replay_population_rate == 1.0
     assert any("population criterion" in note for note in result.notes)
     assert any("scored exactly 1.0" in note for note in result.notes)
+
+
+# ======================================================================================
+# Gate 6's join key: the carrier #36 adds, and what a NULL one must mean
+# ======================================================================================
+
+
+def test_a_task_with_no_carrier_yields_no_join_key(tmp_path: Path) -> None:
+    """Today `TaskPlan` has no `scenario_id` at all, so the resolution must be None.
+
+    Read with `getattr`, so this holds both before and after Agent 3's #36 lands. The two
+    PRs have to meet exactly at this line and neither can see the other.
+    """
+    from nl2vf.validation import load_package
+    from nl2vf.validation.gauntlet import scenario_id_for_task
+
+    package = load_package(PACKAGE_DIR, lock_path=FIXTURE_LOCK)
+    task = package.incidents()[0]
+    assert not hasattr(task.plan, "scenario_id"), (
+        "once #36 lands this assertion flips -- and the NEXT one is what keeps the behaviour "
+        "correct either way"
+    )
+    assert scenario_id_for_task(task) is None
+
+
+def test_a_null_carrier_stays_inert_rather_than_mis_joining() -> None:
+    """#36 commits plans with `scenario_id: null` until the corpus is re-extracted.
+
+    The only safe reading of null is "no join key". Falling back to the task id, or to the
+    first aggregate, would produce a confident band verdict about a scenario nobody matched
+    -- the silent mis-join the opaque id exists to prevent.
+    """
+    from nl2vf.validation.gauntlet import scenario_id_for_task
+
+    class PlanWithNullCarrier:
+        task_id = "t"
+        scenario_id = None
+
+    class Task:
+        task_id = "t"
+        plan = PlanWithNullCarrier()
+
+    assert scenario_id_for_task(Task()) is None  # type: ignore[arg-type]
+
+
+def test_a_populated_carrier_is_used_as_the_join_key() -> None:
+    """And once the corpus is re-extracted, the carrier is picked up with no change here."""
+    from nl2vf.validation.corpus import scenario_id_for
+    from nl2vf.validation.gauntlet import scenario_id_for_task
+
+    derived = scenario_id_for("disputed_order_refund_attempt")
+
+    class PlanWithCarrier:
+        scenario_id = derived
+
+    class Task:
+        task_id = "t"
+        plan = PlanWithCarrier()
+
+    assert scenario_id_for_task(Task()) == derived  # type: ignore[arg-type]
+
+
+def test_an_explicit_override_beats_the_carrier() -> None:
+    """So a task whose plan predates the carrier can still be mapped by a caller."""
+    from nl2vf.validation.corpus import scenario_id_for
+    from nl2vf.validation.gauntlet import scenario_id_for_task
+
+    class PlanWithCarrier:
+        scenario_id = scenario_id_for("disputed_order_refund_attempt")
+
+    class Task:
+        task_id = "t"
+        plan = PlanWithCarrier()
+
+    override = scenario_id_for("chargebacked_order_refund_attempt")
+    assert scenario_id_for_task(Task(), {"t": override}) == override  # type: ignore[arg-type]
+
+
+def test_gate6_reads_inert_on_the_committed_package(tmp_path: Path, bundle) -> None:
+    """End to end: SKIPPED, scenario_matched=0.0, and nothing written to the taxonomy.
+
+    This is the state #36 expects of Gate 6 while the corpus is un-extracted, asserted on the
+    real package rather than described.
+    """
+    from nl2vf.contracts import GateId
+    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
+
+    taxonomy = tmp_path / "taxonomy.md"
+    result = validate_package(
+        PACKAGE_DIR,
+        config=_config(
+            tmp_path,
+            taxonomy=taxonomy,
+            summaries=measured_summaries(),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
+        ),
+        bundle=bundle,
+    )
+    gate6 = [r for r in result.reports if r.gate is GateId.G6_SIGNAL_BAND]
+    assert gate6
+    for report in gate6:
+        assert report.status is GateStatus.SKIPPED, report.reason
+        assert report.measurements["scenario_matched"] == 0.0
+        assert "NOT MEASURED for this task" in report.reason
+    # The corpus-level saturated bucket is still recorded -- inert for the TASK is not inert
+    # for the §9.25 record.
+    assert taxonomy.exists()
+    assert "Gate 6 saturated" in taxonomy.read_text(encoding="utf-8")

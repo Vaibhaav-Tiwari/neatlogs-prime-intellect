@@ -28,7 +28,7 @@ module-level constants with the SPEC quote attached rather than parameters.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -72,6 +72,7 @@ from nl2vf.validation.package import CompiledPackage, LoadedTask, load_package
 __all__ = [
     "BLOCKING_GATES",
     "control_replay_population_rate",
+    "scenario_id_for_task",
     "GauntletConfig",
     "GauntletResult",
     "repair_and_validate",
@@ -305,7 +306,7 @@ def _run_one_gate(
                 families=dict(config.families),
                 reference_passed=dict(config.reference_passed),
                 names=dict(config.scenario_names),
-                scenario_id=config.scenario_for_task.get(task.task_id),
+                scenario_id=scenario_id_for_task(task, config.scenario_for_task),
                 rollouts=config.rollouts,
                 lock=lock,
             )
@@ -390,6 +391,42 @@ def validate_package(
         "the repair loop'."
     )
     return result
+
+
+def scenario_id_for_task(
+    task: LoadedTask, overrides: Mapping[str, str] | None = None
+) -> str | None:
+    """The opaque Gate 6 join key for one task, or ``None`` when there is none.
+
+    Precedence, and each step exists for a reason:
+
+    1. an explicit ``overrides`` entry, so a caller can map a task whose plan predates the
+       carrier;
+    2. ``TaskPlan.scenario_id`` -- the carrier Agent 3's #36 adds. Read with ``getattr`` so
+       this works **both before and after** #36 lands: today the attribute is absent and this
+       yields ``None``, and the day it exists this picks it up with no change here. The two
+       PRs therefore meet without a follow-up, which matters because they have to meet
+       exactly at this line and neither can see the other;
+    3. otherwise ``None``.
+
+    **A ``None`` carrier must stay inert.** #36 commits plans with ``scenario_id: null``
+    until the corpus is re-extracted, and the only safe reading of that is "no join key", not
+    "join to whatever is first". Gate 6 reports ``SKIPPED`` with ``scenario_matched=0.0`` and
+    no band verdict -- the criterion was not measured for this task, which is a different
+    claim from passing it. Inventing a key here, or falling back to the task id, would
+    produce a confident band verdict about a scenario nobody matched: exactly the silent
+    mis-join the opaque id was introduced to prevent.
+
+    Deliberately does **not** derive an id from the scenario name either. The gauntlet does
+    not know the task-to-scenario mapping -- the extractor does -- and guessing it here would
+    be a second derivation with no provenance.
+    """
+    if overrides:
+        explicit = overrides.get(task.task_id)
+        if explicit:
+            return explicit
+    carried = getattr(task.plan, "scenario_id", None)
+    return carried or None
 
 
 def control_replay_population_rate(
