@@ -123,12 +123,25 @@ def test_the_verifiers_constraint_is_identical_in_its_two_declarations() -> None
 def test_no_repo_wide_source_override_pins_a_dependency_to_a_commit() -> None:
     """``[tool.uv.sources]`` changes resolution for every agent, so it needs a decision.
 
-    A git source here held the whole repository at ``0.5.1.dev4`` -- a PRERELEASE behind the
-    released ``0.5.1`` -- as a side effect of one branch's declaration. Two separate problems:
+    A git source here held the whole repository at ``0.5.1.dev4`` as a side effect of one
+    branch's declaration.
+
+    **Correction to an earlier version of this docstring, which had the version relationship
+    wrong.** It claimed ``0.5.1.dev4`` was "a prerelease BEHIND the released 0.5.1". It is
+    not: the two **diverge** from ``v0.5.0`` -- the dev build is +4 unreleased commits, the
+    release is +1 -- so the pinned build contained *more* code than ships, not less. All 21
+    deltas are attributed: 19 dev-only Prime/ACP features and 2 from the release dropping
+    ``orjson``. Recorded here because the claim was wrong in the direction that sounds
+    reassuring, and a false rationale in a docstring survives review by reading as
+    explanation -- the same way the ``returns`` and ``transient`` docstrings in this project
+    argued for the bugs they were defending.
+
+    The decision stands, for the reasons that actually apply rather than the one first given:
     the compiled tasksets are meant to be installable packages, so validating them against a
     build nobody can install makes "it passes vf-validate" a claim about the wrong artifact;
     and a repo-wide override arriving as a consequence of someone's branch is the wrong
-    mechanism whichever version wins.
+    mechanism whichever version wins. PREFLIGHT §3 was re-verified against the release and
+    nothing moved, so this is hygiene rather than behaviour.
 
     Dropping the source was also not sufficient on its own: ``uv lock`` is conservative and
     retained the already-locked prerelease, now sourced from the registry instead of git, so

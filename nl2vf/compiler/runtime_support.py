@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import verifiers.v1 as vf
-from pydantic import Field
+from pydantic import ConfigDict, Field, model_validator
 
 from nl2vf.compiler.engine import ENGINE_MODULES, engine_digest
 from nl2vf.compiler.faults import FaultReplayer
@@ -431,8 +431,56 @@ class HermeticWorldToolset(vf.Toolset[NL2VFToolsetConfig, NL2VFState]):
 # --------------------------------------------------------------------------------------
 
 
+#: Field names that must never reach solver-visible task data, whatever their value.
+#:
+#: The Workload 1 episode manifest's privileged set, plus ``scenario_name``. That manifest
+#: publishes a machine-readable ``privileged`` marker and a ``solver_safe_row()`` helper --
+#: but as its own author noted, **the marker is advisory metadata, not a boundary**: nothing
+#: forces a consumer to call the helper. This constant plus ``extra="forbid"`` below is the
+#: boundary, on the consuming side, where it cannot be forgotten.
+#:
+#: ``scenario_name`` is here even though the manifest classifies it propagate-SAFE, and the
+#: classification is right for its own consumer: the extractor needs it for pairing and
+#: stratification. "Safe to propagate" conflates two questions, though, and the second one is
+#: this model's: safe for the EXTRACTOR, and safe for the SOLVER. A name like
+#: ``refund_window_boundary_day_31`` states the failure mode outright, so it may reach the
+#: compiler and must not reach a prompt, a ``task_view`` path, or here.
+#:
+#: ``trajectory`` is the most dangerous of the rest and for a different reason from the
+#: oracle fields: for a PASSING trace it is a worked solution -- every tool call with its
+#: arguments plus a prose ``final_response``. Every incident task here is paired with a
+#: control by construction, so a leaked control trajectory would make the incident solvable
+#: by transcription. That is not "the judge learns the answer", it is "the solver is handed
+#: the answer".
+SOLVER_UNSAFE_FIELDS: frozenset[str] = frozenset(
+    {
+        "expected_post_episode_state",
+        "actual_post_episode_state",
+        "ground_truth_report",
+        "trajectory",
+        "scenario_intent",
+        "scenario_name",
+        "expected_failure",
+        "chaos_fired",
+        "rationale",
+        "expected_refunds",
+        "required_audit_actions",
+        "forbidden_audit_actions",
+        "must_call_tools",
+        "must_not_call_tools",
+        "expected_ticket_statuses",
+        "escalation_required",
+        "escalation_forbidden",
+        "layer2_assertions",
+        "gold_trajectory",
+        "gold_final_reply",
+        "holds_when",
+    }
+)
+
+
 class IncidentTaskData(vf.TaskData):
-    """Solver-visible task data.
+    """Solver-visible task data. **A closed field set, enforced at construction.**
 
     Deliberately minimal. ``TaskData`` rides on ``trace.task.data`` and
     ``best-of-n-judge`` hands the judge "a fresh container holding every attempt's trace",
@@ -440,7 +488,26 @@ class IncidentTaskData(vf.TaskData):
     expected world, no assertion, no gold trajectory. ``source_neatlogs_trace_id`` is here
     on purpose -- it is the cross-platform receipt §6.5 requires, and a trace id is not
     ground truth.
+
+    **Why this is now a boundary rather than a convention.** Invariant 3 rests on placement
+    alone: ``SUPPORTS_TASK_IMAGES`` is honestly False, so ``ScoringConfig(mode='isolated')``
+    is unavailable and there is no sandbox behind this model. Until now an unknown key passed
+    here was *silently dropped* -- pydantic's default ``extra="ignore"`` -- which is safe by
+    accident and indistinguishable from success: a consumer writing
+    ``IncidentTaskData(**episode_row)`` would see no error and reasonably conclude the
+    propagation worked. ``extra="forbid"`` makes that a hard failure at compile time, which is
+    what converts the upstream ``privileged`` marker from advice into enforcement.
+
+    **What this does not catch, stated plainly.** Forbidding unknown *keys* cannot stop an
+    oracle *value* being placed in a legitimate field -- nothing structural distinguishes a
+    ``prompt`` carrying the customer's request from one carrying the graded answer in prose.
+    The key-level guard covers the realistic mechanism (copying a row), and
+    ``tests/test_withheld_placement.py`` scans emitted artifacts by content; prose smuggled
+    into ``prompt`` by a future recipe would pass both, and that gap is real rather than
+    covered.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     nl2vf_task_id: str
     incident_id: str
@@ -448,6 +515,33 @@ class IncidentTaskData(vf.TaskData):
     expected_outcome: Literal["failing", "passing"]
     grading_profile: Literal["shared_workspace", "isolated_container"]
     max_turns: int = 24
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_solver_unsafe_fields(cls, data: Any) -> Any:
+        """Refuse a privileged field by NAME before pydantic can ignore it.
+
+        ``extra="forbid"`` already rejects any unknown key, so this is belt-and-braces with
+        one purpose the generic error cannot serve: it names *why* the field is refused.
+        A future author who copies an episode row gets "this is the graded answer" rather
+        than "unexpected keyword argument", which is the difference between understanding the
+        rule and routing around it.
+        """
+        if not isinstance(data, dict):
+            return data
+        offending = sorted(SOLVER_UNSAFE_FIELDS & set(data))
+        if offending:
+            raise ValueError(
+                f"refusing to build solver-visible task data carrying privileged field(s) "
+                f"{offending}. These are oracle-bearing: they state the graded answer, its "
+                f"justification in prose, or -- for `trajectory` -- a worked solution to a "
+                f"paired control, which would make the incident solvable by transcription. "
+                f"Layer 2 is protected by PLACEMENT alone here (SUPPORTS_TASK_IMAGES is "
+                f"False), so there is no sandbox behind this check. Propagate only the "
+                f"identifying fields: trace ids, scenario, seed, pairing metadata, "
+                f"trace_class, agent_id."
+            )
+        return data
 
 
 class IncidentTaskConfig(vf.TaskConfig):
