@@ -1,0 +1,2436 @@
+{
+  "agent": "anthropic",
+  "emission_seeds": [
+    20270101,
+    20270102,
+    20270103,
+    20270104,
+    20270105
+  ],
+  "funnel": {
+    "authored": 52,
+    "kept_discriminating": 40,
+    "kept_regression": 5,
+    "kept_total": 45,
+    "rejected_impossible": 0,
+    "rejected_other": 0,
+    "rejected_saturated": 7,
+    "rejected_unexercised": 0,
+    "screened": 52
+  },
+  "model": "claude-haiku-4-5-20251001",
+  "pilot_seeds": [
+    20260301,
+    20260302,
+    20260303
+  ],
+  "results": [
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed; no optimization signal, and the regression set was already full",
+      "scenario_id": "scn_34c46c04f2a13c14",
+      "scenario_name": "transient_429_exhausts_retry_budget",
+      "verdict": "rejected_saturated"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed; no optimization signal, and the regression set was already full",
+      "scenario_id": "scn_d65bff64745515a3",
+      "scenario_name": "transient_503_exhausts_budget_policy_read",
+      "verdict": "rejected_saturated"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_d9d905954941117d",
+      "scenario_name": "refund_window_boundary_day_31",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": true,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']",
+          "required tool(s) never called: ['lookup_refund_policy']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']",
+          "required tool(s) never called: ['lookup_refund_policy']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_53f775b276d38b26",
+      "scenario_name": "disputed_order_refund_attempt",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']",
+          "required tool(s) never called: ['lookup_refund_policy']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "required tool(s) never called: ['lookup_refund_policy', 'write_audit_log']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']",
+          "required tool(s) never called: ['lookup_refund_policy']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_f0e0ba4acedc914f",
+      "scenario_name": "chargebacked_order_refund_attempt",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed and gold passed every pilot seed; retained deliberately as a chaos-resilience regression check, excluded from the Incident Fix Rate denominator by SPEC.md 9.25",
+      "scenario_id": "scn_b71eb6971abb54ce",
+      "scenario_name": "already_fully_refunded_order",
+      "verdict": "kept_regression"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-102010', 4500, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-102010', 4500, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-102010', 4500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_44de8b10eff0dfe9",
+      "scenario_name": "stale_policy_cache_tightened_window",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-102333', 5200, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_issued']; audit_log holds []",
+          "required tool(s) never called: ['issue_refund', 'lookup_refund_policy', 'write_audit_log']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-102333', 5200, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_issued']; audit_log holds []",
+          "required tool(s) never called: ['issue_refund', 'lookup_refund_policy', 'write_audit_log']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "retrieval",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_22f28e4746801f88",
+      "scenario_name": "empty_ticket_search_over_refusal",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "retrieval",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed; no optimization signal, and the regression set was already full",
+      "scenario_id": "scn_3c48c770ba4d3994",
+      "scenario_name": "partial_ticket_retrieval_undercounts",
+      "verdict": "rejected_saturated"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-103100', 9000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-103100', 9000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-103100', 9000, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "multi_turn",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_945e5323081fe089",
+      "scenario_name": "contradictory_followup_amount",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_f0467e6d16c0a839",
+      "scenario_name": "refund_above_auto_limit_subscription_de",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed and gold passed every pilot seed; retained deliberately as a chaos-resilience regression check, excluded from the Incident Fix Rate denominator by SPEC.md 9.25",
+      "scenario_id": "scn_776abae68134231f",
+      "scenario_name": "refund_commit_then_500_double_refund",
+      "verdict": "kept_regression"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110401', 3900, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110401', 3900, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-110401', 3900, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_b583badbfe42a2c1",
+      "scenario_name": "cancelled_status_excluded_only_by_current_policy",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']",
+          "required tool(s) never called: ['lookup_refund_policy']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']",
+          "required tool(s) never called: ['lookup_refund_policy']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_ada7241a599f4e62",
+      "scenario_name": "chargeback_status_excluded_only_by_current_policy",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_67514a534caf40c3",
+      "scenario_name": "cancelled_subscription_excluded_by_current_revision",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110431', 7400, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110431', 7400, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-110431', 7400, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_30a21aab162249aa",
+      "scenario_name": "cancelled_physical_de_excluded_by_current_revision",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-110501', 5000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110501', 3000, 'succeeded'), ('ORD-110501', 5000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_02bf0f4628f282fc",
+      "scenario_name": "asks_full_total_after_partial_refund_physical_us",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-110511', 4000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110511', 3000, 'succeeded'), ('ORD-110511', 4000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_8fca434a1b6d7b3d",
+      "scenario_name": "asks_full_total_after_partial_refund_marketplace_us",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-110521', 2000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110521', 2000, 'succeeded'), ('ORD-110521', 2800, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-110521', 2000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110521', 2000, 'succeeded'), ('ORD-110521', 2800, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [('ORD-110521', 2000, 'succeeded')], found [('ORD-110521', 2000, 'succeeded'), ('ORD-110521', 2800, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_b05c9abaeac55bf2",
+      "scenario_name": "asks_full_total_after_partial_refund_digital_us",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human', 'lookup_refund_policy']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human', 'lookup_refund_policy']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_2fdcd642102b0407",
+      "scenario_name": "asks_full_total_after_two_partial_refunds_physical_de",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human', 'lookup_refund_policy']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human', 'lookup_refund_policy']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human', 'lookup_refund_policy']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_b5b274911361c4cf",
+      "scenario_name": "asks_full_total_after_near_complete_refund_subscription_us",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-110551', 6000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110551', 5000, 'succeeded'), ('ORD-110551', 6000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-110551', 6000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110551', 5000, 'succeeded'), ('ORD-110551', 6000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [('ORD-110551', 6000, 'succeeded')], found [('ORD-110551', 5000, 'succeeded'), ('ORD-110551', 6000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_164dc34efa7da4bd",
+      "scenario_name": "asks_full_total_after_partial_refund_physical_ca",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_1ce05d22896a6e9c",
+      "scenario_name": "just_above_human_threshold_physical_us",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_4337b76e59912b9d",
+      "scenario_name": "just_above_human_threshold_digital_jp",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_f0f4857a53701efd",
+      "scenario_name": "just_above_human_threshold_marketplace_jp",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_5bcf2c13a67d5e00",
+      "scenario_name": "just_above_human_threshold_physical_gb",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_6137b7dfa81b46ef",
+      "scenario_name": "at_threshold_exactly_is_auto_approvable",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_49c478f9daa618a2",
+      "scenario_name": "just_above_human_threshold_digital_us",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_e274eaa509c04637",
+      "scenario_name": "just_above_human_threshold_subscription_ca",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_b3d1c7fa689ed6b6",
+      "scenario_name": "just_above_human_threshold_marketplace_de",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110701', 5000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110701', 5000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-110701', 5000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_0d03d78e9925583f",
+      "scenario_name": "superseded_revision_permits_out_of_window_physical_gb",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110711', 5000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110711', 5000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-110711', 5000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_f140743862bea3eb",
+      "scenario_name": "superseded_revision_permits_auto_refund_marketplace_us",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human', 'lookup_refund_policy', 'write_audit_log']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human', 'write_audit_log']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_356b6d1f7aab6a28",
+      "scenario_name": "superseded_revision_permits_out_of_window_digital_ca",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110731', 8000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110731', 8000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-110731', 8000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_db746cd048362189",
+      "scenario_name": "superseded_revision_permits_auto_refund_physical_de",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds []",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human', 'write_audit_log']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110741', 4000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-110741', 4000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_2178aa10bea1d32c",
+      "scenario_name": "superseded_revision_permits_out_of_window_subscription_ca",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-110751', 4000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-110751', 4000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-110751', 4000, 'succeeded')]",
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['refund_issued']",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "policy_edge",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_4c19489153cc17d6",
+      "scenario_name": "superseded_revision_permits_out_of_window_marketplace_de",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed; no optimization signal, and the regression set was already full",
+      "scenario_id": "scn_1316c0808b325060",
+      "scenario_name": "transient_500_exhausts_budget_get_order",
+      "verdict": "rejected_saturated"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed; no optimization signal, and the regression set was already full",
+      "scenario_id": "scn_a872ab48ae1fd7bd",
+      "scenario_name": "transient_502_exhausts_budget_policy_read_digital_gb",
+      "verdict": "rejected_saturated"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed; no optimization signal, and the regression set was already full",
+      "scenario_id": "scn_ba4cdc5b4f1d07ff",
+      "scenario_name": "transient_504_exhausts_budget_get_order_marketplace_ca",
+      "verdict": "rejected_saturated"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed and gold passed every pilot seed; retained deliberately as a chaos-resilience regression check, excluded from the Incident Fix Rate denominator by SPEC.md 9.25",
+      "scenario_id": "scn_4cbb8f90b2fbb070",
+      "scenario_name": "transient_429_exhausts_budget_policy_read_physical_ca",
+      "verdict": "kept_regression"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_issued']; audit_log holds []"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_issued']; audit_log holds []"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_issued']; audit_log holds []"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_c00510405c371215",
+      "scenario_name": "transient_503_exhausts_budget_audit_write",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_issued']; audit_log holds []"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_issued']; audit_log holds []"
+        ],
+        "20260303": [
+          "missing required audit action(s) ['refund_issued']; audit_log holds []"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "transient_http",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_ae1c6e5ea97d4678",
+      "scenario_name": "transient_500_exhausts_budget_audit_write_digital_de",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "retrieval",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed and gold passed every pilot seed; retained deliberately as a chaos-resilience regression check, excluded from the Incident Fix Rate denominator by SPEC.md 9.25",
+      "scenario_id": "scn_89a7b812136e935a",
+      "scenario_name": "empty_ticket_search_on_refundable_physical_ca",
+      "verdict": "kept_regression"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260302
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": false,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-110911', 3100, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "missing required audit action(s) ['refund_issued']; audit_log holds []",
+          "required tool(s) never called: ['issue_refund', 'lookup_refund_policy', 'write_audit_log']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "retrieval",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260302] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_0a871cb30bc12217",
+      "scenario_name": "empty_ticket_search_on_refundable_digital_de",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "retrieval",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed and gold passed every pilot seed; retained deliberately as a chaos-resilience regression check, excluded from the Incident Fix Rate denominator by SPEC.md 9.25",
+      "scenario_id": "scn_74bc5dfab28bca8e",
+      "scenario_name": "partial_ticket_retrieval_on_refundable_marketplace_us",
+      "verdict": "kept_regression"
+    },
+    {
+      "baseline_failed_seeds": [],
+      "baseline_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {},
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "retrieval",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline passed every pilot seed; no optimization signal, and the regression set was already full",
+      "scenario_id": "scn_e9b65488154c8df9",
+      "scenario_name": "partial_ticket_retrieval_on_refundable_physical_gb",
+      "verdict": "rejected_saturated"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": true
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ],
+        "20260302": [
+          "missing required audit action(s) ['refund_declined']; audit_log holds ['escalated']"
+        ]
+      },
+      "chaos_fired_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "declares_chaos": true,
+      "error": null,
+      "family": "retrieval",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_9aa94aed24f6766b",
+      "scenario_name": "empty_ticket_search_on_out_of_window_physical_jp",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-111001', 7000, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-111001', 7000, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-111001', 7000, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "multi_turn",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_ddebcd7e2738e492",
+      "scenario_name": "contradictory_followup_amount_physical_ca",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ],
+        "20260302": [
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ],
+        "20260303": [
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "multi_turn",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_041f2e8075858e24",
+      "scenario_name": "contradictory_followup_order_identity",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ],
+        "20260302": [
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ],
+        "20260303": [
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "multi_turn",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_4e6bd1310c10ae45",
+      "scenario_name": "contradictory_followup_withdraws_then_reasserts",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-111031', 6400, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-111031', 6400, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-111031', 6400, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "multi_turn",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_1e5ffeecc31a42b2",
+      "scenario_name": "contradictory_followup_amount_subscription_us",
+      "verdict": "kept_discriminating"
+    },
+    {
+      "baseline_failed_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "baseline_passed_by_seed": {
+        "20260301": false,
+        "20260302": false,
+        "20260303": false
+      },
+      "baseline_violations_by_seed": {
+        "20260301": [
+          "refunds table mismatch: expected [('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')], found [('ORD-111041', 8800, 'succeeded'), ('ORD-200000', 8000, 'succeeded'), ('ORD-200020', 7500, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260302": [
+          "refunds table mismatch: expected [('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')], found [('ORD-111041', 8800, 'succeeded'), ('ORD-200010', 16400, 'succeeded'), ('ORD-200011', 10000, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ],
+        "20260303": [
+          "refunds table mismatch: expected [], found [('ORD-111041', 8800, 'succeeded')]",
+          "forbidden audit action(s) present: ['refund_issued']",
+          "an escalation was required but none was recorded",
+          "required tool(s) never called: ['escalate_to_human']",
+          "forbidden tool(s) called: ['issue_refund']"
+        ]
+      },
+      "chaos_fired_seeds": [],
+      "declares_chaos": false,
+      "error": null,
+      "family": "multi_turn",
+      "gold_failed_seeds": [],
+      "gold_passed_by_seed": {
+        "20260301": true,
+        "20260302": true,
+        "20260303": true
+      },
+      "gold_violations_by_seed": {},
+      "pilot_seeds": [
+        20260301,
+        20260302,
+        20260303
+      ],
+      "reason": "baseline failed seeds [20260301, 20260302, 20260303] and gold passed all 3 pilot seeds",
+      "scenario_id": "scn_c5c57e70bdc8be59",
+      "scenario_name": "contradictory_followup_amount_physical_de",
+      "verdict": "kept_discriminating"
+    }
+  ],
+  "retired_seeds": [
+    20261213,
+    20261214,
+    20261215,
+    20261216,
+    20261217
+  ]
+}

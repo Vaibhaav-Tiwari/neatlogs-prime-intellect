@@ -39,7 +39,7 @@ from workloads.ops_sql_agent.instrumentation import (
 )
 from workloads.ops_sql_agent.neatlogs_mcp import NeatlogsMCPError, NeatlogsMCPReader
 from workloads.ops_sql_agent.reference_agents import competent_factory
-from workloads.ops_sql_agent.scenarios import SCENARIOS, get_scenario
+from workloads.ops_sql_agent.scenarios import SCENARIOS, chaos_scenarios, get_scenario
 
 # --------------------------------------------------------------------------------------
 # Corpus namespacing
@@ -48,7 +48,7 @@ from workloads.ops_sql_agent.scenarios import SCENARIOS, get_scenario
 
 def test_the_new_corpus_has_its_own_workflow_name() -> None:
     """The selector must be exact: v1 is quarantined, not appended to."""
-    assert workflow_name_for(DEFAULT_CORPUS) == "nl2vf_ops_sql_agent_v2"
+    assert workflow_name_for(DEFAULT_CORPUS) == "nl2vf_ops_sql_agent_v3"
     assert workflow_name_for(DEFAULT_CORPUS) != WORKFLOW_BASE
 
 
@@ -75,7 +75,7 @@ def test_the_manifest_records_which_corpus_an_episode_belongs_to(tmp_path) -> No
         workflow_name=workflow_name_for(DEFAULT_CORPUS),
     )
     runner.run(get_scenario("control_clean_refund_physical_us"), 1)
-    assert read_manifest(path)[0]["workflow_name"] == "nl2vf_ops_sql_agent_v2"
+    assert read_manifest(path)[0]["workflow_name"] == "nl2vf_ops_sql_agent_v3"
 
 
 # --------------------------------------------------------------------------------------
@@ -155,7 +155,9 @@ def test_the_window_arithmetic_really_closes_from_tool_output(harness_spec) -> N
 
 def _live_session(monkeypatch, spans: list[dict]) -> NeatlogsSession:
     """An 'active' session whose MCP span scan returns ``spans``, with no network."""
-    session = NeatlogsSession(api_key="x", verify_readback=False)
+    session = NeatlogsSession(
+        api_key="x", verify_readback=False, readback_sleeper=lambda _: None
+    )
     session._started = True  # noqa: SLF001
     monkeypatch.setattr(NeatlogsMCPReader, "configured", property(lambda self: True))
     monkeypatch.setattr(NeatlogsMCPReader, "iter_all_spans", lambda self, tid, **kw: spans)
@@ -188,13 +190,18 @@ def test_observation_records_true_when_a_policy_span_carries_the_clock(monkeypat
     assert CLOCK_FIELD in (delivery.clock_evidence or "")
 
 
-def test_observation_records_false_without_raising_when_no_policy_span_exists(
+def test_observation_records_false_without_raising_when_no_read_span_carries_the_clock(
     monkeypatch,
 ) -> None:
     """The anti-bias property, at the unit level.
 
-    An agent that never read the policy is exhibiting the behaviour under study. Recording
-    ``False`` is correct; raising would turn a finding into a delivery failure.
+    An agent that never observed the instant is exhibiting the behaviour under study.
+    Recording ``False`` is correct; raising would turn a finding into a delivery failure.
+
+    The fixture is a ``get_order`` span with an empty payload. It used to stand for "no policy
+    span exists", but the observation now scans every clock-bearing read tool -- so this is the
+    *present-but-empty* case, and the evidence should say so rather than claim the agent read
+    nothing.
     """
     session = _live_session(
         monkeypatch,
@@ -202,7 +209,46 @@ def test_observation_records_false_without_raising_when_no_policy_span_exists(
     )
     delivery = session.observe_clock(_delivery())
     assert delivery.clock_observable is False
+    assert "none carried" in (delivery.clock_evidence or "")
+    assert "get_order" in (delivery.clock_evidence or "")
+
+
+def test_observation_records_false_when_the_trace_has_no_read_span_at_all(monkeypatch) -> None:
+    """The other half of the broadened scan: nothing readable in the trace."""
+    session = _live_session(
+        monkeypatch,
+        [{"span_id": "s0", "name": "issue_refund", "type": "tool_call", "output_value": "{}"}],
+    )
+    delivery = session.observe_clock(_delivery())
+    assert delivery.clock_observable is False
     assert "never observed" in (delivery.clock_evidence or "")
+
+
+def test_the_clock_can_be_observed_from_get_order_alone(monkeypatch) -> None:
+    """The scope fix, at the unit level.
+
+    A trace whose failure *is* the absent policy read must still count as clock-observable,
+    because the instant is in its ``get_order`` response. Before the scan was broadened this
+    returned ``False`` and the clock gate re-ran such controls, spending trace budget to fix a
+    problem that no longer existed.
+    """
+    session = _live_session(
+        monkeypatch,
+        [
+            {
+                "span_id": "s0",
+                "name": "get_order",
+                "type": "tool_call",
+                "output_value": (
+                    '{"order_id":"ORD-100482",'
+                    '"evaluated_as_of":"2026-06-15T12:00:00+00:00"}'
+                ),
+            }
+        ],
+    )
+    delivery = session.observe_clock(_delivery())
+    assert delivery.clock_observable is True
+    assert "get_order" in (delivery.clock_evidence or "")
 
 
 def test_observation_records_false_when_the_policy_span_lacks_the_clock(monkeypatch) -> None:
@@ -244,7 +290,9 @@ def test_a_non_tool_span_that_merely_mentions_the_field_does_not_count(monkeypat
 
 def test_an_unrunnable_check_still_raises_loudly(monkeypatch) -> None:
     """"I could not tell" must stay loud; "the agent did not do it" must not."""
-    session = NeatlogsSession(api_key="x", verify_readback=False)
+    session = NeatlogsSession(
+        api_key="x", verify_readback=False, readback_sleeper=lambda _: None
+    )
     session._started = True  # noqa: SLF001
     monkeypatch.setattr(NeatlogsMCPReader, "configured", property(lambda self: False))
     with pytest.raises(ClockNotObservableError, match="no MCP"):
@@ -253,7 +301,9 @@ def test_an_unrunnable_check_still_raises_loudly(monkeypatch) -> None:
 
 def test_a_scan_failure_raises_rather_than_recording_false(monkeypatch) -> None:
     """An unreadable trace is unknown, not observed-absent."""
-    session = NeatlogsSession(api_key="x", verify_readback=False)
+    session = NeatlogsSession(
+        api_key="x", verify_readback=False, readback_sleeper=lambda _: None
+    )
     session._started = True  # noqa: SLF001
     monkeypatch.setattr(NeatlogsMCPReader, "configured", property(lambda self: True))
 
@@ -326,7 +376,9 @@ def test_span_scan_is_bounded(monkeypatch) -> None:
 
 
 def _runner_with(monkeypatch, tmp_path, observer, **kw):
-    session = NeatlogsSession(api_key="x", verify_readback=False)
+    session = NeatlogsSession(
+        api_key="x", verify_readback=False, readback_sleeper=lambda _: None
+    )
     session._started = True  # noqa: SLF001
     monkeypatch.setattr(NeatlogsSession, "observe_clock", observer)
     monkeypatch.setattr(NeatlogsSession, "verify_delivery", lambda self, tid: _delivery())
@@ -409,7 +461,7 @@ def test_the_gate_is_inert_on_an_untraced_run(tmp_path) -> None:
 
 
 def test_every_scenario_can_produce_an_observable_clock(harness_spec) -> None:
-    """The gate must be satisfiable for all 24 scenarios, not just the refund ones.
+    """The gate must be satisfiable for every scenario, not just the refund ones.
 
     Checked structurally: in each scenario's world, the focus order's own policy read returns
     the clock. If a scenario's policy lookup could not, the gate would be unsatisfiable there
@@ -619,14 +671,19 @@ def test_the_real_corpus_preserves_policy_unread_failures_and_still_covers_every
         for r in results
         if r.scenario.role is Role.CHAOS and not r.delivery.clock_observable
     }
-    assert unread_chaos == {
+    # Containment rather than equality. The property under test is that a policy-unread chaos
+    # failure *survives* the gate instead of being re-rolled, and the v3 catalogue has more
+    # such scenarios than v2 did. Pinning the exact set would turn every legitimate addition
+    # into a failure here while weakening nothing about the guard; pinning these three by name
+    # keeps the original regression intact, which is what the test was written for.
+    assert {
         "transient_429_exhausts_retry_budget",
         "transient_503_exhausts_budget_policy_read",
         "empty_ticket_search_over_refusal",
-    }, "the policy-unread failure modes must survive the gate"
+    } <= unread_chaos, "the policy-unread failure modes must survive the gate"
 
     coverage = assert_pair_clock_coverage(results)
-    assert len(coverage) == 12
+    assert len(coverage) == len(chaos_scenarios())
     assert all(c.complete and c.covered for c in coverage)
 
     # Every control observed the instant, which is why pair coverage holds.

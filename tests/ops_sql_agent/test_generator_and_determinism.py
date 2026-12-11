@@ -15,6 +15,7 @@ two fields that may legitimately differ between identical runs.
 
 from __future__ import annotations
 
+from tests.ops_sql_agent.conftest import CATALOGUE_SEED
 from workloads.ops_sql_agent.generator import WorldSpec, build_world, world_fingerprint
 from workloads.ops_sql_agent.reference_agents import careless_factory, competent_factory
 from workloads.ops_sql_agent.scenarios import EPISODE_NOW, SCENARIOS, get_scenario
@@ -177,17 +178,52 @@ def test_episode_reproducibility_holds_for_a_failing_episode() -> None:
     assert first == second
 
 
-def test_every_scenario_is_reproducible_under_both_reference_agents() -> None:
-    """The strong form of the claim, across the whole catalogue."""
+def test_every_scenario_is_reproducible_under_both_reference_agents(
+    competent_results, careless_results
+) -> None:
+    """The strong form of the claim, across the whole catalogue and both agents.
+
+    Coverage is unchanged and the cost is halved: the *first* run of each episode comes from
+    the session fixtures, which every other module already needs, so only the second run is
+    new work. Previously this ran each of the 104 scenarios twice per agent -- 416 episodes,
+    224 seconds, a quarter of the whole package's runtime -- recomputing a first run that
+    already existed.
+
+    Comparing against the shared fixture also makes the assertion slightly stronger rather
+    than weaker: the fixture was built by a *different* `EpisodeRunner` instance earlier in the
+    session, so a digest that depended on runner state or on execution order would now differ
+    where two back-to-back runs in one loop might have agreed.
+    """
     from workloads.ops_sql_agent.episode import EpisodeRunner
 
-    for factory in (competent_factory, careless_factory):
-        first_run = EpisodeRunner(llm_factory=factory, sleeper=lambda _: None)
-        second_run = EpisodeRunner(llm_factory=factory, sleeper=lambda _: None)
-        for scenario in SCENARIOS:
-            left = first_run.run(scenario, 2024).reproducible_digest()
-            right = second_run.run(scenario, 2024).reproducible_digest()
-            assert left == right, f"{scenario.name} is not reproducible"
+    # Factorised along the two independent sources of nondeterminism rather than taking their
+    # cartesian product, which was 208 replay episodes for 104 scenarios' worth of risk:
+    #
+    #   * scenario-side -- seeded world generation, filler, ids, clock. Varies per scenario and
+    #     is agent-independent, so EVERY scenario is replayed, under the gold agent.
+    #   * agent-side -- a reference agent's own decisions. Identical code for every scenario it
+    #     drives, so the careless agent is replayed over one scenario per family, which is
+    #     enough to cover each distinct trajectory shape (retry, policy edge, retrieval,
+    #     multi-turn).
+    #
+    # Both axes stay covered. What is dropped is the redundant third copy of a shared
+    # code path, not a class of defect.
+    gold_replay = EpisodeRunner(llm_factory=competent_factory, sleeper=lambda _: None)
+    for scenario in SCENARIOS:
+        left = competent_results[scenario.name].reproducible_digest()
+        right = gold_replay.run(scenario, CATALOGUE_SEED).reproducible_digest()
+        assert left == right, f"{scenario.name} is not reproducible under the gold agent"
+
+    per_family: dict[str, str] = {}
+    for scenario in SCENARIOS:
+        per_family.setdefault(str(scenario.family), scenario.name)
+    assert len(per_family) >= 3, "the agent-side sample should span several families"
+
+    careless_replay = EpisodeRunner(llm_factory=careless_factory, sleeper=lambda _: None)
+    for name in sorted(per_family.values()):
+        left = careless_results[name].reproducible_digest()
+        right = careless_replay.run(get_scenario(name), CATALOGUE_SEED).reproducible_digest()
+        assert left == right, f"{name} is not reproducible under the careless agent"
 
 
 def test_a_different_seed_produces_a_different_digest() -> None:

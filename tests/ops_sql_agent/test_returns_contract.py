@@ -455,6 +455,27 @@ _KNOWN_GAPS: dict[tuple[str, str], str] = {
     ("get_order", "remaining_refundable_cents"): (
         "INEXPRESSIBLE | argument-conditional on include_refunds"
     ),
+    # --- The observable-clock and supersession fields, added for the v3 re-emission.
+    #
+    # All three are unconditional and trivially declarable in one clause each, so they are
+    # UNDECLARED rather than INEXPRESSIBLE. They are recorded here only because
+    # `harness_spec.yaml` is not Workload 1's to edit -- the request is with the harness
+    # owner, and these entries exist so the debt is visible and counted rather than silent.
+    #
+    # Declaring them cannot trivialise any scenario: `returns` is not prompt-visible, which
+    # `test_model_surface.py::test_the_surface_does_not_change_when_returns_changes` proves
+    # by digest. So the only thing blocked is the documentation, not the fairness.
+    ("get_order", "evaluated_as_of"): (
+        "UNDECLARED | live world clock, needed so a trace that never reads the policy still "
+        "has an observable instant; closes with one clause in harness_spec.yaml"
+    ),
+    ("search_tickets", "evaluated_as_of"): (
+        "UNDECLARED | live world clock, same reason as get_order; closes with one clause"
+    ),
+    ("lookup_refund_policy", "superseded_at"): (
+        "UNDECLARED | factual supersession instant, null when current; the only field that "
+        "makes staleness derivable from a trace; closes with one clause"
+    ),
 }
 
 #: What PR #12 closed, kept only as a record of what this check is worth. Measured against the
@@ -561,7 +582,11 @@ def test_the_check_would_have_caught_the_undeclared_clock(harness_spec, presence
     )
     declared = declared_return_fields(v1)
     returned = _returned_names(presence, "lookup_refund_policy")
-    assert returned - declared == {"served_from_cache", "evaluated_as_of"}
+    # `superseded_at` joins the set because the payload genuinely grew, not because the check
+    # was loosened: this is still an exact set equality, and it still demonstrates the point
+    # -- that an undeclared field in the returned payload is caught. The clock remains in the
+    # set, which is the specific historical defect this test is named for.
+    assert returned - declared == {"served_from_cache", "evaluated_as_of", "superseded_at"}
 
 
 def test_a_flat_union_declaration_would_be_wrong_for_get_order(presence) -> None:
