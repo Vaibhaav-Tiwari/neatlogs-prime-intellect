@@ -1440,3 +1440,130 @@ def test_the_fixture_corpus_does_not_yet_carry_evaluated_as_of() -> None:
             f"the compiler should cross-check it against the pinned clock rather than "
             f"synthesizing it"
         )
+
+
+def _note_record(**overrides: object) -> object:
+    """A minimal canonical ``IterationRecord`` for id tests, content varied by the caller."""
+    from nl2vf.contracts import IterationRecord, Subsystem
+
+    fields: dict[str, object] = {
+        "iteration_id": "agent3-open_assumption",
+        "agent": "Agent 3",
+        "subsystems": [Subsystem.COMPILER],
+        "event": "open_assumption",
+        "bottleneck": "a bottleneck",
+        "baseline": "a baseline",
+        "delta": "a delta",
+        "counterevidence": "counterevidence",
+    }
+    fields.update(overrides)
+    return IterationRecord(**fields)  # type: ignore[arg-type]
+
+
+def test_the_note_id_ignores_when_and_depends_only_on_what() -> None:
+    """Two records differing ONLY in ``recorded_at`` must collapse to one id.
+
+    This is the property that made the id worth changing, and it is the one a ``uuid4``
+    suffix fails: appending the same observation twice -- a re-run script, a retried
+    invocation -- produced two records that no consumer could tell were one note. A test
+    that only checked the ids were *distinct and well-formed* (which is what #37 was
+    labelled on) passes against ``uuid4`` too, so it cannot be the test for this.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from nl2vf.compiler.pipeline import _with_unique_id
+
+    when = datetime(2026, 12, 11, 10, 32, 26, 694938, tzinfo=UTC)
+    earlier = _with_unique_id(_note_record(recorded_at=when))
+    later = _with_unique_id(_note_record(recorded_at=when + timedelta(minutes=2)))
+
+    assert earlier.recorded_at != later.recorded_at, (
+        "the two records must genuinely differ in recorded_at, or this test proves nothing"
+    )
+    assert earlier.iteration_id == later.iteration_id, (
+        f"the same note appended at two times got two ids ({earlier.iteration_id} vs "
+        f"{later.iteration_id}); the id is time-dependent, so a genuine duplicate is "
+        f"indistinguishable from two separate observations"
+    )
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("delta", "a different delta"),
+        ("counterevidence", "different counterevidence"),
+        ("bottleneck", "a different bottleneck"),
+        ("baseline", "a different baseline"),
+        ("details", {"incident_id": "other"}),
+        ("delta_metrics", {"k": 5.0}),
+    ],
+)
+def test_the_note_id_separates_notes_that_differ_in_content(field: str, value: object) -> None:
+    """Collapsing on time must not collapse on substance.
+
+    Parametrized over every field a note actually varies in, because a digest taken over
+    too narrow a payload would merge two different observations into one id -- silently
+    losing one of them to any consumer that keys on the id.
+    """
+    from nl2vf.compiler.pipeline import _with_unique_id
+
+    baseline_id = _with_unique_id(_note_record()).iteration_id
+    varied_id = _with_unique_id(_note_record(**{field: value})).iteration_id
+    assert baseline_id != varied_id, (
+        f"two notes differing in {field} share the id {baseline_id}; the digest does not "
+        f"cover that field, so one note would be mistaken for a duplicate of the other"
+    )
+
+
+def test_the_note_id_is_a_pure_function_of_content() -> None:
+    """Same input, same output -- the reproducibility that makes the id a key at all.
+
+    Asserted directly rather than inferred from the collapse test, because a digest that
+    drew on process state (a ``uuid4``, a PID, a clock) could still collapse two records
+    built in one call while differing across runs.
+    """
+    from nl2vf.compiler.pipeline import _with_unique_id
+
+    ids = {_with_unique_id(_note_record()).iteration_id for _ in range(5)}
+    assert len(ids) == 1, f"the id is not reproducible from content alone: {sorted(ids)}"
+
+
+def test_append_note_writes_one_id_for_one_note_through_the_real_path(tmp_path: Path) -> None:
+    """End to end on ``append_note`` itself: the same note twice, one id; a changed note, two.
+
+    The unit tests above exercise ``_with_unique_id`` directly. This one goes through the
+    public append path, so it also pins that ``append_note`` actually applies it -- the
+    wiring, not just the function.
+    """
+    from nl2vf.compiler.pipeline import append_note
+
+    log = tmp_path / "iterations.jsonl"
+    note = {
+        "event": "open_assumption",
+        "detail": "a detail",
+        "counterevidence": "counterevidence",
+        "bottleneck": "a bottleneck",
+        "baseline": "a baseline",
+    }
+    append_note(path=log, **note)  # type: ignore[arg-type]
+    append_note(path=log, **note)  # type: ignore[arg-type]
+    append_note(path=log, **{**note, "detail": "a different detail"})  # type: ignore[arg-type]
+
+    records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line]
+    assert len(records) == 3, "every append must still be recorded; the log is append-only"
+    ids = [record["iteration_id"] for record in records]
+    assert ids[0] == ids[1], (
+        f"the same note appended twice produced two ids ({ids[0]}, {ids[1]}); a consumer "
+        f"cannot tell the duplicate from a second observation"
+    )
+    assert ids[2] not in {ids[0]}, (
+        f"a note with different content reused the id {ids[2]}; one of the two observations "
+        f"would be read as a duplicate of the other"
+    )
+    assert ids[0].startswith("agent3-open_assumption-"), (
+        f"the readable base must survive the digest, so the id stays greppable: {ids[0]}"
+    )
+    digest = ids[0].rsplit("-", 1)[1]
+    assert len(digest) == 12 and all(c in "0123456789abcdef" for c in digest), (
+        f"expected a 12-char lowercase hex digest suffix, got {digest!r}"
+    )
