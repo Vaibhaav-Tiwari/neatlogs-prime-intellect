@@ -70,6 +70,10 @@ DEFAULT_CORPUS_SEEDS: tuple[int, ...] = (1, 2, 3, 4, 5)
 """The five seeds of the committed corpus: 24 scenarios x 5 seeds = 120 episodes."""
 
 
+def _no_sleep(_seconds: float) -> None:
+    """Skip the declared retry backoff. See :attr:`Workload1Backend.sleep_backoff`."""
+
+
 class AgentKind(enum.StrEnum):
     """Which agent drives the episodes."""
 
@@ -301,6 +305,24 @@ class Workload1Backend:
     model: str = "claude-haiku-4-5-20251001"
     max_steps: int | None = None
     max_tokens: int = 2048
+    sleep_backoff: bool | None = None
+    """Whether to actually sleep the declared retry backoff. ``None`` = only when billing.
+
+    Default ``False`` for the deterministic reference agents, and the reason is a defect this
+    flag exists to fix. The retry executor sleeps ``backoff_seconds * multiplier ** n``, so a
+    Variant B3 mutation that *raises* ``max_attempts`` adds real wall-clock sleep -- and the
+    §5.F.3 acceptance rule's latency clause then rejects the mutation **for the thing it
+    changed**, in a unit that is pure test overhead rather than production cost. Measured: on
+    a 4-task subset, the retry fix took mean latency 1047ms -> 2052ms (1.96x) and was rejected
+    despite fixing 2 of 2 chaos tasks with both controls retained. On the 24-task corpus the
+    same mutation passed, because the sleeps were diluted across 22 fault-free tasks -- so the
+    verdict depended on the task mix, which is worse than either answer.
+
+    With no-op sleep the measured latency is compute, which is what the clause is about. The
+    sleep is behaviour-neutral: the world clock is seeded rather than wall-clock, and no
+    observable signal reads ``RetryAttempt.slept_seconds``.
+    ``tests/optimize/test_backends.py`` asserts pass/fail is identical either way.
+    """
     _validator_names: frozenset[str] | None = field(default=None, init=False, repr=False)
 
     @property
@@ -384,6 +406,9 @@ class Workload1Backend:
                 f"workload1/ops_sql_agent on {self.model}"
             )
 
+        sleep_backoff = (
+            self.sleep_backoff if self.sleep_backoff is not None else not self.agent.deterministic
+        )
         runner_kwargs: dict[str, Any] = {
             "llm_factory": self._llm_factory(),
             "spec": spec,
@@ -392,6 +417,8 @@ class Workload1Backend:
             "require_observable_clock": False,
             "manifest_path": None,
         }
+        if not sleep_backoff:
+            runner_kwargs["sleeper"] = _no_sleep
         if self.max_steps is not None:
             runner_kwargs["max_steps"] = self.max_steps
         runner = EpisodeRunner(**runner_kwargs)

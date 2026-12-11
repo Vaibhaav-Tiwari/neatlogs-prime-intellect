@@ -33,6 +33,7 @@ Owner: Agent 5 (Subsystem F).
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -294,8 +295,52 @@ def write_back(
         mutated_at=mutated_at,
     )
 
-    target = dump_harness_spec(mutated, path)
-    reloaded = load_harness_spec(target)
+    # Verify on a staging file and only then move it into place. A failed verification must
+    # not leave the project's single source of truth in an unverified state: `harness_spec.yaml`
+    # is what the §6 holdout evaluation loads, so a half-written one is worse than no write at
+    # all. `os.replace` is atomic within a filesystem, so a reader either sees the old artifact
+    # or the new verified one and never something in between.
+    final = Path(path)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    staging = final.with_name(f".{final.name}.nl2vf-staging")
+    try:
+        target = dump_harness_spec(mutated, staging)
+        reloaded = load_harness_spec(target)
+        _verify_written_spec(
+            target, reloaded, parent=parent, mutation=mutation, mutated_by=mutated_by
+        )
+    except BaseException:
+        staging.unlink(missing_ok=True)
+        raise
+    os.replace(staging, final)
+
+    return WritebackReceipt(
+        path=final,
+        parent_version=parent.version,
+        version=reloaded.version,
+        mutated_by=mutated_by,
+        surfaces=requested,
+        reloaded=reloaded,
+    )
+
+
+def _verify_written_spec(
+    target: Path,
+    reloaded: HarnessSpec,
+    *,
+    parent: HarnessSpec,
+    mutation: SurfaceMutation,
+    mutated_by: OptimizerId,
+) -> None:
+    """Assert the spec on disk is exactly the spec that was requested.
+
+    Split out so :func:`write_back` can run it against a staging file before anything is
+    moved into place.
+
+    Raises:
+        WritebackVerificationError: naming the first discrepancy found.
+    """
+    requested = mutation.surfaces
 
     # 1. The write round-trips: the next reader sees these exact bytes.
     written_bytes = target.read_text(encoding="utf-8")
@@ -372,13 +417,4 @@ def write_back(
         f"{target} is unchanged on requested surface(s) "
         f"{[s.value for s in silently_dropped]}: the mutation proposed the parent's own value, "
         f"so this candidate is the baseline wearing a new version number.",
-    )
-
-    return WritebackReceipt(
-        path=target,
-        parent_version=parent.version,
-        version=reloaded.version,
-        mutated_by=mutated_by,
-        surfaces=requested,
-        reloaded=reloaded,
     )

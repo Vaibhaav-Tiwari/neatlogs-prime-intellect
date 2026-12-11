@@ -453,6 +453,12 @@ class ObservableSelector:
         episode's privileged values can have them checked against the rendered prompt. The
         check runs even when no values are supplied -- the key-name scan is unconditional.
 
+        ``budget`` is accepted for signature symmetry with the backends and is **not** read
+        here: the spend ceiling is enforced inside the judge, because
+        :class:`~nl2vf.optimize.llm.AnthropicTextCompleter` reserves before each provider call
+        and a check in this function would be a second, weaker copy of it. Said explicitly so
+        the unused parameter does not read as a missing enforcement.
+
         Raises:
             ValueError: if ``views`` is empty, or two candidates share an id.
             AnswerLeakError: if the rendered judge prompt carries privileged ground truth.

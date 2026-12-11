@@ -352,3 +352,47 @@ def test_a_mutated_tool_description_reaches_both_consumers(harness: HarnessSpec)
     mutated = SurfaceMutation(tools=tuple(tools)).apply_to(harness)
     assert "MUTATED description." in workload1_surface(mutated).tool_descriptions[tools[0].name]
     assert "MUTATED description." in runtime_surface(mutated).tool_descriptions[tools[0].name]
+
+
+def test_a_failed_verification_leaves_the_artifact_untouched(
+    harness: HarnessSpec, tmp_path: Path
+) -> None:
+    """A half-written ``harness_spec.yaml`` is worse than no write at all.
+
+    It is what the §6 holdout evaluation loads, so the write stages and verifies first and
+    only then moves into place. Driven by making verification fail for real -- a mutation that
+    proposes the parent's own value -- and asserting the pre-existing file is byte-identical
+    afterwards, with no staging file left behind.
+    """
+    target = tmp_path / "harness_spec.yaml"
+    from nl2vf.harness import dump_harness_spec
+
+    dump_harness_spec(harness, target)
+    before = target.read_bytes()
+
+    with pytest.raises(WritebackVerificationError):
+        write_back(
+            harness,
+            SurfaceMutation(system_prompt=harness.system_prompt),
+            mutated_by=OptimizerId.B3_HARNESS_COEVO,
+            path=target,
+        )
+
+    assert target.read_bytes() == before
+    assert load_harness_spec(target).version == harness.version
+    assert list(tmp_path.glob(".*staging*")) == []
+
+
+def test_the_receipt_names_the_final_path_not_the_staging_one(
+    harness: HarnessSpec, tmp_path: Path
+) -> None:
+    target = tmp_path / "harness_spec.yaml"
+    receipt = write_back(
+        harness,
+        SurfaceMutation(system_prompt=harness.system_prompt + "\n\nRule."),
+        mutated_by=OptimizerId.B3_HARNESS_COEVO,
+        path=target,
+    )
+    assert receipt.path == target
+    assert target.is_file()
+    assert list(tmp_path.glob(".*staging*")) == []

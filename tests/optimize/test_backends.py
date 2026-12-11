@@ -522,7 +522,6 @@ def test_the_subprocess_firewall_layer_really_reaches_the_taskset(
     assert all(files.get("ids") is None for files in files_fields), files_fields
 
 
-@requires_verifiers
 @requires_compiled
 def test_the_compiled_taskset_keeps_withheld_material_out_of_the_module(tmp_path: Path) -> None:
     """Layer 2 is withheld by PLACEMENT alone here, so the placement is worth asserting.
@@ -541,3 +540,68 @@ def test_the_compiled_taskset_keeps_withheld_material_out_of_the_module(tmp_path
     if verifier_dir.is_dir():
         assert verifier_dir.parent == package
         assert not str(verifier_dir).startswith(str(module_dir))
+
+
+def test_skipping_the_retry_backoff_changes_no_outcome(
+    small_corpus, harness: HarnessSpec
+) -> None:
+    """The no-op sleeper must be behaviour-neutral, or it would buy speed with correctness.
+
+    ``Workload1Backend`` skips the declared retry backoff for the deterministic agents, so the
+    acceptance rule's latency clause measures compute rather than ``time.sleep``. That is only
+    legitimate if nothing else depends on the sleep -- the world clock is seeded rather than
+    wall-clock, and no observable signal reads ``RetryAttempt.slept_seconds`` -- so the claim
+    is asserted on real episodes rather than reasoned about.
+
+    Measured: identical pass/fail and byte-identical observables, 25.9s vs 34.0s.
+    """
+    slept = Workload1Backend(agent=AgentKind.CARELESS, sleep_backoff=True)
+    skipped = Workload1Backend(agent=AgentKind.CARELESS, sleep_backoff=False)
+
+    with_sleep = slept.run(harness, small_corpus, trials=1, candidate_id="slept")
+    without = skipped.run(harness, small_corpus, trials=1, candidate_id="skipped")
+
+    assert [r.passed for r in with_sleep.rollouts] == [r.passed for r in without.rollouts]
+    assert [r.observable.as_payload() for r in with_sleep.rollouts] == [
+        r.observable.as_payload() for r in without.rollouts
+    ]
+    assert [r.trajectory.as_payload() for r in with_sleep.rollouts] == [
+        r.trajectory.as_payload() for r in without.rollouts
+    ]
+
+
+def test_the_latency_clause_no_longer_penalises_the_retry_fix(
+    harness: HarnessSpec, transient_corpus
+) -> None:
+    """Regression test for a real defect in this subsystem's own acceptance rule.
+
+    With real backoff sleeps, a Variant B3 mutation that raises ``max_attempts`` is rejected
+    by the latency clause **for the thing it changed**: measured 1047ms -> 2052ms (1.96x, over
+    the 1.5x cap) while fixing 2 of 2 chaos tasks with both controls retained. Worse, the
+    verdict depended on the task mix -- on the 24-task corpus the sleeps were diluted across
+    22 fault-free tasks and the same mutation was accepted.
+
+    The gate was **not** relaxed to fix this; the measurement was. The 1.5x cap still stands.
+    """
+    from nl2vf.contracts import RetryPolicy
+    from nl2vf.optimize.metrics import score_candidate
+    from nl2vf.optimize.pareto import AcceptanceRule
+    from nl2vf.optimize.writeback import SurfaceMutation
+
+    backend = Workload1Backend(agent=AgentKind.CARELESS)
+    mutated = SurfaceMutation(
+        retry_policy=RetryPolicy.model_validate(
+            {**harness.retry_policy.model_dump(mode="python"), "max_attempts": 6}
+        )
+    ).apply_to(harness)
+
+    parent = score_candidate(backend.run(harness, transient_corpus, trials=1, candidate_id="A"))
+    candidate = score_candidate(
+        backend.run(mutated, transient_corpus, trials=1, candidate_id="B3")
+    )
+    verdict = AcceptanceRule().verdict(parent, candidate)
+
+    assert candidate.incident_fix_rate > parent.incident_fix_rate
+    assert candidate.control_retention == parent.control_retention
+    assert verdict.accepted, verdict.summary
+    assert AcceptanceRule().max_latency_multiple == 1.5

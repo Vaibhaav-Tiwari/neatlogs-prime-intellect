@@ -22,8 +22,23 @@ from pathlib import Path
 from typing import Any
 
 from nl2vf.contracts import OptimizerId
+from nl2vf.optimize.surfaces import B2_SURFACES, B3_SURFACES, Surface
 
-__all__ = ["run_export_rl", "run_optimize"]
+ARM_SURFACES: dict[OptimizerId, tuple[Surface, ...]] = {
+    OptimizerId.B1_BRIEF_PATCH: B3_SURFACES,
+    OptimizerId.B2_VF_GEPA: B2_SURFACES,
+    OptimizerId.B3_HARNESS_COEVO: B3_SURFACES,
+    OptimizerId.B4_BEST_OF_N: (),
+}
+"""Which surfaces each arm may mutate, and therefore which are worth probing.
+
+B1 patches any of the five; B2 is prompt-only (SPEC.md §9.1); B3 co-evolves all five; **B4
+mutates none** -- it is a test-time method, so there is no mutation for a reachability or
+sensitivity probe to be about, and reporting a verdict on surfaces it does not touch would
+imply it does.
+"""
+
+__all__ = ["ARM_SURFACES", "run_export_rl", "run_optimize"]
 
 Echo = Callable[[str], None]
 
@@ -44,6 +59,7 @@ def run_optimize(
     model: str,
     agent: str,
     seeds: str,
+    scenario: Sequence[str] | None,
     trials: int,
     generations: int,
     population: int,
@@ -53,8 +69,14 @@ def run_optimize(
     out_spec: Path | None,
     echo: Echo,
     research_log: Path | None = None,
+    completer_factory: Callable[[], Any] | None = None,
 ) -> None:
     """Run one optimizer arm and report what it did.
+
+    ``completer_factory`` exists so the B1 and B4 command paths are testable offline. Without
+    it the only way to exercise them end to end would be a real provider call, so they would
+    be the two arms whose *wiring* went unchecked -- and wiring is exactly what a command body
+    is.
 
     Raises:
         ValueError: for ``--mode manual``, an unknown ``--agent``, or an arm that cannot be
@@ -69,6 +91,7 @@ def run_optimize(
     )
     from nl2vf.optimize.budget import Budget
     from nl2vf.optimize.ids import optimizer_slug, variant_for_optimizer
+    from nl2vf.optimize.llm import AnthropicTextCompleter
     from nl2vf.optimize.sensitivity import probe_sensitivity
 
     variant = variant_for_optimizer(mode)  # raises for MANUAL, with the reason
@@ -83,7 +106,10 @@ def run_optimize(
     spec = load_harness_spec(harness_spec)
     backend = Workload1Backend(agent=kind, model=model)
     budget = Budget(ceiling_usd=budget_usd)
-    tasks = corpus_tasks(seeds=_parse_seeds(seeds))
+    tasks = corpus_tasks(
+        seeds=_parse_seeds(seeds),
+        scenario_names=list(scenario) if scenario else None,
+    )
     inputs = admit(
         list(tasks),
         context=f"nl2vf optimize --mode {mode.value}",
@@ -95,10 +121,27 @@ def run_optimize(
         f"against lock digest {inputs.lock_digest[:12]}"
     )
 
-    sensitivity = probe_sensitivity(backend, spec, inputs)
+    # Probe only the surfaces THIS arm mutates. Not just cheaper -- more honest: a B4 report
+    # carrying a verdict about the exemplar surface would imply B4 touches it, and B4 mutates
+    # nothing at all (it is test-time scaling), so for B4 there is nothing to probe.
+    probed = ARM_SURFACES[mode]
+    sensitivity = (
+        probe_sensitivity(backend, spec, inputs, surfaces=probed) if probed else None
+    )
     echo(f"backend {backend.capabilities.name}:")
-    for result in sensitivity.results:
-        echo(f"  {result.surface.value:32s} {result.sensitivity.value}")
+    if sensitivity is None:
+        echo(
+            "  (no surface probe: Variant B4 mutates no harness surface, so there is nothing "
+            "for a mutation to reach)"
+        )
+    else:
+        for result in sensitivity.results:
+            echo(f"  {result.surface.value:32s} {result.sensitivity.value}")
+
+    def build_completer() -> Any:
+        if completer_factory is not None:
+            return completer_factory()
+        return AnthropicTextCompleter(model=model, budget=budget)
 
     target = out_spec if out_spec is not None else harness_spec
     payload: dict[str, Any] = {}
@@ -107,7 +150,6 @@ def run_optimize(
     if mode is OptimizerId.B1_BRIEF_PATCH:
         from nl2vf.optimize.b1 import run_b1
         from nl2vf.optimize.brief import brief_from_observables, brief_from_scenarios
-        from nl2vf.optimize.llm import AnthropicTextCompleter
 
         # The brief is built from a baseline run's PRODUCTION-OBSERVABLE signals, which is
         # what a real incident brief contains. brief_from_scenarios() would use authored
@@ -129,10 +171,13 @@ def run_optimize(
             spec,
             inputs,
             backend,
-            AnthropicTextCompleter(model=model, budget=budget),
+            build_completer(),
             trials=trials,
             budget=budget,
             out_spec=target,
+            # Reuse the run the brief was built from: on the live backend a second baseline
+            # is 24 episodes of real inference measuring the same thing twice.
+            baseline_batch=baseline_for_brief,
         )
         summary = result.summary()
         payload = {
@@ -146,13 +191,12 @@ def run_optimize(
 
     elif mode is OptimizerId.B2_VF_GEPA:
         from nl2vf.optimize.b2 import run_b2
-        from nl2vf.optimize.llm import AnthropicTextCompleter
 
         result = run_b2(
             spec,
             inputs,
             backend,
-            AnthropicTextCompleter(model=model, budget=budget),
+            build_completer(),
             trials=trials,
             # gepa counts metric calls PER EXAMPLE, not per candidate: the seed valset
             # evaluation alone spends len(trainset), so a budget expressed in candidates
@@ -204,9 +248,8 @@ def run_optimize(
 
     else:  # OptimizerId.B4_BEST_OF_N
         from nl2vf.optimize.b4 import ObservableSelector, run_b4
-        from nl2vf.optimize.llm import AnthropicTextCompleter
 
-        judge = AnthropicTextCompleter(model=model, budget=budget) if budget_usd > 0 else None
+        judge = build_completer() if (budget_usd > 0 or completer_factory) else None
         result = run_b4(
             spec,
             inputs,

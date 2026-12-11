@@ -201,11 +201,13 @@ def scenario_summaries(
                 rollout.task.seed if rollout.task.seed is not None else -1, []
             ).append(rollout)
         seeds = sorted(by_seed)
-        classes = [
-            group[0].task.classify(passed=all(r.passed for r in by_seed[seed]))
-            for seed in seeds
-            for group in (by_seed[seed],)
-        ]
+        classes = []
+        for seed in seeds:
+            trials = by_seed[seed]
+            # One class per distinct SEED: a seed counts as passed only if every trial of it
+            # passed, so a repeated trial cannot inflate the evidence a saturation verdict
+            # rests on.
+            classes.append(trials[0].task.classify(passed=all(r.passed for r in trials)))
         summaries.append(
             ScenarioBaselineSummary.from_classes(
                 scenario_id=scenario_id,

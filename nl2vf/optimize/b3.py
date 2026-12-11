@@ -578,17 +578,23 @@ def run_b3(
     used: list[str] = []
 
     for generation in range(1, max(1, generations) + 1):
-        generation_best: tuple[CandidateScore, SurfaceMutation, HarnessSpec] | None = None
+        generation_best: tuple[CandidateScore, HarnessSpec] | None = None
         for index in range(max(1, population)):
             chosen = [
                 pool[rng.randrange(len(pool))]
                 for _ in range(max(1, mutations_per_candidate))
             ]
-            proposals = [
-                mutation
-                for mutation in (operator(parent_spec, rng) for operator in chosen)
-                if mutation is not None
-            ]
+            proposals: list[SurfaceMutation] = []
+            applied: list[str] = []
+            for operator in chosen:
+                mutation = operator(parent_spec, rng)
+                if mutation is None:
+                    # The operator did not apply to this spec. Recorded as not-used rather
+                    # than as used: `operators_used` should say which operators produced a
+                    # mutation, not which were drawn, or the report overstates the search.
+                    continue
+                proposals.append(mutation)
+                applied.append(operator.name)
             if not proposals:
                 continue
             candidate_spec, combined = _compose(parent_spec, proposals)
@@ -603,18 +609,18 @@ def run_b3(
                 budget=budget,
             )
             evaluated += 1
-            used.extend(operator.name for operator in chosen)
+            used.extend(applied)
             score = score_candidate(batch, baseline_agent=backend.capabilities.name)
             verdict = frontier.consider(parent_score, score, active_rule)
             if verdict.accepted and (
                 generation_best is None
                 or score.joint_reliability > generation_best[0].joint_reliability
             ):
-                generation_best = (score, combined, candidate_spec)
+                generation_best = (score, candidate_spec)
 
         if generation_best is None:
             continue
-        score, combined, candidate_spec = generation_best
+        score, candidate_spec = generation_best
         # Compound onto the accepted candidate, and re-derive the mutation against the
         # ORIGINAL parent so the single writeback carries the whole accumulated change.
         parent_spec = candidate_spec

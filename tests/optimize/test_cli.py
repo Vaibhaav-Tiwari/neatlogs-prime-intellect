@@ -24,6 +24,21 @@ from nl2vf.harness import dump_harness_spec, load_harness_spec
 runner = CliRunner()
 
 
+CLUSTER: tuple[str, ...] = (
+    "transient_429_exhausts_retry_budget",
+    "control_clean_refund_physical_us",
+    "transient_503_exhausts_budget_policy_read",
+    "control_clean_refund_marketplace_gb",
+)
+"""The transient-fault cluster, passed via ``--scenario``: 4 tasks instead of 24.
+
+These tests check the CLI's wiring, not an arm's signal, and the wiring is identical at any
+corpus size. The arms' measured numbers live in ``test_arms.py`` and the research log.
+"""
+
+CLUSTER_FLAGS: list[str] = [flag for name in CLUSTER for flag in ("--scenario", name)]
+
+
 @pytest.fixture
 def cli_lock(tmp_path: Path) -> Path:
     from nl2vf.firewall import write_holdout_lock
@@ -113,11 +128,12 @@ def test_b3_through_the_cli_writes_the_harness_and_logs_the_iteration(
             "11",
             "--research-log",
             str(log_path),
+            *CLUSTER_FLAGS,
         ]
     )
     assert result.exit_code == 0, result.output
-    assert "admitted 24 compile-split task(s)" in result.output
-    assert "12 chaos / 12 control" in result.output
+    assert "admitted 4 compile-split task(s)" in result.output
+    assert "2 chaos / 2 control" in result.output
     assert "logged iteration to" in result.output
     # The free path must stay free, so the ceiling is never touched.
     assert "spend: $0.0000" in result.output
@@ -142,13 +158,14 @@ def test_the_logged_counterevidence_names_a_concrete_failure(
     divergent consumers -- so it cannot decay into boilerplate.
     """
     log_path = tmp_path / "iterations.jsonl"
+    spec_path = dump_harness_spec(load_harness_spec(), tmp_path / "spec.yaml")
     result = _invoke(
         [
             "optimize",
             "--mode",
             "b3_harness_coevo",
             "--harness-spec",
-            str(tmp_path / "spec.yaml"),
+            str(spec_path),
             "--holdout-lock",
             str(cli_lock),
             "--generations",
@@ -159,9 +176,8 @@ def test_the_logged_counterevidence_names_a_concrete_failure(
             str(log_path),
             "--out-spec",
             str(tmp_path / "out.yaml"),
+            *CLUSTER_FLAGS,
         ]
-        if (dump_harness_spec(load_harness_spec(), tmp_path / "spec.yaml"))
-        else []
     )
     assert result.exit_code == 0, result.output
     record = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
@@ -193,6 +209,7 @@ def test_b4_through_the_cli_states_that_it_writes_no_harness(
             "2",
             "--research-log",
             str(log_path),
+            *CLUSTER_FLAGS,
         ]
     )
     assert result.exit_code == 0, result.output
@@ -234,3 +251,107 @@ def test_export_rl_exits_nonzero_on_an_invalid_package(tmp_path: Path) -> None:
     )
     assert result.exit_code == 1
     assert "FAILED" in result.output
+
+
+def test_b1_through_the_command_body_offline(cli_lock: Path, tmp_path: Path) -> None:
+    """Variant B1's *command path*, with a scripted completer instead of a provider.
+
+    Exercised through ``run_optimize`` rather than the Typer app, because the only thing that
+    differs is how the completer is built -- and without this seam B1 and B4 would be the two
+    arms whose wiring went unchecked, which is exactly what a command body is.
+
+    Also asserts the baseline reuse: on the live backend a redundant Variant A run is 24
+    episodes of real inference measuring the same thing twice.
+    """
+    import json as json_module
+
+    from nl2vf.contracts import OptimizerId
+    from nl2vf.optimize.cli_impl import run_optimize
+    from nl2vf.optimize.llm import ScriptedCompleter
+
+    spec_path = dump_harness_spec(load_harness_spec(), tmp_path / "spec.yaml")
+    log_path = tmp_path / "iterations.jsonl"
+    completer = ScriptedCompleter(
+        replies=[json_module.dumps({"why": "retry harder", "retry_policy": {"max_attempts": 6}})]
+    )
+    lines: list[str] = []
+
+    run_optimize(
+        mode=OptimizerId.B1_BRIEF_PATCH,
+        taskset=None,
+        harness_spec=spec_path,
+        holdout_lock=cli_lock,
+        model="claude-haiku-4-5-20251001",
+        agent="careless",
+        seeds="1",
+        scenario=list(CLUSTER),
+        trials=1,
+        generations=1,
+        population=1,
+        best_of_n=2,
+        budget_usd=0.0,
+        seed=0,
+        out_spec=tmp_path / "b1.yaml",
+        echo=lines.append,
+        research_log=log_path,
+        completer_factory=lambda: completer,
+    )
+    output = "\n".join(lines)
+    assert "OUR OWN CONSTRUCTION" in output, output
+    assert "B1 patched" in output
+    assert completer.calls, "the completer was never called"
+    # The brief really was built from observable signals, not authored prose.
+    assert "upper bound" not in output.lower()
+
+    patched = load_harness_spec(tmp_path / "b1.yaml")
+    assert patched.retry_policy.max_attempts == 6
+    assert patched.provenance is not None
+    assert patched.provenance.mutated_by is OptimizerId.B1_BRIEF_PATCH
+
+    record = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
+    assert record["variant"] == "B1"
+    assert record["details"]["brief"]["implies_neatlogs_parity"] is False
+
+
+def test_b4_is_probed_for_no_surfaces_because_it_mutates_none() -> None:
+    """B4 is test-time scaling: there is no mutation for a probe to be about.
+
+    Reporting a reachability or sensitivity verdict on surfaces B4 does not touch would imply
+    it touches them, which is the kind of plausible-looking detail that makes a report harder
+    to read rather than easier. (It is also four fewer backend runs per invocation.)
+    """
+    from nl2vf.contracts import OptimizerId
+    from nl2vf.optimize.cli_impl import ARM_SURFACES
+    from nl2vf.optimize.surfaces import B2_SURFACES, B3_SURFACES
+
+    assert ARM_SURFACES[OptimizerId.B4_BEST_OF_N] == ()
+    assert ARM_SURFACES[OptimizerId.B2_VF_GEPA] == B2_SURFACES
+    assert ARM_SURFACES[OptimizerId.B3_HARNESS_COEVO] == B3_SURFACES
+    assert ARM_SURFACES[OptimizerId.B1_BRIEF_PATCH] == B3_SURFACES
+    assert set(ARM_SURFACES) == {
+        OptimizerId.B1_BRIEF_PATCH,
+        OptimizerId.B2_VF_GEPA,
+        OptimizerId.B3_HARNESS_COEVO,
+        OptimizerId.B4_BEST_OF_N,
+    }
+
+
+def test_the_b4_run_says_why_it_probed_nothing(cli_lock: Path, tmp_path: Path) -> None:
+    """Silence would read as a missing probe rather than an inapplicable one."""
+    log_path = tmp_path / "iterations.jsonl"
+    result = _invoke(
+        [
+            "optimize",
+            "--mode",
+            "b4_best_of_n",
+            "--holdout-lock",
+            str(cli_lock),
+            "--best-of-n",
+            "2",
+            "--research-log",
+            str(log_path),
+            *CLUSTER_FLAGS,
+        ]
+    )
+    assert result.exit_code == 0, result.output
+    assert "mutates no harness surface" in result.output

@@ -278,6 +278,37 @@ def test_a_fenced_reply_is_accepted() -> None:
     assert rationale == "r"
 
 
+def test_b1_reuses_a_supplied_baseline_instead_of_re_running_it(
+    careless_backend, small_corpus, harness: HarnessSpec
+) -> None:
+    """On the live backend a redundant baseline is 24 episodes of real inference.
+
+    The caller already has one, because a production-observable brief is built from exactly
+    that run -- so re-running it would spend most of the project's per-run ceiling measuring
+    the same thing twice.
+    """
+    from nl2vf.optimize.brief import brief_from_observables
+
+    baseline = careless_backend.run(harness, small_corpus, trials=1, candidate_id="A")
+    brief = brief_from_observables(baseline.rollouts)
+    result = run_b1(
+        brief,
+        harness,
+        small_corpus,
+        careless_backend,
+        ScriptedCompleter(
+            replies=[json.dumps({"why": "r", "retry_policy": {"max_attempts": 6}})]
+        ),
+        trials=1,
+        out_spec=None,
+        baseline_batch=baseline,
+    )
+    assert result.baseline.candidate_id == "A", (
+        "the supplied baseline was ignored and a fresh one was run"
+    )
+    assert result.candidate is not None
+
+
 def test_b1_writes_its_accepted_patch_into_the_artifact(
     careless_backend, small_corpus, harness: HarnessSpec, tmp_path: Path
 ) -> None:
@@ -491,24 +522,41 @@ def test_guardrail_operators_are_dropped_when_the_backend_implements_none() -> N
     assert operators
 
 
-def test_b3_finds_the_retry_improvement_and_writes_it_back(
-    careless_backend, corpus, harness: HarnessSpec, tmp_path: Path
+def test_b3_accepts_and_writes_back_a_real_improvement(
+    careless_backend, transient_corpus, harness: HarnessSpec, tmp_path: Path
 ) -> None:
-    """The arm, end to end, on the real corpus: a measured accepted improvement.
+    """The arm end to end on real episodes: find, accept, write back, and verify.
 
-    Seeded, so it reproduces: 0/12 chaos fixed -> 2/12, with 12/12 controls retained, written
-    back to the artifact with provenance. Slow (it evaluates real episodes) and worth it --
-    this is the test that would catch B3 silently finding nothing.
+    The operator pool is restricted to the retry surface **on purpose**. The question this
+    test asks is whether B3's machinery turns a real improvement into a written, provenance-
+    stamped artifact; whether a random draw happens to reach a particular operator within N
+    candidates is a different question, and answering both in one test makes the whole thing
+    flaky without making either claim stronger. Searching for a seed that finds it inside the
+    budget would be exactly the post-hoc selection SPEC.md §7 rule 2 warns about.
+
+    The unrestricted search is measured and recorded instead: on the full 24-task corpus with
+    seed 11, 5 generations x 8 candidates, B3 accepted a candidate taking incident pass^1
+    from 0.000 to 0.167 with 12/12 controls retained (research_log/iterations.jsonl,
+    agent5-subsystem-f-001). ``test_the_default_pool_contains_the_operator_that_works``
+    below pins the other half with no episodes at all.
     """
+    corpus = transient_corpus
+    retry_only = tuple(
+        operator
+        for operator in default_operators()
+        if operator.surface is Surface.RETRY_POLICY
+    )
+    assert retry_only
     target = tmp_path / "evolved.yaml"
     result = run_b3(
         harness,
         corpus,
         careless_backend,
-        generations=3,
-        population=6,
-        mutations_per_candidate=2,
+        generations=2,
+        population=3,
+        mutations_per_candidate=1,
         seed=11,
+        operators=retry_only,
         out_spec=target,
     )
     assert result.winner is not None, result.summary()
@@ -521,12 +569,37 @@ def test_b3_finds_the_retry_improvement_and_writes_it_back(
     assert reloaded.provenance is not None
     assert reloaded.provenance.mutated_by is OptimizerId.B3_HARNESS_COEVO
     assert reloaded.provenance.parent_version == harness.version
-    # The improvement is real: the written harness scores what the winner scored.
+    assert reloaded.retry_policy.max_attempts > harness.retry_policy.max_attempts
+
+    # The improvement is real: the harness ON DISK scores what the winner scored.
     rerun = careless_backend.run(reloaded, corpus, trials=1, candidate_id="verify")
     chaos = [rollout for rollout in rerun.rollouts if rollout.task.chaos]
     assert sum(rollout.passed for rollout in chaos) / len(chaos) == pytest.approx(
         result.winner.incident_fix_rate
     )
+
+
+def test_the_default_pool_contains_the_operator_that_works(harness: HarnessSpec) -> None:
+    """The other half of the above, with no episodes: the known-good mutation is reachable.
+
+    Pinned because it is the one measured free signal B3 has. If ``raise_retry_attempts``
+    ever left the default pool, the arm would still pass every mechanical test and quietly
+    stop being able to find anything.
+    """
+    import random
+
+    names = {operator.name for operator in default_operators()}
+    assert "raise_retry_attempts" in names
+
+    operator = next(
+        op for op in default_operators() if op.name == "raise_retry_attempts"
+    )
+    rng = random.Random(0)
+    mutation = operator(harness, rng)
+    assert mutation is not None
+    assert mutation.retry_policy is not None
+    assert mutation.retry_policy.max_attempts > harness.retry_policy.max_attempts
+    assert mutation.surfaces == (Surface.RETRY_POLICY,)
 
 
 def test_b3_reports_the_surfaces_whose_wins_may_not_transfer(

@@ -134,3 +134,35 @@ def scripted_patch_reply(**surfaces: object) -> str:
 
 def task_ids(tasks: Sequence[OptimizationTask]) -> list[str]:
     return [task.task_id for task in tasks]
+
+
+TRANSIENT_CLUSTER: tuple[str, ...] = (
+    "transient_429_exhausts_retry_budget",
+    "control_clean_refund_physical_us",
+    "transient_503_exhausts_budget_policy_read",
+    "control_clean_refund_marketplace_gb",
+)
+"""The two transient-fault chaos scenarios and their declared paired controls.
+
+Chosen because the measured free signal lives here: raising ``retry_policy.max_attempts``
+fixes exactly these two, and their paired controls are what a careless mutation would break.
+Using the declared pairs rather than arbitrary controls keeps the Control Retention denominator
+meaningful -- an unpaired control measures a different scenario's health.
+"""
+
+
+@pytest.fixture
+def transient_corpus(lock_path: Path) -> AdmittedInputs:
+    """The transient-fault cluster: the smallest task set that can still show the B3 signal.
+
+    Four tasks instead of twenty-four, so the end-to-end B3 test stays inside CI's budget
+    without weakening its assertion: the operator draws depend only on the seed and the spec,
+    not on the task set, so the search takes the same trajectory and only the scoring narrows.
+    """
+    from nl2vf.optimize.backends.workload1 import corpus_tasks
+
+    return admit(
+        list(corpus_tasks(seeds=(1,), scenario_names=TRANSIENT_CLUSTER)),
+        context="test/transient-cluster",
+        lock_path=lock_path,
+    )

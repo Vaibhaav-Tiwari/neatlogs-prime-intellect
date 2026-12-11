@@ -313,6 +313,7 @@ def run_b1(
     budget: Budget | None = None,
     out_spec: Path | str | None = DEFAULT_HARNESS_SPEC_PATH,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    baseline_batch: object | None = None,
 ) -> B1Result:
     """Run Variant B1: brief in, patched harness out, measured both before and after.
 
@@ -336,6 +337,12 @@ def run_b1(
             is what the test suite does; the default is the shared artifact, because an
             improvement that does not round-trip through it does not exist.
         max_tokens: output cap per model call.
+        baseline_batch: an already-computed Variant A batch over the same ``inputs``, reused
+            instead of re-running it. The caller usually has one, because a
+            production-observable brief is built from exactly that run -- and on the live
+            backend a redundant baseline is 24 episodes of real inference, which at ~12 model
+            calls each is most of the project's per-run ceiling spent measuring the same thing
+            twice.
 
     Returns:
         A :class:`B1Result`, including the baseline score even when every patch was rejected.
@@ -346,10 +353,12 @@ def run_b1(
     # B1 may touch any of the five surfaces, so nothing is *required* here -- but an
     # unreachable surface means a patch to it would score as "no help" rather than "not
     # applied", so the report carries the probe.
-    baseline_batch = backend.run(
-        spec, inputs, trials=trials, candidate_id="A-baseline", budget=budget
+    batch = (
+        baseline_batch
+        if baseline_batch is not None
+        else backend.run(spec, inputs, trials=trials, candidate_id="A-baseline", budget=budget)
     )
-    baseline = score_candidate(baseline_batch, baseline_agent=backend.capabilities.name)
+    baseline = score_candidate(batch, baseline_agent=backend.capabilities.name)
 
     prompt = brief.render(spec)
     rejections: list[str] = []

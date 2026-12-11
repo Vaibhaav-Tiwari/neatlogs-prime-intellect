@@ -16,6 +16,16 @@ The cost clause is a *multiple* of the parent's cost rather than an absolute: th
 number depends on the backend (zero for the deterministic reference agents) and a rule written
 in dollars would silently stop binding there.
 
+**A caveat on the latency clause, found by it misfiring.** A mutation that raises
+``retry_policy.max_attempts`` adds declared backoff sleep, so it increases measured latency
+*because of the thing it changed*. On the deterministic backend that sleep is pure test
+overhead and is skipped (``Workload1Backend.sleep_backoff``), which is why the 1.5x cap could
+stay strict rather than being relaxed to accommodate an artifact. On the **live** backend the
+backoff is genuine production latency, and a retry-increasing mutation there is a real
+reliability-for-latency trade -- so a reviewer running the live arm should set
+:attr:`AcceptanceRule.max_latency_multiple` deliberately rather than inheriting 1.5x, and
+:meth:`AcceptanceRule.describe` prints whatever was chosen so the report cannot hide it.
+
 A note on what the frontier is for. :class:`ParetoFrontier` keeps every non-dominated
 candidate, which is the right structure for the §6 cost/latency Pareto curve. But only one
 harness can be written back, so :meth:`ParetoFrontier.winner` picks it, by a rule stated in

@@ -551,6 +551,17 @@ def optimize(
     seeds: Annotated[
         str, typer.Option("--seeds", help="Comma-separated corpus seeds to optimize over.")
     ] = "1",
+    scenario: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--scenario",
+            help=(
+                "Restrict to these Workload 1 scenarios; repeatable. Omit for the whole "
+                "corpus. Pair a chaos scenario with its declared control, or Control "
+                "Retention measures a different scenario's health."
+            ),
+        ),
+    ] = None,
     trials: Annotated[
         int, typer.Option("--trials", "-k", min=1, help="Rollouts per task per candidate.")
     ] = 1,
@@ -603,6 +614,7 @@ def optimize(
         model=model,
         agent=agent,
         seeds=seeds,
+        scenario=scenario,
         trials=trials,
         generations=generations,
         population=population,
