@@ -23,7 +23,7 @@ from workloads.ops_sql_agent.episode import (
     read_manifest,
 )
 from workloads.ops_sql_agent.reference_agents import careless_factory, competent_factory
-from workloads.ops_sql_agent.scenarios import SCENARIOS, get_scenario
+from workloads.ops_sql_agent.scenarios import SCENARIOS, Role, get_scenario
 
 # Typer renders errors through Rich, which styles them with ANSI escapes. Asserting on raw
 # `result.output` therefore tests the *presentation* rather than the behaviour, and that is
@@ -201,13 +201,17 @@ def test_list_scenarios_lists_the_whole_catalogue() -> None:
     out = cli_text(result)
     for scenario in SCENARIOS:
         assert scenario.name in out
-    assert "12 chaos, 12 control" in out
+    # Derived, not frozen: a literal count re-breaks on every legitimate scenario added,
+    # and the property worth asserting is that the summary agrees with the catalogue.
+    chaos = sum(1 for s in SCENARIOS if s.role is Role.CHAOS)
+    assert f"{len(SCENARIOS)} scenario(s): {chaos} chaos, {len(SCENARIOS) - chaos} control" in out
 
 
 def test_list_scenarios_can_filter_by_role() -> None:
     result = runner.invoke(app, ["list-scenarios", "--role", "chaos"])
     assert result.exit_code == 0, result.output
-    assert "12 scenario(s): 12 chaos, 0 control" in cli_text(result)
+    chaos = sum(1 for s in SCENARIOS if s.role is Role.CHAOS)
+    assert f"{chaos} scenario(s): {chaos} chaos, 0 control" in cli_text(result)
 
 
 def test_list_scenarios_can_filter_by_family() -> None:
@@ -242,8 +246,9 @@ def test_run_offline_with_the_reference_agent(tmp_path) -> None:
         ],
     )
     assert result.exit_code == 0, result.output
-    assert "24/24 episode(s) matched ground truth" in cli_text(result)
-    assert len(read_manifest(path)) == 24
+    total = len(SCENARIOS)
+    assert f"{total}/{total} episode(s) matched ground truth" in cli_text(result)
+    assert len(read_manifest(path)) == len(SCENARIOS)
 
 
 def test_run_fails_loudly_when_a_control_regresses(tmp_path) -> None:

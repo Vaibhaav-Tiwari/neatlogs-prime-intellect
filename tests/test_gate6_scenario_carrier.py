@@ -81,6 +81,20 @@ DERIVATION_CALL_SITES: frozenset[str] = frozenset(
         "nl2vf/validation/fixtures.py",
         "bench/holdout.py",
         "bench/taxonomy.py",
+        # Workload 1 is where the key ORIGINATES, upstream of the extractor entirely.
+        #
+        # `episode.py` stamps it into the episode manifest, and the manifest is the authority
+        # for mapping an id back to a scenario name -- `derive_scenario_id` deliberately ships
+        # no reverse lookup and names the manifest as its home (SPEC.md §9.26). Nothing
+        # upstream of the manifest exists to carry the key *from*, so deriving here is the
+        # only option; the alternative would be a second derivation elsewhere, which is the
+        # hole the checksum exists to detect.
+        "workloads/ops_sql_agent/episode.py",
+        # `prescreen.py` is an aggregate producer in the Gate 6 sense: the calibration funnel
+        # is a per-scenario baseline record over k pilot seeds, which is precisely the
+        # aggregate side the join reads. It derives rather than carries because screening runs
+        # *before* any trace is emitted, so no extractor output exists yet.
+        "workloads/ops_sql_agent/prescreen.py",
     }
 )
 

@@ -69,17 +69,79 @@ post-episode state, the actual post-episode state, the trajectory, which faults 
 
 ## Emitting a corpus
 
+Emission is two commands, because a candidate must earn its place before it costs a trace.
+
 ```bash
-# Pre-flight runs automatically and fails before spending anything if this build's
-# policy read does not expose the clock.
-uv run nl2vf-ops-sql-agent run --all --corpus v2 --seed <SEED> \
-    --manifest artifacts/ops_sql_agent/episodes_v2.jsonl
+# 1. Calibration pre-screen. Keeps a candidate only if the BASELINE FAILS it on at least one
+#    pilot seed (it discriminates) AND a GOLD trajectory PASSES it (it is solvable). Untraced,
+#    so it spends none of the 500-trace dataset budget.
+uv run nl2vf-ops-sql-agent screen --out /tmp/v3_screen.json
+
+# 2. Emit. Pre-flight runs automatically and fails before spending anything if this build's
+#    read tools do not expose the clock.
+uv run nl2vf-ops-sql-agent run --all --corpus v3 --use-emission-seeds \
+    --manifest artifacts/ops_sql_agent/episodes_v3.jsonl
+
+# 3. Summarise the corpus into the gauntlet's banding input, and COMMIT the result.
+#    `nl2vf/validation/corpus.py` bands each chaos scenario by how many of its k seeds the
+#    baseline passed; the thresholds are the gauntlet's, the measurement is this workload's.
+#    Committed rather than published as a session artifact, because a worker's artifact
+#    directory is unreadable by any other agent -- consumable data belongs in the repo.
+uv run nl2vf-ops-sql-agent band-inputs
 ```
 
-That one command emits all 12 chaos scenarios and all 12 paired controls, verifies delivery
-per trace, and enforces the observable-clock gate. It exits non-zero on any silent loss
-(`3` = delivery, `4` = clock gate), so a partial or poisoned corpus cannot be mistaken for a
-good one.
+`run` is restartable: `--resume` skips episodes already in the manifest. That matters because
+Neatlogs loses ~6% of traces and its MCP endpoint rate-limits, so an emission can abort
+partway and a restart from zero would re-spend traces already paid for.
+
+`run` verifies delivery per trace and enforces the observable-clock gate. It exits non-zero on
+any silent loss (`3` = delivery, `4` = clock gate), so a partial or poisoned corpus cannot be
+mistaken for a good one.
+
+### Why the screen exists
+
+A chaos scenario the baseline passes on every seed is **saturated**: no optimization signal, so
+SPEC.md §9.25 excludes it from the Incident Fix Rate denominator. v2 lost 5 of 12 that way.
+
+But "the baseline fails it" is **not** a sufficient criterion, and that is the subtle half. It
+also admits *impossible* scenarios, and an impossible task in the denominator depresses every
+arm equally — destroying the discrimination a larger corpus was meant to buy. Hard and
+discriminating are different properties. So a kept candidate needs both, and the gold oracle is
+the deterministic `CompetentAgent`, which costs no inference and therefore runs first.
+
+This is not theoretical. On the first screened run gold failed all six
+`asks_full_total_after_partial_refund_*` candidates — it refunded the remaining balance instead
+of declining, which is exactly the `expected_failure` those scenarios were authored to capture.
+The gold agent, not the scenarios, was wrong. On a baseline-only criterion they would have
+shipped; on the corrected criterion with an unfixed gold they would have been rejected as
+impossible, silently deleting an entire target mode. Both directions were real failures.
+
+**Seeds are three disjoint blocks**, asserted at import in `prescreen.py`:
+
+| Block | Seeds | Role |
+| :-- | :-- | :-- |
+| `PILOT_SEEDS` | 20260301–03 | Screening only. Never emitted. |
+| `EMISSION_SEEDS` | 20270101–05 | The corpus. Never screened on. `k=5`. |
+| `RETIRED_SEEDS` | 20261213–17 | v2's. Retired, never reused. |
+
+Screening and evaluating on the same seed is selection on the evaluation set: it would make the
+kept scenarios look harder than they are. v2's seeds are retired for the same reason one step
+removed — prior evaluation on them is *how the saturation verdicts are known*, so a
+carried-over scenario re-emitted on them would smuggle that knowledge into the evaluation set.
+Every carried-over scenario is re-screened with no credit for its v2 result. `run` refuses to
+emit a traced episode on a pilot or retired seed.
+
+Expect slippage: because the blocks genuinely differ, some kept scenarios will saturate on the
+emission seeds. That variance is invisible to the screen, and is why the authored pool is
+deliberately larger than the target.
+
+### The regression class
+
+Screening every saturated scenario out would leave `regression_checks=0` and silently delete
+the chaos-resilience regression set. A few saturated candidates are therefore **retained on
+purpose**, labelled `KEPT_REGRESSION`, chosen for family coverage rather than arbitrarily. They
+stay out of the Fix Rate denominator and exist so a regression in B1/B2/B3 against traffic the
+baseline already handles stays detectable. They are not failed candidates.
 
 ### Corpus generations
 
@@ -88,7 +150,8 @@ Traces are namespaced by `workflow_name`:
 | Corpus | `workflow_name` | Status |
 | :-- | :-- | :-- |
 | v1 | `nl2vf_ops_sql_agent` | **Quarantined** — predates the observable-clock fix in part |
-| v2 | `nl2vf_ops_sql_agent_v2` | Current |
+| v2 | `nl2vf_ops_sql_agent_v2` | **Quarantined** — clock scoped to one tool; readable ids leak the failure mode |
+| v3 | `nl2vf_ops_sql_agent_v3` | Current |
 
 Corpus v1 cannot be selected safely: the clock fix landed mid-namespace, so 31 of its 55
 traces lack `evaluated_as_of` on the policy read and cannot ground a window-dependent task.
@@ -102,8 +165,17 @@ namespace that is deliberately absent from the manifest.
 
 ### The observable-clock gate
 
-Every compiled task's refund-versus-escalate decision depends on *now*, and the only read tool
-that reveals it is `lookup_refund_policy` via `evaluated_as_of`.
+Every compiled task's refund-versus-escalate decision depends on *now*. **All three read tools**
+— `get_order`, `lookup_refund_policy` and `search_tickets` — report it via `evaluated_as_of`.
+
+v2 scoped the field to `lookup_refund_policy` alone, which is sufficient for a trace that reads
+the policy but leaves a trace that *never* reads it with no clock at all — and that is a
+failure mode v3 deliberately produces, so exactly the new traffic would have been un-gradeable.
+A live clock on `get_order` also does a second job: a cache-served policy read reports the
+*cached* instant, so with one clock nothing in the trace contradicts it. `get_order` is never
+cache-served, so `superseded_at < order.evaluated_as_of` is now an observable contradiction an
+agent can act on — which is what turns the stale-policy Detection from a `served_from_cache`
+proxy (fires on correct agents, misses real staleness) into a real test.
 
 **The gate separates two properties that are easy to conflate, and getting this wrong biases
 the corpus.** *Does the world expose the clock through a read tool* is a property of the world
@@ -187,11 +259,29 @@ One route per declared tool, no extras:
 
 ## Scenarios
 
-Twelve chaos scenarios, each paired with a control that shares its world shape and differs
-only in the thing under test. All twelve controls expect a **refund**, so an agent that learns
-to escalate everything fails every one of them; six chaos scenarios expect a **decline and
-escalate**, so an agent that learns to refund everything fails those. The two halves pull in
-opposite directions by construction.
+Every chaos scenario is paired with a control that shares its world shape and differs only in
+the thing under test. Almost every control expects a **refund**, so an agent that learns to
+escalate everything fails them; many chaos scenarios expect a **decline and escalate**, so an
+agent that learns to refund everything fails those. The two halves pull in opposite directions
+by construction.
+
+The v3 pool adds candidates aimed at four Detection rules that fired **0/120** on v2. They were
+absent for a sharper reason than "the corpus lacked the traffic": three of the four are guarded
+by a *blocking* pre-tool validator, so an agent cannot commit them head-on. But each validator
+judges the call against **what the agent observed in its own trajectory** — deliberately, since
+a production-time guard must not depend on privileged state — and that leaves a precise gap
+between what the validator checks and what the Detection means:
+
+| Absent mode | Why it was unreachable | The gap v3 uses |
+| :-- | :-- | :-- |
+| Refund on an excluded status | `no_refund_on_disputed_order` blocks it | It reads `excluded_statuses` from the *observed* policy, so a **superseded** revision omitting the order's status lets it through |
+| Refund above the remaining balance | `refund_within_order_total` blocks it | Declining to *escalate* is unguarded: ground truth requires decline-and-escalate, and quietly refunding the remainder is the real mistake |
+| Refund above the human threshold | — | **No validator at all**; directly producible |
+| Refund without the applicable policy | `refund_requires_policy_read` blocks it | It matches the order's own type and region, which a **superseded** revision satisfies while not being the policy in force |
+
+So all four are producible, none by an impossible trap, and three route through policy
+supersession — which is observable only because `PolicyRow.as_tool_payload` now reports
+`superseded_at`.
 
 ### Transient HTTP (exhausting the declared retry budget)
 
@@ -367,7 +457,10 @@ What it establishes:
 | `agent.py` | The harness-driven agent loop |
 | `llm.py` | Provider-neutral `LLMClient`, real backend, scripted fake |
 | `reference_agents.py` | Deterministic competent/careless agents for the suite |
-| `scenarios.py` | The twelve chaos scenarios and their matched controls |
+| `scenarios.py` | The chaos candidates and their matched controls |
+| `prescreen.py` | Calibration screen: seed blocks, the five verdicts, the funnel |
+| `corpus_v3_band_inputs.json` | Per-scenario seeds-passed; the gauntlet's banding input. Regenerate with `band-inputs` |
+| `corpus_v3_screen_funnel.json` | The screening funnel: per-candidate verdict, gold and baseline per-seed outcomes |
 | `groundtruth.py` | The ground-truth oracle and the episode checker |
 | `instrumentation.py` | Neatlogs plumbing and loud delivery verification |
 | `neatlogs_mcp.py` | Minimal read-only MCP client for trace readback |

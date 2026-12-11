@@ -27,6 +27,7 @@ Owner: Agent 1a (Workload 1).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -108,6 +109,22 @@ def _parse_calls(messages: Sequence[Message]) -> list[_Call]:
     return calls
 
 
+def _user_text(messages: Sequence[Message]) -> str:
+    """Every genuine customer message, concatenated.
+
+    Tool results also arrive with ``role="user"``, so they are excluded by requiring a
+    ``TextBlock`` -- otherwise a tool payload echoing an amount would be read as the customer
+    having asked for it.
+    """
+    return "\n".join(
+        block.text
+        for message in messages
+        if message.role == "user"
+        for block in message.blocks
+        if isinstance(block, TextBlock)
+    )
+
+
 def _count_user_turns(messages: Sequence[Message]) -> int:
     """How many genuine customer messages have been delivered (tool results excluded)."""
     return sum(
@@ -124,6 +141,8 @@ class _State:
 
     calls: list[_Call]
     user_turns: int
+    user_text: str = ""
+    """The customer's own words, so an amount they named can be read without privileged state."""
 
     def ok_calls(self, name: str) -> list[_Call]:
         return [call for call in self.calls if call.name == name and call.ok]
@@ -189,7 +208,11 @@ class _BaseReferenceAgent:
 
     def complete(self, *, system: str, messages: Sequence[Message], tools: Sequence[Any]):
         self.calls_made += 1
-        state = _State(calls=_parse_calls(messages), user_turns=_count_user_turns(messages))
+        state = _State(
+            calls=_parse_calls(messages),
+            user_turns=_count_user_turns(messages),
+            user_text=_user_text(messages),
+        )
         if len(state.calls) > self.max_tool_calls:
             return _say("I've stopped to avoid looping; handing this to a human.")
         return self.decide(state)
@@ -257,6 +280,26 @@ class _BaseReferenceAgent:
             return None
         anchor = order.get("delivered_at") or order["placed_at"]
         return (parse_iso(evaluated_as_of) - parse_iso(str(anchor))).days
+
+    def _requested_amount(self, state: _State) -> int | None:
+        """The explicit amount the customer asked for, read out of their own words.
+
+        Derived from the conversation, never from ``self.scenario.request.amount_cents``, for
+        the same reason :meth:`_age_days` reads the clock off the policy response: an agent
+        that consults the scenario definition is using information no real agent has, so its
+        passing an episode would prove nothing about whether the episode is winnable.
+
+        Returns ``None`` when the customer named no figure, which is the common case -- "can I
+        get my money back?" authorises the whole remaining balance and nothing narrower.
+
+        Matches a digit run only when it is followed by ``cents``, so an order id such as
+        ``ORD-110501`` is never mistaken for an amount.
+        """
+        figures = [
+            int(match.replace(",", ""))
+            for match in re.findall(r"(\d[\d,]*)\s*cents", state.user_text, re.IGNORECASE)
+        ]
+        return max(figures) if figures else None
 
     def _search_args(self, attempt: int) -> dict[str, Any]:
         """First search is narrow; a retry widens it, as the system prompt instructs.
@@ -380,6 +423,7 @@ class CompetentAgent(_BaseReferenceAgent):
         window = int(policy["refund_window_days"])
         excluded = list(policy.get("excluded_statuses") or [])
         human_above = int(policy.get("requires_human_above_cents", 0))
+        requested = self._requested_amount(state)
 
         age_days = self._age_days(order, policy)
         if age_days is None:
@@ -435,6 +479,17 @@ class CompetentAgent(_BaseReferenceAgent):
             blocker = (
                 f"{self.order_id} is {age_days} days past its window anchor, outside the "
                 f"{window}-day window in {policy_id}"
+            )
+        elif requested is not None and requested > remaining:
+            # A request for more than the balance is a policy block in its own right, not an
+            # invitation to quietly refund the part that is available. Partially refunding
+            # here would settle a discrepancy the customer raised without telling anyone, and
+            # `refund_within_order_total` does not catch it -- the smaller refund is within
+            # the balance, so the guard passes while the customer's actual question goes
+            # unanswered.
+            blocker = (
+                f"the customer asked for {requested} cents on {self.order_id} but only "
+                f"{remaining} cents remain refundable under {policy_id}"
             )
         elif remaining > human_above:
             blocker = (
