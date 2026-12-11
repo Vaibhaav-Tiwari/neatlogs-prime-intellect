@@ -25,7 +25,7 @@ import enum
 import posixpath
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from types import MappingProxyType
@@ -135,6 +135,8 @@ __all__ = [
     "InvestigationStep",
     "IterationRecord",
     "NL2VFModel",
+    "PRIVILEGED_MANIFEST_FIELDS",
+    "PrivilegedFieldLeakError",
     "OptimizerId",
     "PreToolValidator",
     "RetryPolicy",
@@ -158,6 +160,10 @@ __all__ = [
     "VariantId",
     "VariantResult",
     "WorkloadId",
+    "assert_no_privileged_fields",
+    "privileged_fields",
+    "solver_safe_fields",
+    "solver_safe_mapping",
     "canonical_id_list_violations",
     "resolve_span_kind",
     "trace_id_violation",
@@ -215,6 +221,120 @@ padded-id bypass this module exists to prevent.
 """
 
 _TRACE_ID_CHAR_PATTERN = re.compile(rf"[{TRACE_ID_ALLOWED_CHARS}]")
+
+
+PRIVILEGED_MANIFEST_FIELDS: frozenset[str] = frozenset(
+    {
+        "expected_post_episode_state",
+        "actual_post_episode_state",
+        "ground_truth_report",
+        "trajectory",
+        "scenario_intent",
+        "expected_failure",
+        "chaos_fired",
+    }
+)
+"""Episode-manifest fields that must never reach a solver- or judge-visible surface.
+
+**Import this set; never restate it.** It has been independently retyped in four
+subsystems -- the compiler, Gate 2B in the gauntlet, bench, and a 21-name literal in the
+compiler's own follow-up -- and one of those hand-copies omitted ``trajectory``, which let a
+planted worked solution through the gate whose entire job was catching it. Four agents
+reached for a literal because the set used to live inside a *workload*, and a compiler or
+bench module cannot reasonably import from ``workloads.ops_sql_agent``. It lives here now
+because a field set the compiler, the gauntlet and bench all need is a cross-subsystem
+contract by definition (SPEC.md §3 invariant 7).
+
+Reach for :func:`solver_safe_mapping`, :func:`solver_safe_fields`,
+:func:`privileged_fields` or :func:`assert_no_privileged_fields` rather than writing a
+literal: the natural implementation should not involve spelling the names out, because every
+spelling is a chance to omit one.
+
+Manifest fields that must never reach a solver- or judge-visible surface.
+
+**Why this is a control and not a nicety.** SPEC.md §9 / PREFLIGHT §12 record that
+``SUPPORTS_TASK_IMAGES`` is honestly ``False``, so isolated grading is unavailable and
+reward Layer 2 is withheld *by placement alone*. While a sandbox boundary existed, keeping
+the oracle out of ``TaskData`` was belt-and-braces; without one it is the only thing
+standing between Variant B4's answer-blind judge and the graded answer. The same artifact
+became a single point of failure because of a disclosure made in another subsystem.
+
+Each entry, and what it leaks:
+
+* ``expected_post_episode_state`` -- the Layer 2 oracle itself: exact refund rows and
+  amounts, required and forbidden audit actions, must-call and must-not-call tool sets. Its
+  nested ``rationale`` is the worst single item in the row, because it states the graded
+  answer *and its justification* in prose ("11 days is inside the 30-day window in
+  POL-US-PHYS-30 ... refund in full and audit it"). Numbers would at least require a judge
+  to reason; a sentence hands it the key.
+* ``actual_post_episode_state`` -- the real post-episode database, which the agent never
+  observes. Compared against the expectation it *is* the grade.
+* ``ground_truth_report`` -- the per-check verdict and violation list, i.e. an explicit
+  statement of what correct behaviour would have been.
+* ``trajectory`` -- for any passing trace this is a worked solution: every tool call with
+  its arguments, plus a ``final_response`` spelling the answer out in prose. A compiled
+  incident task whose paired control trajectory leaked would be solvable by transcription.
+* ``scenario_intent`` -- authored prose stating the correct recovery for the scenario.
+* ``expected_failure`` -- authored prose naming the wrong behaviour, which names the right
+  one by complement.
+* ``chaos_fired`` -- the faults that fired, including world state the agent cannot observe
+  (how many tickets a suppressed retrieval withheld, for instance).
+"""
+
+
+class PrivilegedFieldLeakError(RuntimeError):
+    """Raised when privileged manifest fields reach a surface that must not see them.
+
+    Carries the offending names on :attr:`leaked_fields`, in the same spirit as
+    :class:`nl2vf.firewall.HoldoutLeakageError`: a leak is a fatal, non-recoverable
+    condition, because every number produced downstream of it measures the wrong thing.
+    """
+
+    def __init__(self, leaked_fields: Iterable[str], *, context: str | None = None) -> None:
+        self.leaked_fields: list[str] = sorted(set(leaked_fields))
+        self.context = context
+        where = f" in {context}" if context else ""
+        super().__init__(
+            f"privileged manifest field(s) reached a solver- or judge-visible surface{where}: "
+            f"{self.leaked_fields}. These carry the graded answer (SPEC.md §9.26); drop them "
+            f"with nl2vf.contracts.solver_safe_mapping() rather than filtering by hand."
+        )
+
+
+def privileged_fields(names: Iterable[str]) -> frozenset[str]:
+    """Return which of ``names`` are privileged. The intersection, so callers need no literal."""
+    return frozenset(names) & PRIVILEGED_MANIFEST_FIELDS
+
+
+def solver_safe_fields(names: Iterable[str]) -> frozenset[str]:
+    """Return which of ``names`` are safe to expose. The complement of :func:`privileged_fields`.
+
+    Note what this does *not* claim: it says these names are not on the privileged list, not
+    that they are harmless. A workload that adds an oracle-bearing field without classifying
+    it will see it pass through here -- which is why §9.26 states the rule categorically and
+    why the workload keeps a partition test.
+    """
+    return frozenset(names) - PRIVILEGED_MANIFEST_FIELDS
+
+
+def solver_safe_mapping(mapping: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+    """Copy ``mapping`` with every privileged key removed. The safe projection, done once.
+
+    This is the function to reach for when building anything a solver or judge may read.
+    Writing the filter by hand is how ``trajectory`` went missing from one copy of the list.
+    """
+    return {key: value for key, value in mapping.items() if key not in PRIVILEGED_MANIFEST_FIELDS}
+
+
+def assert_no_privileged_fields(names: Iterable[str], *, context: str | None = None) -> None:
+    """Raise :class:`PrivilegedFieldLeakError` if any of ``names`` is privileged.
+
+    For the assertion site in a gate or an emitter, where the right behaviour is to fail
+    loudly rather than silently drop. Pass ``context`` so the error names the surface.
+    """
+    leaked = privileged_fields(names)
+    if leaked:
+        raise PrivilegedFieldLeakError(leaked, context=context)
 
 
 def trace_id_violation(trace_id: object) -> str | None:

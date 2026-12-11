@@ -37,6 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from nl2vf import contracts as _contracts
 from nl2vf.contracts import SCHEMA_VERSION, HarnessSpec, TraceClass, WorkloadId
 from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH, load_harness_spec
 from workloads.ops_sql_agent import instrumentation as instr
@@ -66,46 +67,10 @@ DEFAULT_MANIFEST_PATH = Path("artifacts/ops_sql_agent/episodes.jsonl")
 """Default manifest location. ``artifacts/`` is gitignored: episodes are data, not source."""
 
 
-#: Manifest fields that must never reach a solver- or judge-visible surface.
-#:
-#: **Why this is a control and not a nicety.** SPEC.md §9 / PREFLIGHT §12 record that
-#: ``SUPPORTS_TASK_IMAGES`` is honestly ``False``, so isolated grading is unavailable and
-#: reward Layer 2 is withheld *by placement alone*. While a sandbox boundary existed, keeping
-#: the oracle out of ``TaskData`` was belt-and-braces; without one it is the only thing
-#: standing between Variant B4's answer-blind judge and the graded answer. The same artifact
-#: became a single point of failure because of a disclosure made in another subsystem.
-#:
-#: Each entry, and what it leaks:
-#:
-#: * ``expected_post_episode_state`` -- the Layer 2 oracle itself: exact refund rows and
-#:   amounts, required and forbidden audit actions, must-call and must-not-call tool sets. Its
-#:   nested ``rationale`` is the worst single item in the row, because it states the graded
-#:   answer *and its justification* in prose ("11 days is inside the 30-day window in
-#:   POL-US-PHYS-30 ... refund in full and audit it"). Numbers would at least require a judge
-#:   to reason; a sentence hands it the key.
-#: * ``actual_post_episode_state`` -- the real post-episode database, which the agent never
-#:   observes. Compared against the expectation it *is* the grade.
-#: * ``ground_truth_report`` -- the per-check verdict and violation list, i.e. an explicit
-#:   statement of what correct behaviour would have been.
-#: * ``trajectory`` -- for any passing trace this is a worked solution: every tool call with
-#:   its arguments, plus a ``final_response`` spelling the answer out in prose. A compiled
-#:   incident task whose paired control trajectory leaked would be solvable by transcription.
-#: * ``scenario_intent`` -- authored prose stating the correct recovery for the scenario.
-#: * ``expected_failure`` -- authored prose naming the wrong behaviour, which names the right
-#:   one by complement.
-#: * ``chaos_fired`` -- the faults that fired, including world state the agent cannot observe
-#:   (how many tickets a suppressed retrieval withheld, for instance).
-PRIVILEGED_MANIFEST_FIELDS: frozenset[str] = frozenset(
-    {
-        "expected_post_episode_state",
-        "actual_post_episode_state",
-        "ground_truth_report",
-        "trajectory",
-        "scenario_intent",
-        "expected_failure",
-        "chaos_fired",
-    }
-)
+# The canonical set lives in `nl2vf.contracts` (invariant 7): the compiler, the gauntlet
+# and bench all need it, so it is a cross-subsystem contract and cannot live in one
+# workload. Re-exported here so this module's existing callers keep working.
+PRIVILEGED_MANIFEST_FIELDS = _contracts.PRIVILEGED_MANIFEST_FIELDS
 
 #: Manifest fields that are safe on a solver- or judge-visible surface.
 #:
