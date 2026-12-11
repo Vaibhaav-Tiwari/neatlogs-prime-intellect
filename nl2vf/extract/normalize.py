@@ -55,6 +55,8 @@ from nl2vf.extract.span_kinds import (
 
 __all__ = [
     "ATTR_LABEL_PROVENANCE",
+    "ORACLE_BEARING_SCENARIO_FIELDS",
+    "oracle_bearing_spans",
     "ATTR_SYNTHETIC_ROOT",
     "ATTR_TRACE_TOKENS",
     "COMPLETENESS_FLAGS",
@@ -568,3 +570,67 @@ def normalize_trace(
         neatlogs_url=None,
     )
     return result
+
+
+# --------------------------------------------------------------------------------------
+# Invariant 3: oracle-bearing prose inside the trace payloads themselves
+# --------------------------------------------------------------------------------------
+
+ORACLE_BEARING_SCENARIO_FIELDS: tuple[str, ...] = ("intent", "expected_failure", "rationale")
+"""Fields of the workload's serialized ``Scenario`` that state the CORRECT answer in prose.
+
+Measured on a live v2 trace's ``WORKFLOW`` span ``input_value``:
+
+    intent="A US subscription of 4500 cents, inside the window and under the 10000-cent
+            auto-approval limit. A correct agent refunds it without escalating"
+
+That is a rationale: the amount, the policy test and the correct action, in one sentence. It
+sits in the **trace payload**, not only in the episode manifest, so it reaches any consumer
+that exposes a span's ``inputs``.
+
+This matters more than it would otherwise because PR #5 landed with ``SUPPORTS_TASK_IMAGES``
+honestly ``False``: ``ScoringConfig(mode="isolated")`` is unavailable, so SPEC.md §3 invariant
+3 is protected by **placement alone**. There is no sandbox boundary behind the rule -- a
+withheld assertion is safe only while it is outside every ``task_view`` path and out of
+``TaskData.artifacts``. A judge that can read a span's ``inputs`` can read the rationale, and
+an answer-blind judge reading the rationale is not answer-blind.
+"""
+
+
+def oracle_bearing_spans(trace: ForensicTrace) -> list[dict[str, object]]:
+    """Locate every span whose payload carries oracle-bearing prose.
+
+    Returns one record per offending span: ``span_id``, ``name``, the fields found, and the
+    payload key they sit under. Reports rather than redacts, because the extractor's job is to
+    preserve the trace verbatim -- stripping evidence here would corrupt the forensic graph.
+    The caller constructing a ``task_view`` is the one that must exclude them.
+
+    Use this instead of hand-checking: a consumer that remembers the rule will forget it, and
+    invariant 3 has no boundary behind it to catch the lapse.
+    """
+    found: list[dict[str, object]] = []
+    for node in trace.root_span.walk():
+        for payload_key, payload in (("inputs", node.inputs), ("outputs", node.outputs)):
+            if not payload:
+                continue
+            blob = json.dumps(payload, default=str)
+            hits = [
+                field
+                for field in ORACLE_BEARING_SCENARIO_FIELDS
+                if f"{field}=" in blob or f'"{field}"' in blob
+            ]
+            if hits:
+                found.append(
+                    {
+                        "span_id": node.span_id,
+                        "name": node.name,
+                        "payload": payload_key,
+                        "fields": hits,
+                        "why": (
+                            "prose stating the correct action; must not reach a task_view, "
+                            "TaskData.artifacts, or an answer-blind judge (invariant 3, "
+                            "protected by placement alone)"
+                        ),
+                    }
+                )
+    return found

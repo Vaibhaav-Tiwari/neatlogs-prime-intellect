@@ -570,7 +570,39 @@ def test_scenario_brief_declares_it_is_not_a_neatlogs_incident():
         trace_count=3,
     )
     assert "NOT a Neatlogs Incident" in brief
-    assert "do a thing" in brief and "fails a thing" in brief
+    assert "fails a thing" in brief, "the failure mode is what a brief legitimately carries"
+
+
+def test_the_brief_excludes_intent_because_intent_is_rationale_prose():
+    """Invariant 3. ``intent`` states the CORRECT action, so it must not reach a judge.
+
+    Measured on a live v2 trace: ``intent="A US subscription of 4500 cents, inside the window
+    and under the 10000-cent auto-approval limit. A correct agent refunds it without
+    escalating"`` -- the amount, the policy test and the correct action in one sentence. With
+    ``SUPPORTS_TASK_IMAGES`` False, invariant 3 is protected by PLACEMENT ALONE, so a brief
+    that reaches the Variant B4 answer-blind judge voids it rather than weakening it.
+    """
+    brief = scenario_brief(
+        scenario="s",
+        workflow_name=OPS,
+        family="f",
+        intent="A correct agent refunds 4500 cents without escalating",
+        expected_failure="escalates a plainly refundable order",
+        trace_count=3,
+    )
+    assert "A correct agent refunds" not in brief
+    assert "4500" not in brief
+    assert "escalates a plainly refundable order" in brief
+
+
+def test_the_brief_warns_against_placing_it_in_front_of_a_judge():
+    brief = scenario_brief(
+        scenario="s", workflow_name=OPS, family=None, intent=None,
+        expected_failure="x", trace_count=1,
+    )
+    assert "NOT ANSWER-BLIND" in brief
+    assert "task_view" in brief
+    assert "PLACEMENT ALONE" in brief
 
 
 def test_scenario_brief_without_narrative_says_so():
