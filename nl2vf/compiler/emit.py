@@ -395,6 +395,7 @@ def emit_package(
         taskset_class=class_name,
         incident_id=incident_id,
         incident_title=incident_title,
+        scenario_ids=sorted({p.scenario_id for p in plans if p.scenario_id}),
         workload=plans[0].workload,
         split=plans[0].split,
         grading_profile=profile,

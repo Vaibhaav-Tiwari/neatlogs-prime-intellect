@@ -847,6 +847,10 @@ def synthesize_tasks(
                 # that asked for isolation. SolverIsolation has no defaults for exactly that
                 # reason; this is the single place the values are chosen.
                 solver_isolation=SOLVER_ISOLATION,
+                # Carried straight off the trace. The extractor is the only component that
+                # knows the episode-to-scenario mapping, so this compiler propagates the key
+                # it was given and never computes one.
+                scenario_id=trace.scenario_id,
                 pre_tool_validators=list(harness.pre_tool_validators),
                 retry_policy=harness.retry_policy,
                 guardrail_package=recipe.guardrail_package,
