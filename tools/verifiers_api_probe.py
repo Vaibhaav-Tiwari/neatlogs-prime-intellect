@@ -4,7 +4,8 @@ This is the drift check for §3. Every line is deterministic -- no addresses, no
 ordering, no timestamps, and install-path prefixes are normalised -- so the output can be
 compared across two installs, or against a committed baseline, with plain `diff`.
 
-    python tools/verifiers_api_probe.py | diff docs/preflight_outputs/verifiers_api_surface_0.5.1.txt -
+    python tools/verifiers_api_probe.py \
+      | diff docs/preflight_outputs/verifiers_api_surface_0.5.1.txt -
 
 An empty diff means every symbol, signature, pydantic field, method, `ClassVar`, backend
 capability flag and built-in environment config that §3 records is unchanged. Any hunk is
