@@ -81,8 +81,7 @@ def test_the_real_package_survives_every_blocking_gate(tmp_path: Path, bundle) -
         bundle=bundle,
     )
     assert result.blocking_failures() == [], [
-        (report.gate.value, report.task_id, report.reason)
-        for report in result.blocking_failures()
+        (report.gate.value, report.task_id, report.reason) for report in result.blocking_failures()
     ]
     funnel = result.funnel()
     assert funnel.tasks_total == 3
@@ -124,9 +123,7 @@ def test_gate_6_is_absent_from_the_blocking_set(tmp_path: Path) -> None:
 # ======================================================================================
 
 
-def test_the_repair_loop_compiles_gates_and_logs_every_attempt(
-    tmp_path: Path, bundle
-) -> None:
+def test_the_repair_loop_compiles_gates_and_logs_every_attempt(tmp_path: Path, bundle) -> None:
     """The real ``compile(bundle, attempt, prior_gate_reports)`` interface, driven end to end."""
     from nl2vf.validation import repair_and_validate
 
@@ -313,9 +310,7 @@ def _derived_sid(name: str) -> str:
 
 
 def _report(task: str, gate: GateId, status: GateStatus, attempt: int = 1) -> GateReport:
-    return GateReport(
-        task_id=task, gate=gate, status=status, attempt=attempt, reason="synthetic"
-    )
+    return GateReport(task_id=task, gate=gate, status=status, attempt=attempt, reason="synthetic")
 
 
 def test_an_errored_gate_is_never_counted_as_a_pass() -> None:
@@ -391,8 +386,12 @@ def test_the_funnel_keeps_the_saturated_bucket_separate_from_the_refusals() -> N
         saturated_bucket=["already_fully_refunded_order"],
         regression_checks=["already_fully_refunded_order"],
         uncompilable=[
-            UncompilableEntry(subject="INC-9", gate=GateId.G2A_OFFLINE_RESCORE, attempts_spent=3,
-                              reason="judge-typed Detection")
+            UncompilableEntry(
+                subject="INC-9",
+                gate=GateId.G2A_OFFLINE_RESCORE,
+                attempts_spent=3,
+                reason="judge-typed Detection",
+            )
         ],
     )
     assert funnel.saturated_bucket == ["already_fully_refunded_order"]
@@ -408,7 +407,9 @@ def test_a_reason_containing_a_pipe_cannot_break_the_markdown_table() -> None:
         [],
         uncompilable=[
             UncompilableEntry(
-                subject="INC-9", gate=None, attempts_spent=1,
+                subject="INC-9",
+                gate=None,
+                attempts_spent=1,
                 reason="a | pipe and a\nnewline",
             )
         ],
@@ -476,8 +477,10 @@ def test_validate_runs_the_real_gauntlet_over_the_committed_package(tmp_path: Pa
         if line.strip()
     ]
     assert len(reports) == 21  # 3 tasks x 7 gate ids
-    assert (tmp_path / "funnel.md").read_text(encoding="utf-8").startswith(
-        "# Compiler Gate Survival Funnel"
+    assert (
+        (tmp_path / "funnel.md")
+        .read_text(encoding="utf-8")
+        .startswith("# Compiler Gate Survival Funnel")
     )
 
 
@@ -505,7 +508,20 @@ def test_validate_fails_closed_without_a_holdout_lock(tmp_path: Path) -> None:
 
 
 def test_validate_records_the_denominator_policy_it_was_given(tmp_path: Path) -> None:
-    for policy, expected in (("exclude_unstable", 5), ("include_unstable", 7)):
+    from nl2vf.validation.corpus import (
+        RELIABLE_INCIDENT_SCENARIOS,
+        UNSTABLE_SCENARIOS,
+    )
+
+    # Derived from the corpus: the property is that the two policies differ by exactly the
+    # unstable band, not that the denominator is any particular integer.
+    reliable, unstable = len(RELIABLE_INCIDENT_SCENARIOS), len(UNSTABLE_SCENARIOS)
+    assert unstable, "with an empty unstable band both policies agree and prove nothing"
+
+    for policy, expected in (
+        ("exclude_unstable", reliable),
+        ("include_unstable", reliable + unstable),
+    ):
         result = runner.invoke(
             app,
             [
@@ -1116,11 +1132,40 @@ def test_the_wiring_fires_in_a_real_run_not_only_in_the_helper(tmp_path: Path, b
     """
     from nl2vf.contracts import GateId
     from nl2vf.validation import load_package
-    from nl2vf.validation.corpus import families_by_id, measured_summaries, scenario_names
+    from nl2vf.validation.corpus import (
+        RELIABLE_INCIDENT_SCENARIOS,
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
 
     package = load_package(PACKAGE_DIR, lock_path=FIXTURE_LOCK)
     incident = package.incidents()[0]
-    sid = _derived_sid("refund_window_boundary_day_31")
+    # Any reliable incident will do, chosen from the corpus rather than named: on the v2
+    # corpus `refund_window_boundary_day_31` was 0/5, and on v3 it is 2/5 and therefore
+    # UNSTABLE. Naming it here would have made this test a claim about one scenario's seed
+    # luck instead of about the wiring.
+    scenario = sorted(RELIABLE_INCIDENT_SCENARIOS)[0]
+    sid = _derived_sid(scenario)
+
+    # Measure the SAME run without the mapping first, so the assertion below is a difference
+    # rather than a literal. A literal was what made the superseded version of this test
+    # depend on the corpus having 5 reliable incidents.
+    unmapped = validate_package(
+        PACKAGE_DIR,
+        config=_config(
+            tmp_path,
+            summaries=measured_summaries(),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
+        ),
+        bundle=bundle,
+    )
+    before = next(
+        r
+        for r in unmapped.reports
+        if r.gate is GateId.G6_SIGNAL_BAND and r.task_id == incident.task_id
+    ).measurements["impossibility_unmeasured"]
 
     config = _config(
         tmp_path,
@@ -1132,20 +1177,24 @@ def test_the_wiring_fires_in_a_real_run_not_only_in_the_helper(tmp_path: Path, b
     result = validate_package(PACKAGE_DIR, config=config, bundle=bundle)
 
     gate1 = next(
-        r for r in result.reports
+        r
+        for r in result.reports
         if r.gate is GateId.G1_STRUCTURAL_PARITY and r.task_id == incident.task_id
     )
     assert gate1.measurements["gold_reward"] == 1.0, "premise: this task's gold passes"
 
     gate6 = next(
-        r for r in result.reports
+        r
+        for r in result.reports
         if r.gate is GateId.G6_SIGNAL_BAND and r.task_id == incident.task_id
     )
     # The scenario is a 0/5 reliable incident, and Gate 1 proved a passing trajectory exists,
     # so impossibility is now MEASURED (and negative) rather than unmeasured.
     assert gate6.measurements["impossible_scenarios"] == 0.0
-    assert gate6.measurements["impossibility_unmeasured"] < 5.0, (
-        "Gate 1's gold verdict should have converted at least this scenario from unmeasured"
+    assert gate6.measurements["impossibility_unmeasured"] == before - 1.0, (
+        f"Gate 1's gold verdict should have converted exactly this scenario from unmeasured: "
+        f"{before} unmeasured without the mapping, "
+        f"{gate6.measurements['impossibility_unmeasured']} with it"
     )
     assert gate6.status is GateStatus.PASSED, gate6.reason
 
@@ -1213,3 +1262,63 @@ def test_a_fully_pre_screened_corpus_sets_structurally_absent(tmp_path: Path, bu
     markdown = render_funnel_markdown(result.funnel())
     assert "STRUCTURALLY ABSENT" in markdown
     assert "none can qualify" in markdown
+
+
+def test_a_real_run_records_the_corpus_provenance_and_refuses_a_mixed_one(
+    tmp_path: Path, bundle
+) -> None:
+    """RED-first, end-to-end. The guard must fire through `validate_package`, not only alone.
+
+    This is the fourth instance of a defect family already recorded three times in
+    `research_log/`: a guard that passes its tests while never being reached. `label_boundary`
+    reported NOT VERIFIED against a helper that did not exist; Gate 2B's relaxed control
+    comparison was unreachable on this taskset; `regression_checks_structurally_absent` was
+    declared, accepted and unit-tested while nothing in a real run ever set it. Each time the
+    unit test passed by supplying the value directly. So the assertion here drives the real
+    path and reads the real result.
+    """
+    from nl2vf.validation.corpus import (
+        BASELINE_AGENT,
+        SEEDS,
+        K,
+        families_by_id,
+        measured_summaries,
+        scenario_names,
+    )
+    from nl2vf.validation.gauntlet import CorpusProvenanceError
+
+    result = validate_package(
+        PACKAGE_DIR,
+        config=_config(
+            tmp_path,
+            summaries=measured_summaries(),
+            families=families_by_id(),
+            scenario_names=scenario_names(),
+        ),
+        bundle=bundle,
+    )
+    assert result.corpus_baseline_agent == BASELINE_AGENT
+    assert result.corpus_k == K
+    assert tuple(result.corpus_seeds) == SEEDS
+    assert any(BASELINE_AGENT in note and str(SEEDS[0]) in note for note in result.notes), (
+        "the run must SAY what it measured; provenance in a docstring is not provenance"
+    )
+
+    # And a corpus spanning two baselines must stop the run rather than average them. It is
+    # re-raised past the broad gate handler for the same reason the holdout errors are: an
+    # ERRORED row is something a caller can read past.
+    mixed = (
+        *measured_summaries()[:4],
+        *measured_summaries(baseline_agent="some-other-baseline")[4:8],
+    )
+    with pytest.raises(CorpusProvenanceError, match="baseline"):
+        validate_package(
+            PACKAGE_DIR,
+            config=_config(
+                tmp_path,
+                summaries=mixed,
+                families=families_by_id(),
+                scenario_names=scenario_names(),
+            ),
+            bundle=bundle,
+        )

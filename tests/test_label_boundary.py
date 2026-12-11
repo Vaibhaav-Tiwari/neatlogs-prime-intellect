@@ -43,12 +43,20 @@ LABELS = sorted(scenario_names().values())
 
 
 def test_there_are_labels_to_leak_in_the_first_place() -> None:
-    """Guard the premise: 24 readable names, none of which is a legal opaque id.
+    """Guard the premise: every readable corpus name, none of which is a legal opaque id.
 
     Without this, every assertion below could pass vacuously on an empty label set -- the
     "perfect score earned by having nothing to check" shape.
+
+    The count is derived from the corpus rather than written down. A literal would make a
+    corpus that GREW -- which is the healthy direction -- look like a broken boundary, and
+    the number was never the property under test: what matters is that the set is non-empty,
+    covers the whole corpus, and contains nothing a solver could mistake for an opaque id.
     """
-    assert len(LABELS) == 24
+    from nl2vf.validation.corpus import scenario_names as corpus_scenario_names
+
+    assert LABELS, "an empty label set makes every leak assertion below vacuous"
+    assert set(LABELS) == set(corpus_scenario_names().values())
     assert "refund_window_boundary_day_31" in LABELS
     for label in LABELS:
         assert scenario_id_violation(label) is not None, label
@@ -62,8 +70,10 @@ def test_there_are_labels_to_leak_in_the_first_place() -> None:
 def test_no_readable_label_reaches_any_solver_visible_artifact() -> None:
     """The emitted package is what a solver installs. Checked by content, whole tree."""
     package = load_package(PACKAGE_DIR, lock_path=FIXTURE_LOCK)
-    roots = [package.module_dir, *(Path(entry) for task in package.tasks
-                                   for entry in task.plan.solver_isolation.task_view)]
+    roots = [
+        package.module_dir,
+        *(Path(entry) for task in package.tasks for entry in task.plan.solver_isolation.task_view),
+    ]
     scanned = 0
     for root in roots:
         if not root.exists():
@@ -152,7 +162,10 @@ def test_the_guard_needs_no_labels_argument(surface_free: None = None) -> None:
     """
     from nl2vf.validation.label_boundary import default_labels
 
-    assert len(default_labels()) == 24
+    assert set(default_labels()) == set(LABELS), (
+        "the default must be the whole corpus; a partial default protects partially while "
+        "reading as protection"
+    )
     assert_labels_absent({"clean": "nothing here"}, context="b1_incident_brief")
     with pytest.raises(ReadableLabelLeak):
         assert_labels_absent({"x": "refund_window_boundary_day_31"}, context="b1_incident_brief")
@@ -165,9 +178,7 @@ def test_an_unrecognised_context_still_guards(surface_free: None = None) -> None
     `b4_candidate_view`. A naming mismatch must degrade the *message*, never the protection.
     """
     with pytest.raises(ReadableLabelLeak):
-        assert_labels_absent(
-            {"ctx": "refund_window_boundary_day_31"}, context="b4_judge_context"
-        )
+        assert_labels_absent({"ctx": "refund_window_boundary_day_31"}, context="b4_judge_context")
 
 
 @pytest.mark.parametrize("surface", sorted(OPTIMIZER_VISIBLE_SURFACES))

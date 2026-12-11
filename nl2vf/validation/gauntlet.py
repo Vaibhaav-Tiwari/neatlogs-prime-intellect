@@ -71,7 +71,9 @@ from nl2vf.validation.package import CompiledPackage, LoadedTask, load_package
 
 __all__ = [
     "BLOCKING_GATES",
+    "CorpusProvenanceError",
     "control_replay_population_rate",
+    "summaries_provenance",
     "scenario_id_for_task",
     "GauntletConfig",
     "GauntletResult",
@@ -169,6 +171,17 @@ class GauntletResult:
     packages: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     attempts_spent: dict[str, int] = field(default_factory=dict)
+    corpus_baseline_agent: str | None = None
+    """The named baseline Gate 6's aggregates were measured for. ``None`` when no corpus was
+    supplied -- never read as "the default baseline"."""
+
+    corpus_k: int | None = None
+    """Seeds per scenario in those aggregates."""
+
+    corpus_seeds: list[int] = field(default_factory=list)
+    """The seeds those aggregates were measured at, so every band figure can be quoted with
+    them. An unsourced seed set is how a corpus comes to describe episodes that never ran."""
+
     control_replay_population_rate: float | None = None
     """Gate 2B's population half: fraction of controls whose replay scored exactly 1.0.
 
@@ -208,9 +221,7 @@ def _controls_for(package: CompiledPackage, task: LoadedTask) -> tuple[LoadedTas
     """
     paired = set(task.plan.paired_control_trace_ids)
     return tuple(
-        control
-        for control in package.controls()
-        if control.plan.source_neatlogs_trace_id in paired
+        control for control in package.controls() if control.plan.source_neatlogs_trace_id in paired
     )
 
 
@@ -298,9 +309,7 @@ def _run_one_gate(
                 # which the first version did -- made Gate 3 report "the Over-Refusal
                 # criterion was not measured" on every control, which is a category error
                 # dressed as a gate failure.
-                paired_controls=(
-                    _controls_for(package, task) if task.is_incident else (task,)
-                ),
+                paired_controls=(_controls_for(package, task) if task.is_incident else (task,)),
                 lock=lock,
             )
         if gate is GateId.G4_OFF_TRAJECTORY:
@@ -321,12 +330,7 @@ def _run_one_gate(
                 reference_passed={
                     **reference_passed_from_gate1(
                         prior_reports,
-                        {
-                            task.task_id: scenario_id_for_task(
-                                task, config.scenario_for_task
-                            )
-                            or ""
-                        },
+                        {task.task_id: scenario_id_for_task(task, config.scenario_for_task) or ""},
                     ),
                     **dict(config.reference_passed),
                 },
@@ -339,6 +343,10 @@ def _run_one_gate(
     except HoldoutLockError:
         # Invariant 2 fails closed, and nothing here softens that. Re-raised BEFORE the broad
         # handler so a missing or corrupt lock cannot become a report a caller reads past.
+        raise
+    except CorpusProvenanceError:
+        # A mixed corpus makes every band number uninterpretable rather than merely wrong, and
+        # an ERRORED row would let a caller read past it. Same reasoning as the two above.
         raise
     except HoldoutLeakageError:
         # FATAL and non-recoverable. A holdout id in a compile or validation input invalidates
@@ -504,6 +512,67 @@ def scenario_id_for_task(
     return carried or None
 
 
+class CorpusProvenanceError(RuntimeError):
+    """The Gate 6 aggregates supplied are not one experiment.
+
+    Raised rather than reported, and re-raised past the broad gate handler, because every
+    number downstream of a mixed corpus is uninterpretable rather than merely wrong. A band
+    report averaged across two baselines describes neither of them, and the arithmetic goes
+    through without complaint -- which is exactly how it would reach a chart.
+    """
+
+
+def summaries_provenance(
+    summaries: Sequence[ScenarioBaselineSummary],
+) -> tuple[str, int, tuple[int, ...]]:
+    """The baseline agent, k and seeds these aggregates were measured at. Refuses a mix.
+
+    ``TraceClass`` is agent-relative (see its docstring) and a saturation verdict is scoped to
+    a *named* baseline at a stated k. So two aggregates from different baselines are not a
+    stale corpus and a fresh one; they are two different experiments, and folding them into
+    one band report produces a figure that is about neither. The same holds for k and for the
+    seed set: ``pass^k`` is only comparable at equal k.
+
+    This exists because the alternative was discovered in this subsystem's own code. The
+    superseded Gate 6 corpus declared a seed tuple that matched no corpus ever emitted --
+    ``k == 5``, distinct, well typed, and describing episodes that did not exist. Nothing
+    could have caught it from the shape, and mixing such a table with real summaries would
+    have produced one clean-looking band report built half from fiction. The provenance of an
+    aggregate is therefore checked as data, not trusted as an assumption.
+
+    Returns the single ``(baseline_agent, k, seeds)`` the set agrees on, so callers can quote
+    every number with what it was measured at instead of restating it.
+    """
+    if not summaries:
+        raise CorpusProvenanceError(
+            "no ScenarioBaselineSummary was supplied, so there is no provenance to report. "
+            "An empty corpus is 'not measured', which must never read as a clean result."
+        )
+    baselines = sorted({summary.baseline_agent for summary in summaries})
+    if len(baselines) != 1:
+        raise CorpusProvenanceError(
+            f"these aggregates span {len(baselines)} baseline agents ({baselines}). "
+            f"TraceClass is agent-relative, so this is not one experiment measured twice -- "
+            f"it is two experiments, and a band report over both describes neither."
+        )
+    ks = sorted({summary.k for summary in summaries})
+    if len(ks) != 1:
+        raise CorpusProvenanceError(
+            f"these aggregates span {len(ks)} different k values ({ks}). pass^k is only "
+            f"comparable at equal k, and the saturation threshold is what makes k "
+            f"load-bearing rather than advisory."
+        )
+    seed_sets = {tuple(sorted(summary.seeds)) for summary in summaries if summary.seeds}
+    if len(seed_sets) > 1:
+        raise CorpusProvenanceError(
+            f"these aggregates were measured at {len(seed_sets)} different seed sets. A "
+            f"scenario's band can move with the seeds, so a report mixing them attributes "
+            f"each verdict to the wrong run."
+        )
+    seeds = tuple(next(iter(seed_sets))) if seed_sets else ()
+    return baselines[0], ks[0], seeds
+
+
 def control_replay_population_rate(
     reports: Sequence[GateReport], control_ids: Sequence[str]
 ) -> float | None:
@@ -578,6 +647,20 @@ def _record_band_outputs(result: GauntletResult, config: GauntletConfig) -> None
             "uncompilable taxonomy from it."
         )
         return
+    # Checked BEFORE anything is derived from them. A mixed corpus does not fail later; it
+    # produces a clean-looking report, so the only place this can be caught is here.
+    baseline, k, seeds = summaries_provenance(config.summaries)
+    result.corpus_baseline_agent = baseline
+    result.corpus_k = k
+    result.corpus_seeds = list(seeds)
+    result.notes.append(
+        f"Gate 6's bands were measured for baseline {baseline!r} at k={k} over seeds "
+        f"{list(seeds)}. Quoted here because a band verdict is scoped to a named baseline: "
+        f"TraceClass is agent-relative, so the same scenario is an incident for one agent and "
+        f"chaos_survived for another and both are correct. A saturation figure without its "
+        f"baseline and seeds is not reproducible."
+    )
+
     report = build_band_report(
         config.summaries,
         families=config.families,
@@ -629,9 +712,7 @@ def _record_saturated_in_taxonomy(report: BandReport, config: GauntletConfig) ->
     ]
     if not entries:
         return
-    existing = (
-        config.taxonomy.read_text(encoding="utf-8") if config.taxonomy.is_file() else ""
-    )
+    existing = config.taxonomy.read_text(encoding="utf-8") if config.taxonomy.is_file() else ""
     pending: list[str] = []
     for item, kind in entries:
         heading = f"### {item.label} — Gate 6 {kind}"
@@ -709,9 +790,7 @@ def repair_and_validate(
     lock = load_verified_lock(config.holdout_lock_path)
     guard_trace_ids(
         bundle.all_trace_ids(),
-        context=(
-            f"nl2vf.validation.gauntlet.repair_and_validate(incident={bundle.incident_id})"
-        ),
+        context=(f"nl2vf.validation.gauntlet.repair_and_validate(incident={bundle.incident_id})"),
         lock=lock,
     )
 
@@ -765,8 +844,9 @@ def repair_and_validate(
         result.incident_fix_rate_denominator = pass_result.incident_fix_rate_denominator
 
         failures = [
-            report for report in enriched if report.status is GateStatus.FAILED
-            and report.gate in BLOCKING_GATES
+            report
+            for report in enriched
+            if report.status is GateStatus.FAILED and report.gate in BLOCKING_GATES
         ]
         errors = [report for report in enriched if report.status is GateStatus.ERRORED]
         _log_attempt(bundle, outcome, enriched, config, attempt=attempt)
@@ -930,8 +1010,7 @@ def _log_attempt(
             "gates_run": float(len(reports)),
         },
         delta=(
-            f"{len(passed)} gate result(s) passed, {len(failed)} failed, "
-            f"{len(errored)} errored."
+            f"{len(passed)} gate result(s) passed, {len(failed)} failed, {len(errored)} errored."
         ),
         delta_metrics={
             "gates_passed": float(len(passed)),
