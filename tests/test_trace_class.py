@@ -26,9 +26,13 @@ from nl2vf.contracts import (
     TraceClass,
     TraceOutcome,
     WorkloadId,
+    derive_scenario_id,
 )
 
 ALL_PAIRS = list(itertools.product([True, False], repeat=2))
+
+_SID = derive_scenario_id(workload=WorkloadId.OPS_SQL_AGENT, scenario_name="stale_policy_refund")
+"""The opaque key these fixtures join on; a readable name is rejected by the model."""
 
 
 def trace(**overrides: object) -> ForensicTrace:
@@ -45,7 +49,7 @@ def trace(**overrides: object) -> ForensicTrace:
 
 def summary(classes: list[TraceClass], **overrides: object) -> ScenarioBaselineSummary:
     kwargs: dict[str, object] = {
-        "scenario_id": "stale_policy_refund",
+        "scenario_id": _SID,
         "baseline_agent": "competent",
         "classes": classes,
     }
@@ -237,7 +241,7 @@ def test_counts_are_derived_from_the_episodes() -> None:
 def test_counts_must_sum_to_k() -> None:
     with pytest.raises(ValidationError, match="must describe exactly the k episodes"):
         ScenarioBaselineSummary(
-            scenario_id="s",
+            scenario_id=_SID,
             baseline_agent="competent",
             k=5,
             counts={TraceClass.CHAOS_SURVIVED: 3},
@@ -264,7 +268,7 @@ def test_seeds_must_be_distinct_and_match_k() -> None:
 def test_the_named_baseline_is_mandatory() -> None:
     with pytest.raises(ValidationError):
         ScenarioBaselineSummary(
-            scenario_id="s",
+            scenario_id=_SID,
             baseline_agent="",
             k=1,
             counts={TraceClass.INCIDENT: 1},
