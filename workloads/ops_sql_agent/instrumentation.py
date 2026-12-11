@@ -141,6 +141,17 @@ SPAN_KINDS: Final[frozenset[str]] = frozenset(
     }
 )
 
+#: Caps how many Neatlogs MCP calls may be in flight across the whole process.
+#:
+#: The provider inference endpoint does **not** throttle -- measured flat per-episode latency
+#: to at least 24 concurrent. The MCP readback endpoint is a different service and it does: an
+#: 8-worker emission exhausted all six readback polls against ``HTTP 429 Too Many Requests``
+#: and aborted. Since inference costs ~9.3s per episode and a readback costs ~2s, serialising
+#: *only* the readback leaves emission comfortably parallel while staying inside the rate
+#: limit -- the alternative, reducing worker count, would throttle the expensive half to
+#: protect the cheap one.
+_MCP_GATE: Final[threading.Semaphore] = threading.Semaphore(1)
+
 CLOCK_FIELD: Final[str] = "evaluated_as_of"
 
 #: Every read tool whose response carries :data:`CLOCK_FIELD`.
@@ -394,11 +405,26 @@ class NeatlogsSession:
     debug: bool = False
     verify_readback: bool = True
     enabled: bool = True
-    readback_attempts: int = 6
-    """Bounded polls for trace finalization. Ingest is eventually consistent (see below)."""
+    readback_attempts: int = 9
+    """Bounded polls for trace finalization. Ingest is eventually consistent (see below).
+
+    Raised from 6 because concurrent emission deepens the exporter queue: at 8 workers a trace
+    was still ``not_found`` after the 42s six-poll budget, which is ingest lag rather than loss.
+    Nine linear polls give ~90s. The budget is deliberately bounded and still fails loudly --
+    the point is never to *assume* delivery, not to wait forever.
+    """
 
     readback_backoff_seconds: float = 2.0
-    """Linear backoff between readback polls: 2s, 4s, 6s, ... — about 42s of budget at 6."""
+    """Base backoff between readback polls: 2s, 4s, 6s, ... — about 42s of budget at 6."""
+
+    readback_throttle_backoff_seconds: float = 5.0
+    """Base backoff after an HTTP 429, grown **exponentially** rather than linearly.
+
+    A rate limit is not eventual consistency and does not want the same curve: linear 2s/4s/6s
+    polling against a throttled endpoint spends the whole budget still being refused, which is
+    exactly how an 8-worker emission died. 5s/10s/20s/40s/80s backs off fast enough to let the
+    window clear.
+    """
 
     readback_sleeper: Callable[[float], None] = time.sleep
     """Test seam, so the polling path is covered without the suite waiting."""
@@ -565,14 +591,20 @@ class NeatlogsSession:
         deadline_attempts = max(1, self.readback_attempts)
         for attempt in range(1, deadline_attempts + 1):
             try:
-                context = reader.get_trace_context(delivery.trace_id)
+                with _MCP_GATE:
+                    context = reader.get_trace_context(delivery.trace_id)
             except NeatlogsMCPError as exc:
                 if attempt == deadline_attempts:
                     raise TraceDeliveryError(
                         f"trace {delivery.trace_id} reported zero export failures but could "
                         f"not be read back over MCP after {attempt} attempt(s): {exc}"
                     ) from exc
-                self.readback_sleeper(self.readback_backoff_seconds * attempt)
+                throttled = "429" in str(exc)
+                self.readback_sleeper(
+                    self.readback_throttle_backoff_seconds * (2 ** (attempt - 1))
+                    if throttled
+                    else self.readback_backoff_seconds * attempt
+                )
                 continue
 
             returned_id = str(context.get("trace_id") or "")
@@ -640,7 +672,8 @@ class NeatlogsSession:
                 f"credential. Set {INGEST_KEY_ENV} in .env."
             )
         try:
-            spans = self._reader.iter_all_spans(delivery.trace_id)
+            with _MCP_GATE:
+                spans = self._reader.iter_all_spans(delivery.trace_id)
         except NeatlogsMCPError as exc:
             raise ClockNotObservableError(
                 f"could not scan spans of trace {delivery.trace_id}: {exc}"
