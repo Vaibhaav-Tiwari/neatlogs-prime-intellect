@@ -144,6 +144,19 @@ class _OpsRequestHandler(BaseHTTPRequestHandler):
         include_refunds = query.get("include_refunds", ["true"])[0].lower() != "false"
         with self.app.lock:
             payload = self.app.world.order_payload(order_id, include_refunds=include_refunds)
+        # The live world clock, on a read that is never cache-served. Two jobs, and the
+        # second is the one that was missing:
+        #
+        # 1. An agent that never reads the policy has no other clock in its trace, so the
+        #    refund window is not computable and the episode is not gradeable on window
+        #    reasoning. That is not hypothetical -- "refund without reading the applicable
+        #    policy" is a failure mode this corpus deliberately produces, and it would have
+        #    been emitted un-gradeable.
+        # 2. One clock cannot reveal staleness. A cache-served policy read reports the
+        #    *cached* instant, and nothing else in the trace contradicts it. This read is
+        #    always live, so `policy.evaluated_as_of < order.evaluated_as_of` is an
+        #    observable contradiction the agent can act on.
+        payload["evaluated_as_of"] = iso(self.app.world.clock.now)
         self._send(200, payload)
 
     def _get_policy(self, query: dict[str, list[str]]) -> None:
@@ -226,6 +239,9 @@ class _OpsRequestHandler(BaseHTTPRequestHandler):
                 "returned": len(shaped),
                 "total_matched": total_matched,
                 "truncated": truncated,
+                # Same live clock as `get_order`, for the same reason: this must not be the
+                # only tool a trace can read without learning what time it is.
+                "evaluated_as_of": iso(self.app.world.clock.now),
             },
         )
 

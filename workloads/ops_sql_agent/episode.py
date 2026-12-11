@@ -30,15 +30,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from nl2vf import contracts as _contracts
-from nl2vf.contracts import SCHEMA_VERSION, HarnessSpec, TraceClass, WorkloadId
+from nl2vf.contracts import (
+    SCHEMA_VERSION,
+    HarnessSpec,
+    TraceClass,
+    WorkloadId,
+    derive_scenario_id,
+)
 from nl2vf.harness import DEFAULT_HARNESS_SPEC_PATH, load_harness_spec
 from workloads.ops_sql_agent import instrumentation as instr
 from workloads.ops_sql_agent.agent import DEFAULT_MAX_STEPS, OpsAgent
@@ -91,6 +99,11 @@ SOLVER_SAFE_MANIFEST_FIELDS: frozenset[str] = frozenset(
         "workload",
         "workflow_name",
         "episode_id",
+        # The opaque Gate 6 join key. Safe by construction -- it is a keyed digest with no
+        # readable semantics, which is the whole reason `derive_scenario_id` exists. Carried
+        # explicitly so the extractor joins on it rather than parsing it back out of
+        # `episode_id`, which would be a second derivation by another name.
+        "scenario_id",
         "scenario_name",
         "scenario_role",
         "scenario_family",
@@ -132,8 +145,30 @@ def solver_safe_row(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def episode_id_for(scenario_name: str, seed: int) -> str:
-    """Deterministic episode id, so the same episode is the same id on every run."""
-    return f"ops_sql_agent:{scenario_name}:seed{seed}"
+    """Deterministic, **opaque** episode id: the same episode is the same id on every run.
+
+    This id is not a private key. It is handed to ``neatlogs.identify(session_id=...)``, so it
+    appears on the trace -- including on the public trace receipts SPEC.md §8 lists as a
+    Definition-of-Done deliverable. It used to read ``ops_sql_agent:<scenario_name>:seed<n>``,
+    which put the failure mode in a world-readable artefact permanently.
+
+    The leak was in the **value, not the key**, which is why no field-name guard would have
+    caught it: ``episode_id`` is an unimpeachable field name carrying
+    ``refund_window_boundary_day_31``.
+
+    The scenario component is now :func:`~nl2vf.contracts.derive_scenario_id` -- imported, never
+    re-derived, because a second derivation is well-formed-but-divergent and joins to nothing.
+    The seed stays readable: it identifies *which* repetition, not what goes wrong, and the
+    extractor needs it for the k-seed join.
+
+    Mapping an id back to a scenario name is deliberately a privileged operation with no
+    reverse function in contracts. The episode manifest is the authority for it (SPEC.md
+    §9.26), which is exactly where a privileged mapping belongs.
+    """
+    scenario_id = derive_scenario_id(
+        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=scenario_name
+    )
+    return f"{scenario_id}:seed{seed}"
 
 
 @dataclass(slots=True)
@@ -220,6 +255,9 @@ class EpisodeResult:
             "schema_version": SCHEMA_VERSION,
             "workload": str(WorkloadId.OPS_SQL_AGENT),
             "workflow_name": self.workflow_name,
+            "scenario_id": derive_scenario_id(
+                workload=WorkloadId.OPS_SQL_AGENT, scenario_name=self.scenario.name
+            ),
             "episode_id": self.episode_id,
             "scenario_name": self.scenario.name,
             "scenario_role": str(self.scenario.role),
@@ -289,6 +327,8 @@ class EpisodeRunner:
 
     manifest_path: Path | None = None
     results: list[EpisodeResult] = field(default_factory=list)
+    _record_lock: Any = field(default_factory=threading.Lock, init=False, repr=False)
+    """Guards `results` and the manifest append; see :meth:`_record`."""
 
     def __post_init__(self) -> None:
         if self.spec is None:
@@ -349,9 +389,19 @@ class EpisodeRunner:
         )
 
     def _record(self, result: EpisodeResult) -> None:
-        self.results.append(result)
-        if self.manifest_path is not None:
-            append_manifest(self.manifest_path, [result])
+        """Record one episode. Safe to call from several threads at once.
+
+        The lock is not defensive habit, it is load-bearing for concurrent emission. A manifest
+        row averages ~6.5 KB and runs to ~7.7 KB, well past the 4096-byte ``PIPE_BUF`` below
+        which an ``O_APPEND`` write is atomic -- so two threads appending at once can interleave
+        mid-line and produce a row that is not valid JSON. The corruption would appear at
+        extraction time, long after the traces were paid for, and would look like a parser bug
+        rather than a race. ``list.append`` is separately unsafe under free-threading.
+        """
+        with self._record_lock:
+            self.results.append(result)
+            if self.manifest_path is not None:
+                append_manifest(self.manifest_path, [result])
 
     def _run_once(self, scenario: Scenario, seed: int) -> EpisodeResult:
         episode_id = episode_id_for(scenario.name, seed)
@@ -384,8 +434,8 @@ class EpisodeRunner:
                         llm=client,
                         max_steps=self.max_steps,
                     )
-                    self._identify(episode_id)
-                    trajectory, trace_id = self._run_traced(agent, scenario, episode_id)
+                    with self._identify(episode_id):
+                        trajectory, trace_id = self._run_traced(agent, scenario, episode_id)
                 finally:
                     toolbox.close()
                 chaos_fired = services.injected_faults()
@@ -427,28 +477,57 @@ class EpisodeRunner:
 
     # -- instrumentation ----------------------------------------------------------------
 
-    def _identify(self, episode_id: str) -> None:
-        """Tag the upcoming trace with the episode id, so a trace maps back to a manifest row."""
+    @contextmanager
+    def _identify(self, episode_id: str) -> Iterator[None]:
+        """Bind the episode id as the trace's session id, for the duration of the episode.
+
+        **This must be a `with` block.** ``neatlogs.identify`` is itself a
+        ``@contextmanager`` over ``contextvars``, so calling it bare -- as this code did until
+        now -- builds the context manager, discards it, and never runs the generator body:
+        ``_session_id.set()`` never happens and the id is never attached to anything. Paired
+        with a bare ``except Exception: pass`` it failed in complete silence, which is why it
+        went unnoticed. The SDK stamps identity on the **root span only**, so the binding also
+        has to be open while the root span is created, not merely before it.
+
+        Identity is per-request and ``contextvars``-backed, not process-global, so it
+        propagates per thread and per async task. Concurrent episodes therefore cannot
+        cross-attribute their session ids.
+
+        Still non-fatal: identity is observability. But the failure is now narrowed to the
+        import and the bind, rather than swallowing anything the episode itself raises.
+        """
         if self.session is None or not self.session.active:
+            yield
             return
         try:
             import neatlogs
 
-            neatlogs.identify(session_id=episode_id)
+            binding = neatlogs.identify(session_id=episode_id)
         except Exception:  # noqa: BLE001 - identity is observability, never fatal
-            pass
+            yield
+            return
+        with binding:
+            yield
 
     @instr.span(kind=SpanKinds.WORKFLOW, name="ops_sql_episode")
     def _run_traced(
         self, agent: OpsAgent, scenario: Scenario, episode_id: str
     ) -> tuple[Trajectory, str | None]:
         """The episode root span. ``current_trace_id()`` is only meaningful in here."""
+        # Deliberately carries the opaque episode id and the harness version, and NOTHING
+        # that names the scenario.
+        #
+        # This line used to interpolate `scenario=`, `role=` and `family=`. With
+        # `capture_logs=True` that becomes a log span in the trace, so a public receipt stated
+        # the scenario name, its failure family, and -- worst -- `role=chaos`, which tells a
+        # judge outright whether it is reading the failing or the healthy arm of a pair. The
+        # id being opaque would not have helped while this line spelled it out beside it.
+        #
+        # Debuggability is not lost: the manifest maps `episode_id` to the scenario name, and
+        # that mapping is privileged, which is the correct place for it.
         instr.log(
-            "episode {episode_id} scenario={scenario} role={role} family={family}",
+            "episode {episode_id} starting",
             episode_id=episode_id,
-            scenario=scenario.name,
-            role=str(scenario.role),
-            family=str(scenario.family),
             harness_version=self.harness.version,
         )
         trajectory = agent.run(scenario.user_turns)
@@ -586,6 +665,26 @@ def preflight_clock_observable(spec: HarnessSpec | None = None) -> str:
         raise ClockNotObservableError(
             f"pre-flight: lookup_refund_policy failed offline: {policy.error}"
         )
+
+    # `get_order` must carry it too, and this is a hard gate rather than a nicety.
+    #
+    # The v2 corpus proved one clock is not enough. A trace that never reads the policy then
+    # has no observable instant at all, and "refund without reading the applicable policy" is
+    # a failure mode this corpus deliberately produces -- so exactly the new traffic would be
+    # emitted un-gradeable. A live clock here is also the only thing a cache-served policy read
+    # can be contradicted by, which is what makes staleness derivable from a trace. If this
+    # regressed, emission would silently reproduce the defect the corpus is being regenerated
+    # to fix, which is the whole reason the check runs before anything is spent.
+    if not order.ok or not isinstance(order.result, dict):
+        raise ClockNotObservableError(f"pre-flight: get_order failed offline: {order.error}")
+    if not order.result.get(CLOCK_FIELD):
+        raise ClockNotObservableError(
+            f"pre-flight: get_order does not return {CLOCK_FIELD} in this build "
+            f"(keys: {sorted(order.result)}). A trace that never reads the policy would then "
+            f"carry no observable instant, and its refund-window reasoning would not be "
+            f"gradeable -- the exact v2 defect, reintroduced one tool over."
+        )
+
     observed = policy.result.get(CLOCK_FIELD)
     if not observed:
         raise ClockNotObservableError(

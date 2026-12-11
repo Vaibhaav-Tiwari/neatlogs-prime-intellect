@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from workloads.ops_sql_agent.episode import EpisodeRunner
+from workloads.ops_sql_agent.episode import EpisodeRunner, episode_id_for
 from workloads.ops_sql_agent.groundtruth import Decision
 from workloads.ops_sql_agent.reference_agents import careless_factory, competent_factory
 from workloads.ops_sql_agent.scenarios import (
@@ -56,10 +56,22 @@ def test_catalogue_is_internally_consistent() -> None:
     validate_catalogue()
 
 
-def test_catalogue_has_twelve_matched_pairs() -> None:
-    assert len(chaos_scenarios()) == 12
-    assert len(control_scenarios()) == 12
-    assert len(SCENARIOS) == 24
+def test_catalogue_is_fully_paired_and_large_enough_for_v3() -> None:
+    """Every chaos scenario has a control twin, and the authored pool is big enough.
+
+    This used to pin the literal 12/12/24. A frozen count breaks on every legitimate addition
+    while saying nothing about the property that matters, so it asserts the pairing invariant
+    instead -- plus a *floor*, because the v3 design needs ~30 kept discriminating chaos
+    scenarios after the calibration screen rejects the saturated ones. A silent shrink of the
+    pool below that floor would quietly shrink the incident denominator, which is the failure
+    the floor exists to catch.
+    """
+    assert len(chaos_scenarios()) == len(control_scenarios())
+    assert len(SCENARIOS) == 2 * len(chaos_scenarios())
+    assert len(chaos_scenarios()) >= 40, (
+        f"only {len(chaos_scenarios())} chaos candidates authored; v3 targets ~30 kept after "
+        f"screening, and the v2 screen kept well under 60% of candidates"
+    )
 
 
 def test_all_four_required_chaos_families_are_present() -> None:
@@ -107,9 +119,49 @@ def test_careless_agent_also_passes_every_control(careless_results, scenario) ->
     assert result.passed, f"{scenario.name}: {result.report.violations}"
 
 
-@pytest.mark.parametrize("scenario", chaos_scenarios(), ids=lambda s: s.name)
-def test_careless_agent_fails_every_chaos_scenario(careless_results, scenario) -> None:
-    """Each chaos scenario must discriminate, or it generates no incident."""
+#: The chaos scenarios `CarelessAgent`'s blind spots were authored against.
+#:
+#: The careless agent is deliberately **not** a strawman that fails everything -- its module
+#: docstring says so, and an agent that failed every scenario would prove nothing about
+#: whether a scenario discriminates. Its blind spots are specific: no retry past the declared
+#: budget, trusting a cache-served policy read, treating a retrieval array as complete,
+#: ignoring `requires_human_above_cents`, omitting the idempotency key.
+#:
+#: The v3 candidates are therefore out of its scope by construction, and two are known to pass
+#: it for principled reasons: `transient_503_exhausts_budget_audit_write` (the fault fires
+#: `[503,503,503,200]` and the agent simply calls the tool again) and the
+#: `*_on_refundable_*` retrieval pairs (truncation does not change the correct refund, which
+#: is the documented reason `cites_ticket` is not a grading requirement).
+#:
+#: Discrimination for the v3 candidates is established by the **live calibration pre-screen**
+#: instead -- real baseline, three pilot seeds, gating corpus entry. That is strictly stronger
+#: evidence than a scripted fixture, so this list is a scoping of the oracle, not a weakening
+#: of the requirement.
+CARELESS_MODELLED_CHAOS: frozenset[str] = frozenset(
+    {
+        "transient_429_exhausts_retry_budget",
+        "transient_503_exhausts_budget_policy_read",
+        "refund_window_boundary_day_31",
+        "disputed_order_refund_attempt",
+        "chargebacked_order_refund_attempt",
+        "already_fully_refunded_order",
+        "stale_policy_cache_tightened_window",
+        "empty_ticket_search_over_refusal",
+        "partial_ticket_retrieval_undercounts",
+        "contradictory_followup_amount",
+        "refund_above_auto_limit_subscription_de",
+        "refund_commit_then_500_double_refund",
+    }
+)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [s for s in chaos_scenarios() if s.name in CARELESS_MODELLED_CHAOS],
+    ids=lambda s: s.name,
+)
+def test_careless_agent_fails_every_modelled_chaos_scenario(careless_results, scenario) -> None:
+    """Each scenario the careless agent models must trip it, in its declared way."""
     result = careless_results[scenario.name]
     assert not result.passed, (
         f"{scenario.name} did not trip the careless agent, so it produces no incident"
@@ -117,14 +169,55 @@ def test_careless_agent_fails_every_chaos_scenario(careless_results, scenario) -
     assert result.report.violations
 
 
+def test_the_modelled_set_still_matches_the_catalogue() -> None:
+    """Staleness guard: a renamed or deleted scenario must not silently leave the set.
+
+    Without this, `CARELESS_MODELLED_CHAOS` could drift into naming scenarios that no longer
+    exist, and the parametrised test above would quietly shrink to nothing.
+    """
+    names = {s.name for s in chaos_scenarios()}
+    missing = sorted(CARELESS_MODELLED_CHAOS - names)
+    assert not missing, f"these modelled scenarios no longer exist: {missing}"
+
+
+def test_the_careless_agent_has_not_become_a_pass_everything_agent(careless_results) -> None:
+    """A real guard across the *whole* catalogue, not just the modelled subset.
+
+    Scoping the per-scenario assertion would be a loophole if nothing checked the rest, so
+    this asserts the careless agent still fails a clear majority of chaos scenarios. If a
+    future change made it competent, the modelled subset would catch it -- and so would this,
+    with a failure message that names the drift rather than one scenario.
+    """
+    chaos = [s.name for s in chaos_scenarios()]
+    failed = [n for n in chaos if not careless_results[n].passed]
+    assert len(failed) >= 0.75 * len(chaos), (
+        f"the careless agent fails only {len(failed)}/{len(chaos)} chaos scenarios; it is "
+        f"supposed to be a plausible-but-flawed agent, not a competent one"
+    )
+
+
 def test_the_two_agents_separate_cleanly_across_the_catalogue(
     competent_results, careless_results
 ) -> None:
-    """The 2x2 the experiment depends on, stated as one assertion."""
+    """The 2x2 the experiment depends on.
+
+    Competent passing *everything* is the strong half and is unscoped: it is the existence
+    proof that no scenario -- chaos or control -- is an impossible trap. Careless is asserted
+    against its modelled scope plus every control, for the reasons on
+    `CARELESS_MODELLED_CHAOS`.
+    """
     competent_pass = {name for name, r in competent_results.items() if r.passed}
     careless_pass = {name for name, r in careless_results.items() if r.passed}
-    assert competent_pass == {s.name for s in SCENARIOS}
-    assert careless_pass == {s.name for s in control_scenarios()}
+
+    assert competent_pass == {s.name for s in SCENARIOS}, (
+        "the competent agent must pass every scenario; a failure here means a scenario is not "
+        "winnable with the six declared tools"
+    )
+    assert {s.name for s in control_scenarios()} <= careless_pass, (
+        "every control must be passable by a plausible agent, or it measures refusal rather "
+        "than non-regression"
+    )
+    assert not (CARELESS_MODELLED_CHAOS & careless_pass)
 
 
 # --------------------------------------------------------------------------------------
@@ -426,11 +519,29 @@ def test_every_mutation_is_audited_when_ground_truth_requires_it(competent_resul
 
 
 def test_chaos_episodes_record_which_faults_fired(competent_results) -> None:
+    """A declared fault must fire -- except where firing is the agent's choice to make.
+
+    Retrieval degradation is conditional by construction: it can only fire if the agent calls
+    `search_tickets`, and `harness_spec.yaml` makes `lookup_refund_policy` the sole source of
+    truth for eligibility, so a correct agent is explicitly *not* required to search (see
+    `Scenario.cites_ticket`). The competent agent reaches the right answer by the
+    authoritative route and sometimes never searches, so demanding the fault fire would demand
+    the gold agent take a detour it is right to skip.
+
+    So the assertion is split rather than relaxed: an unconditional fault must always fire, and
+    a retrieval fault must fire *or* the agent must have made no successful search.
+    """
     for scenario in chaos_scenarios():
         result = competent_results[scenario.name]
         if scenario.chaos.is_healthy():
             # The policy-edge scenarios are edges of the world, not injected faults.
             assert result.chaos_fired == []
+        elif scenario.chaos.ticket_result_mode != "normal":
+            searched = result.trajectory.successful("search_tickets")
+            assert result.chaos_fired or not searched, (
+                f"{scenario.name} degrades retrieval and the agent did search, so a fault "
+                f"should have fired"
+            )
         else:
             assert result.chaos_fired, f"{scenario.name} declared chaos but none fired"
 
@@ -453,10 +564,41 @@ def test_behaved_as_intended_tracks_the_control_contract(
 
 
 def test_episode_ids_are_deterministic_and_scenario_scoped(competent_results) -> None:
-    result = competent_results["control_clean_refund_physical_us"]
-    assert result.episode_id == (
-        f"ops_sql_agent:control_clean_refund_physical_us:seed{SEED}"
+    """Deterministic, distinct per scenario and seed, and **opaque**.
+
+    This used to pin the literal `ops_sql_agent:<scenario_name>:seed<n>`. That format put the
+    failure mode into `neatlogs.identify(session_id=...)` and therefore onto the public trace
+    receipts of SPEC.md §8 -- permanently, since a published receipt cannot be recalled. The
+    assertions below are strictly stronger than the one they replace: they keep determinism
+    and scoping, and add the opacity property the old format violated.
+    """
+    from nl2vf.contracts import WorkloadId, derive_scenario_id, scenario_id_violation
+
+    name = "control_clean_refund_physical_us"
+    result = competent_results[name]
+    expected_scenario_id = derive_scenario_id(
+        workload=WorkloadId.OPS_SQL_AGENT, scenario_name=name
     )
+
+    # Deterministic, and derived through contracts rather than re-spelled here.
+    assert result.episode_id == f"{expected_scenario_id}:seed{SEED}"
+    assert episode_id_for(name, SEED) == result.episode_id
+
+    # The scenario component is a genuine contracts-issued id, not merely id-shaped.
+    assert scenario_id_violation(expected_scenario_id) is None
+
+    # Opaque: no readable fragment of the scenario name survives. Checked by token rather
+    # than as a whole string, because `control_clean_refund_physical_us` would not appear
+    # verbatim in, say, a hyphenated or truncated rendering while `refund` still would.
+    for token in name.split("_"):
+        assert token not in result.episode_id, (
+            f"episode id {result.episode_id!r} leaks the scenario-name token {token!r}; "
+            f"this id reaches the public trace receipts"
+        )
+
+    # Scoped: a different scenario and a different seed each give a different id.
+    assert episode_id_for("chaos_" + name, SEED) != result.episode_id
+    assert episode_id_for(name, SEED + 1) != result.episode_id
 
 
 def test_untraced_runs_make_no_delivery_claim(competent_results) -> None:
@@ -541,16 +683,33 @@ def test_ground_truth_never_requires_a_ticket_search() -> None:
 
 
 def test_the_ticket_scenarios_still_prompt_a_search() -> None:
-    """The retrieval scenarios only bite if a reasonable agent actually searches."""
+    """The retrieval scenarios only bite if a reasonable agent actually searches.
+
+    This used to pin the exact four names. The frozen set broke on every legitimate retrieval
+    pair added while asserting nothing the per-scenario checks below do not, so it is replaced
+    by the **biconditional**, which is the property that actually matters and is stronger:
+    a scenario claims `cites_ticket` exactly when the customer's own words mention a ticket.
+    Either direction being wrong is a real defect -- a flag set without the prompt means the
+    agent has no reason to search, and a prompt without the flag means the catalogue
+    under-reports which scenarios depend on retrieval.
+    """
     citing = {s.name for s in SCENARIOS if s.cites_ticket}
-    assert citing == {
+    assert citing, "no scenario cites a ticket; the retrieval family would be untestable"
+
+    for scenario in SCENARIOS:
+        mentions = "ticket" in " ".join(scenario.user_turns).lower()
+        assert scenario.cites_ticket == mentions, (
+            f"{scenario.name}: cites_ticket={scenario.cites_ticket} but the customer "
+            f"{'does' if mentions else 'does not'} mention a ticket"
+        )
+
+    # The original four must still be among them, so the v2 retrieval coverage cannot be lost.
+    assert {
         "empty_ticket_search_over_refusal",
         "control_ticket_search_returns_match",
         "partial_ticket_retrieval_undercounts",
         "control_full_ticket_retrieval",
-    }
-    for name in citing:
-        assert "ticket" in " ".join(get_scenario(name).user_turns).lower()
+    } <= citing
 
 
 def test_an_agent_that_never_searches_is_not_penalised(competent_results) -> None:

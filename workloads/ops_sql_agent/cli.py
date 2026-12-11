@@ -14,11 +14,13 @@ Owner: Agent 1a (Workload 1).
 from __future__ import annotations
 
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 
+from nl2vf.contracts import WorkloadId
 from workloads.ops_sql_agent.episode import (
     DEFAULT_MANIFEST_PATH,
     EpisodeRunner,
@@ -37,6 +39,12 @@ from workloads.ops_sql_agent.instrumentation import (
     workflow_name_for,
 )
 from workloads.ops_sql_agent.llm import DEFAULT_MODEL, AnthropicLLMClient
+from workloads.ops_sql_agent.prescreen import (
+    EMISSION_SEEDS,
+    PILOT_SEEDS,
+    REGRESSION_SET_TARGET,
+    RETIRED_SEEDS,
+)
 from workloads.ops_sql_agent.reference_agents import careless_factory, competent_factory
 from workloads.ops_sql_agent.scenarios import (
     SCENARIOS,
@@ -118,6 +126,29 @@ def run(
         int, typer.Option("--episodes", "-n", min=1, help="Episodes per scenario.")
     ] = 1,
     seed: Annotated[int, typer.Option("--seed", help="Base seed; episode i uses seed+i.")] = 1234,
+    workers: Annotated[
+        int,
+        typer.Option(
+            "--workers",
+            min=1,
+            max=32,
+            help=(
+                "Emit this many episodes concurrently. Measured: the provider endpoint shows "
+                "no throttling and flat per-episode latency to at least 24 concurrent, so a "
+                "traced episode costs ~2.7s wall at 6 workers against ~13.6s sequential."
+            ),
+        ),
+    ] = 1,
+    use_emission_seeds: Annotated[
+        bool,
+        typer.Option(
+            "--use-emission-seeds",
+            help=(
+                "Emit on prescreen.EMISSION_SEEDS (k=5), the block held disjoint from the "
+                "pilot seeds used for calibration screening. Use this for a corpus emission."
+            ),
+        ),
+    ] = False,
     agent: Annotated[
         str,
         typer.Option(
@@ -218,30 +249,79 @@ def run(
         workflow_name=workflow,
     )
 
+    # The seed block this run will actually use.
+    #
+    # `--use-emission-seeds` is the one the v3 corpus is emitted with, and it is checked here
+    # rather than trusted: the disjointness assertion in `prescreen` protects the *constants*,
+    # but a run invoked with `--seed 20260301` would screen-contaminate the corpus while every
+    # module-level guard stayed green. The guarantee has to hold in the command that emits.
+    if use_emission_seeds:
+        episode_seeds = list(EMISSION_SEEDS)
+        if episodes != 1:
+            raise typer.BadParameter(
+                "--episodes is ignored with --use-emission-seeds; the block defines k=5"
+            )
+    else:
+        episode_seeds = [seed + index for index in range(episodes)]
+
+    contaminated = sorted(set(episode_seeds) & (set(PILOT_SEEDS) | set(RETIRED_SEEDS)))
+    if contaminated and trace:
+        raise typer.BadParameter(
+            f"seed(s) {contaminated} are pilot or retired seeds and must not be emitted. "
+            f"Screening and evaluating on the same seed is selection on the evaluation set; "
+            f"a retired v2 seed carries prior saturation knowledge into it. Use "
+            f"--use-emission-seeds."
+        )
+
+    plan = [(scenario, s) for scenario in selected for s in episode_seeds]
     failures: list[str] = []
+
+    def emit(item: tuple[Scenario, int]) -> tuple[Scenario, int, Any]:
+        scenario, episode_seed = item
+        return scenario, episode_seed, runner.run(scenario, episode_seed)
+
+    def report_one(scenario: Scenario, episode_seed: int, result: Any) -> None:
+        status = "pass" if result.passed else "FAIL"
+        typer.echo(
+            f"[{status}] {scenario.role.value:7s} {scenario.name} "
+            f"seed={episode_seed} decision={result.ground_truth.decision} "
+            f"trace={result.trace_id or '-'}"
+        )
+        if not result.passed:
+            for violation in result.report.violations:
+                typer.echo(f"         - {violation}")
+        if scenario.role is Role.CONTROL and not result.passed:
+            failures.append(f"{scenario.name}@{episode_seed}")
+
     try:
-        for scenario in selected:
-            for index in range(episodes):
-                episode_seed = seed + index
+        if workers > 1:
+            # Concurrency is safe here because the three shared things were each made safe
+            # deliberately, and each was a measured bug rather than a precaution:
+            #   * the MCP reader is per-thread -- one shared reader answered a readback with
+            #     another thread's trace, which the delivery check caught loudly;
+            #   * the manifest append is locked -- rows run to ~7.7 KB, past the 4096-byte
+            #     atomic-append threshold, so concurrent writes could interleave mid-line;
+            #   * Neatlogs identity is `contextvars`-backed and therefore per-thread already.
+            # Results are reported as they complete, so ordering in the log is nondeterministic
+            # while the manifest content is not.
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(emit, item) for item in plan]
                 try:
-                    result = runner.run(scenario, episode_seed)
-                except TraceDeliveryError as exc:
-                    typer.secho(f"TRACE DELIVERY FAILED: {exc}", fg=typer.colors.RED, err=True)
-                    raise typer.Exit(code=3) from exc
-                except ClockNotObservableError as exc:
-                    typer.secho(f"CLOCK GATE FAILED: {exc}", fg=typer.colors.RED, err=True)
-                    raise typer.Exit(code=4) from exc
-                status = "pass" if result.passed else "FAIL"
-                typer.echo(
-                    f"[{status}] {scenario.role.value:7s} {scenario.name} "
-                    f"seed={episode_seed} decision={result.ground_truth.decision} "
-                    f"trace={result.trace_id or '-'}"
-                )
-                if not result.passed:
-                    for violation in result.report.violations:
-                        typer.echo(f"         - {violation}")
-                if scenario.role is Role.CONTROL and not result.passed:
-                    failures.append(f"{scenario.name}@{episode_seed}")
+                    for future in as_completed(futures):
+                        report_one(*future.result())
+                except (TraceDeliveryError, ClockNotObservableError):
+                    for future in futures:
+                        future.cancel()
+                    raise
+        else:
+            for item in plan:
+                report_one(*emit(item))
+    except TraceDeliveryError as exc:
+        typer.secho(f"TRACE DELIVERY FAILED: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=3) from exc
+    except ClockNotObservableError as exc:
+        typer.secho(f"CLOCK GATE FAILED: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=4) from exc
     finally:
         if session is not None:
             session.shutdown()
@@ -293,6 +373,171 @@ def run(
             err=True,
         )
         raise typer.Exit(code=1)
+
+
+@app.command("screen")
+def screen(
+    out: Annotated[
+        Path,
+        typer.Option("--out", help="Where to write the screening results as JSON."),
+    ],
+    model: Annotated[str, typer.Option("--model", help="Baseline model id.")] = DEFAULT_MODEL,
+    agent: Annotated[
+        str,
+        typer.Option("--agent", help="anthropic (real baseline), competent or careless."),
+    ] = "anthropic",
+    scenario_names: Annotated[
+        list[str] | None,
+        typer.Option("--scenario", "-s", help="Screen only these; default is every chaos one."),
+    ] = None,
+    regression_target: Annotated[
+        int,
+        typer.Option(
+            "--regression-target",
+            min=0,
+            help=(
+                "How many saturated candidates to retain as chaos-resilience regression "
+                "checks. They stay out of the Incident Fix Rate denominator."
+            ),
+        ),
+    ] = REGRESSION_SET_TARGET,
+    log_funnel: Annotated[
+        bool,
+        typer.Option(
+            "--log-funnel/--no-log-funnel",
+            help=(
+                "Append a funnel summary to the research log. Off by default while the "
+                "per-candidate record shape is being settled with the compiler owner; the "
+                "full funnel is always written to --out regardless."
+            ),
+        ),
+    ] = False,
+) -> None:
+    """Screen chaos candidates: keep the ones that are hard **and** solvable.
+
+    Two properties, not one. "The baseline fails it" alone also admits *impossible* scenarios,
+    and an impossible task in the Incident Fix Rate denominator depresses every arm equally --
+    destroying the discrimination a bigger corpus was meant to buy. So a kept candidate needs
+    the baseline to fail at least one pilot seed *and* a gold trajectory to pass every one.
+
+    Gold is the deterministic reference agent, so it costs no inference and runs first: an
+    impossible candidate is rejected before a single baseline token is spent.
+
+    Runs on ``PILOT_SEEDS``, asserted disjoint from the emission seeds, because screening and
+    evaluating on the same seed is selection on the evaluation set. Untraced, so the whole
+    500-trace dataset budget stays available for the emission.
+    """
+    from workloads.ops_sql_agent.prescreen import (
+        EMISSION_SEEDS,
+        PILOT_SEEDS,
+        ScreenVerdict,
+        funnel_counts,
+        funnel_summary,
+        screen_catalogue,
+        write_screen_report,
+    )
+
+    validate_catalogue()
+    if scenario_names:
+        candidates = [get_scenario(name) for name in scenario_names]
+    else:
+        candidates = [s for s in SCENARIOS if s.role is Role.CHAOS]
+
+    typer.echo(
+        f"screening {len(candidates)} chaos candidate(s) on pilot seeds {list(PILOT_SEEDS)} "
+        f"(emission seeds {list(EMISSION_SEEDS)}, disjoint) with baseline --agent {agent}"
+    )
+    typer.echo(
+        "criterion: gold passes every pilot seed AND baseline fails at least one; "
+        f"up to {regression_target} saturated candidates retained as regression checks"
+    )
+    factory = _llm_factory(agent, model, traced=False)
+
+    marks = {
+        ScreenVerdict.KEPT_DISCRIMINATING: "KEEP",
+        ScreenVerdict.KEPT_REGRESSION: "REGR",
+        ScreenVerdict.REJECTED_IMPOSSIBLE: "IMPOSS",
+        ScreenVerdict.REJECTED_SATURATED: "sat",
+        ScreenVerdict.REJECTED_OTHER: "err",
+    }
+
+    def report(result) -> None:
+        typer.echo(f"  [{marks[result.verdict]:6s}] {result.scenario_name}: {result.reason}")
+
+    results = screen_catalogue(
+        candidates,
+        llm_factory=factory,
+        pilot_seeds=PILOT_SEEDS,
+        on_result=report,
+        regression_target=regression_target,
+    )
+
+    write_screen_report(results, out, model=model, agent=agent)
+    counts = funnel_counts(results)
+    typer.echo(f"\n{funnel_summary(results)}")
+    typer.echo(f"wrote {out}")
+
+    promoted = [r for r in results if r.verdict is ScreenVerdict.KEPT_REGRESSION]
+    if promoted:
+        typer.echo(
+            "regression class (saturated, retained deliberately, NOT failed candidates): "
+            + ", ".join(sorted(r.scenario_name for r in promoted))
+        )
+    impossible = [r for r in results if r.verdict is ScreenVerdict.REJECTED_IMPOSSIBLE]
+    if impossible:
+        typer.echo(
+            "rejected as IMPOSSIBLE (gold could not solve): "
+            + ", ".join(sorted(r.scenario_name for r in impossible))
+        )
+
+    if log_funnel:
+        from nl2vf.compiler.pipeline import append_note
+
+        append_note(
+            event=(
+                f"Workload 1 v3 calibration pre-screen: {counts['authored']} chaos candidates "
+                f"screened against {model} on pilot seeds {list(PILOT_SEEDS)}; "
+                f"{counts['kept_discriminating']} discriminating, "
+                f"{counts['kept_regression']} regression checks"
+            ),
+            detail=(
+                "Criterion is baseline-fails AND gold-passes. Baseline-fails alone admits "
+                "impossible scenarios, which in the Incident Fix Rate denominator depress "
+                "every arm equally and destroy discrimination rather than measuring it; hard "
+                "and discriminating are different properties. Gold is the deterministic "
+                "reference agent, so it costs no inference and runs first. Saturated "
+                "candidates are not all discarded: a few are retained as chaos-resilience "
+                "regression checks, excluded from the headline denominator by SPEC.md 9.25 but "
+                "tracked so a regression in B1/B2/B3 against traffic the baseline already "
+                "handles is detectable. Screening runs on PILOT_SEEDS and emission on "
+                "EMISSION_SEEDS, asserted disjoint at import; the v2 seeds are retired because "
+                "prior evaluation on them is how the saturation verdicts are known, so "
+                "carried-over scenarios are re-screened with no credit for their v2 result. "
+                f"Full per-candidate funnel at {out}."
+            ),
+            counterevidence=(
+                "The screen cannot see seed variance: because pilot and emission seeds "
+                "genuinely differ, some kept scenarios will saturate on the emission seeds. "
+                "That slippage is why the target is ~30 kept rather than ~25, and the true "
+                "usable count is known only after emission. A gold failure is also not proof "
+                "of impossibility -- it proves unsolvability by the reference implementation, "
+                "which may instead be a gap in the gold agent."
+            ),
+            bottleneck=(
+                "Chaos scenarios the baseline passes on every seed carry no optimization "
+                "signal, and scenarios nothing can solve carry anti-signal, so authoring "
+                "alone cannot grow a usable incident denominator"
+            ),
+            baseline=model,
+            measurements={key: float(value) for key, value in counts.items()},
+            details={
+                "pilot_seeds": list(PILOT_SEEDS),
+                "emission_seeds": list(EMISSION_SEEDS),
+                "report_path": str(out),
+            },
+            workload=WorkloadId.OPS_SQL_AGENT,
+        )
+        typer.echo("appended funnel summary to the research log")
 
 
 @app.command("verify-instrumentation")
